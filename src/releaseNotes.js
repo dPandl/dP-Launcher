@@ -1,5 +1,20 @@
 export const releaseNotes = [
   {
+    version: '0.1.20',
+    date: '29.11.2026',
+    title: 'Java-Argumente funktionieren, kein doppelter Start mehr',
+    whatsNew: [
+      'Das komplette Spiel-Log wird bei jedem Start zusätzlich in die Datei logs/launcher-game.log im Launcher-Ordner geschrieben. Das Log im Fenster zeigt jetzt die letzten 3000 statt 150 Zeilen'
+    ],
+    bugFixes: [
+      'Java-Argumente wurden falsch an Minecraft übergeben: Sie wurden an jedem Buchstaben „s“ getrennt, dadurch fehlten oder brachen Argumente wie -XX:UseAVX=2. Jetzt kommen sie vollständig an',
+      'Minecraft konnte beim Klick auf „Spielen“ zweimal gleichzeitig starten. Ein zweiter Start wird jetzt abgewiesen, solange der erste noch vorbereitet wird'
+    ],
+    adjustments: [
+      'Das Zugangstoken des Microsoft-Kontos wird in der Startzeile im Spiel-Log nicht mehr im Klartext angezeigt'
+    ]
+  },
+  {
     version: '0.1.19',
     date: '28.11.2026',
     title: 'Java-Argumente einstellen und Anleitungen mehrfach löschen',

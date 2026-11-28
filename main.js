@@ -5655,8 +5655,34 @@ function setGameStatus(status, message = '', percent = 0) {
 let gameLogBuffer = [];
 let gameLogFlushTimer = null;
 
-function emitGameLog(line) {
-  if (!line) return;
+// Das ganze Spiel-Log landet zusätzlich in einer Datei (die Anzeige im Fenster behält nur die letzten Zeilen)
+const gameLogFilePath = path.join(gameDir, 'logs', 'launcher-game.log');
+let gameLogFileBuffer = [];
+let gameLogFileTimer = null;
+
+function resetGameLogFile() {
+  gameLogFileBuffer = [];
+  try {
+    fs.mkdirSync(path.dirname(gameLogFilePath), { recursive: true });
+    fs.writeFileSync(gameLogFilePath, '', 'utf8');
+  } catch (_) {}
+}
+
+function appendGameLogFile(line) {
+  gameLogFileBuffer.push(line);
+  if (gameLogFileTimer) return;
+  gameLogFileTimer = setTimeout(() => {
+    gameLogFileTimer = null;
+    const text = gameLogFileBuffer.splice(0, gameLogFileBuffer.length).join('\n') + '\n';
+    fs.appendFile(gameLogFilePath, text, 'utf8', () => {});
+  }, 500);
+}
+
+function emitGameLog(rawLine) {
+  if (!rawLine) return;
+  // Zugangsdaten gehören nicht ins Log
+  const line = String(rawLine).replace(/(--accessToken\s+)\S+/g, '$1***');
+  appendGameLogFile(line);
   if (mainWindow && !mainWindow.isDestroyed()) {
     gameLogBuffer.push(String(line));
     if (!gameLogFlushTimer) {
@@ -6156,6 +6182,7 @@ function stopWatchingMinecraft() {
 
 // Minecraft ist gestartet, aber das Fenster ist noch nicht da: Startanzeige bleibt bis dahin sichtbar
 function handleMinecraftStarted(proc) {
+  launchInFlight = false;
   activeMinecraftProcess = proc;
   minecraftReady = false;
   stopWatchingMinecraft();
@@ -6213,6 +6240,7 @@ function markMinecraftReady() {
 function handleMinecraftStopped(code = 0) {
   stopWatchingMinecraft();
   minecraftReady = false;
+  launchInFlight = false;
   activeMinecraftProcess = null;
   setGameStatus('idle', '', 0);
   destroyTray();
@@ -6451,12 +6479,31 @@ handleAdmin('modpack-launch-test', async () => {
   });
 });
 
+// Ein zweiter Start, solange der erste noch vorbereitet wird, wird abgewiesen
+let launchInFlight = false;
+
 async function launchMinecraft(launchConfig = {}) {
+  if (launchInFlight || activeMinecraftProcess) {
+    return { success: false, error: 'Minecraft wird bereits gestartet.' };
+  }
+  launchInFlight = true;
+  try {
+    const result = await launchMinecraftNow(launchConfig);
+    if (!result?.success) launchInFlight = false;
+    return result;
+  } catch (err) {
+    launchInFlight = false;
+    throw err;
+  }
+}
+
+async function launchMinecraftNow(launchConfig = {}) {
   try {
     if (activeMinecraftProcess) {
       return { success: false, error: 'Minecraft läuft bereits.' };
     }
 
+    resetGameLogFile();
     const settings = getSettings();
     let account = settings.account;
     if (!account) {

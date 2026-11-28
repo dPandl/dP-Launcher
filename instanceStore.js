@@ -65,7 +65,7 @@ export function resolveLaunchOptions(settings, overrides) {
     windowWidth: Number(customSource?.windowWidth) || 1280,
     windowHeight: Number(customSource?.windowHeight) || 720,
     // Eigene Argumente der Instanz/des Servers ersetzen die globalen
-    jvmArgs: String(overrides?.jvmArgs || settings?.jvmArgs || '').split(/s+/).filter(token => token.startsWith('-'))
+    jvmArgs: String(overrides?.jvmArgs || settings?.jvmArgs || '').split(/\s+/).filter(token => token.startsWith('-'))
   };
 }
 

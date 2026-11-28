@@ -1,5 +1,5 @@
 import ServerHeading from './common/ServerHeading';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Play, RefreshCw, CheckCircle2, AlertCircle, Server, Terminal, FolderOpen, ShieldCheck, LogIn, Copy, Check, Square, Package, X, SlidersHorizontal } from 'lucide-react';
 import ServerLaunchSettings from './common/ServerLaunchSettings';
 import { ModrinthService } from '../services/modrinthService';
@@ -99,7 +99,7 @@ export default function PlayView({ manifest, activeSeason, settings, account, on
             logTimer = null;
             if (logQueue.length > 0) {
               const flushed = logQueue.splice(0, logQueue.length);
-              setLogs(prev => [...prev, ...flushed].slice(-150));
+              setLogs(prev => [...prev, ...flushed].slice(-3000));
             }
           }, 100);
         }
@@ -190,11 +190,14 @@ export default function PlayView({ manifest, activeSeason, settings, account, on
     window.electronAPI?.resetGameStatus?.();
   };
 
+  const launchLockRef = useRef(false);
   const handleLaunch = async () => {
     if (!account) {
       if (openProfilePage) openProfilePage();
       return;
     }
+    if (launchLockRef.current) return;
+    launchLockRef.current = true;
 
     setIsPreparingLaunch(true);
     setIsSyncing(true);
@@ -228,6 +231,8 @@ export default function PlayView({ manifest, activeSeason, settings, account, on
       window.electronAPI?.resetGameStatus?.();
       console.error(err);
       appAlert(`Fehler beim Spielstart: ${err.message}`, { warning: true });
+    } finally {
+      launchLockRef.current = false;
     }
   };
 
