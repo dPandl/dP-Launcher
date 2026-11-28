@@ -4577,7 +4577,7 @@ ipcMain.handle('instances-update', (event, { id, data }) => {
   const clean = sanitizeInstanceInput({ ...current, ...data });
   if (!clean.ok) return { success: false, error: clean.error };
 
-  const updated = { ...current, name: clean.instance.name, gameVersion: clean.instance.gameVersion, loader: clean.instance.loader, ramMax: clean.instance.ramMax, windowMode: clean.instance.windowMode, windowWidth: clean.instance.windowWidth, windowHeight: clean.instance.windowHeight };
+  const updated = { ...current, name: clean.instance.name, gameVersion: clean.instance.gameVersion, loader: clean.instance.loader, ramMax: clean.instance.ramMax, windowMode: clean.instance.windowMode, windowWidth: clean.instance.windowWidth, windowHeight: clean.instance.windowHeight, jvmArgs: clean.instance.jvmArgs };
   if (clean.instance.gameVersion !== current.gameVersion || clean.instance.loader !== current.loader) updated.loaderVersion = '';
 
   if (clean.instance.name !== current.name) {
@@ -6497,6 +6497,7 @@ async function launchMinecraft(launchConfig = {}) {
       emitGameLog(`[Launcher] Bereite Minecraft ${gameVersion} (${loader}) vor...`);
       emitGameLog(`[Launcher] Spieler: ${account.name} (${account.type})`);
       emitGameLog(`[Launcher] Speicher: ${ramMin}G Min / ${ramMax}G Max`);
+      if (launchOptions.jvmArgs.length) emitGameLog(`[Launcher] Java-Argumente: ${launchOptions.jvmArgs.join(' ')}`);
       emitGameLog(`[Launcher] Überprüfe Java-Laufzeitumgebung...`);
     }
 
@@ -6614,6 +6615,7 @@ async function launchMinecraft(launchConfig = {}) {
         min: `${ramMin}G`
       },
       javaPath: finalJavaPath,
+      ...(launchOptions.jvmArgs.length ? { customArgs: launchOptions.jvmArgs } : {}),
       quickPlay: quickPlayOpt,
       ...(launchOptions.windowMode === 'fullscreen' ? { window: { fullscreen: true } } : {}),
       ...(launchOptions.windowMode === 'custom' ? { window: { width: launchOptions.windowWidth, height: launchOptions.windowHeight } } : {}),

@@ -52,13 +52,24 @@ export default function WindowFields({ values, onChange, inherit = false, global
   );
 }
 
+// Zusätzliche Java-Argumente für den Start, durch Leerzeichen getrennt
+export function JvmArgsField({ values, onChange }) {
+  return (
+    <div>
+      <label style={labelStyle}>Java-Argumente (optional)</label>
+      <input type="text" value={values.jvmArgs ?? ''} onChange={(e) => onChange('jvmArgs', e.target.value)} maxLength={500} placeholder="z. B. -XX:UseAVX=2" style={{ width: '100%' }} />
+    </div>
+  );
+}
+
 // Werte für die Formulare von Server und Instanz (null wird zu leerem Text)
 export function launchFormValues(source) {
   return {
     ramMax: source?.ramMax ? String(source.ramMax) : '',
     windowMode: source?.windowMode || '',
     windowWidth: source?.windowWidth ? String(source.windowWidth) : '',
-    windowHeight: source?.windowHeight ? String(source.windowHeight) : ''
+    windowHeight: source?.windowHeight ? String(source.windowHeight) : '',
+    jvmArgs: source?.jvmArgs || ''
   };
 }
 
@@ -69,6 +80,7 @@ export function launchPayload(values) {
     ramMax: num(values.ramMax),
     windowMode: values.windowMode || null,
     windowWidth: values.windowMode === 'custom' ? num(values.windowWidth) : null,
-    windowHeight: values.windowMode === 'custom' ? num(values.windowHeight) : null
+    windowHeight: values.windowMode === 'custom' ? num(values.windowHeight) : null,
+    jvmArgs: String(values.jvmArgs || '').trim() || null
   };
 }

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { SlidersHorizontal, Check, RotateCcw } from 'lucide-react';
 import Dialog from './Dialog';
-import WindowFields, { launchFormValues, launchPayload } from './WindowFields';
+import WindowFields, { JvmArgsField, launchFormValues, launchPayload } from './WindowFields';
 import useSystemMemory from './useSystemMemory';
 import RamSlider from './RamSlider';
 import { appAlert } from '../../utils/appDialog';
@@ -61,6 +61,7 @@ export default function ServerLaunchSettings({ server, settings, onClose }) {
         </div>
 
         <WindowFields values={values} onChange={set} inherit globalSettings={settings} />
+        <JvmArgsField values={values} onChange={set} />
 
         <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
           Was du hier nicht änderst, übernimmt die Einstellung des Launchers.

@@ -5,7 +5,7 @@ import { getServers, getActiveServer } from '../utils/serverAddress';
 import { ModrinthService } from '../services/modrinthService';
 import { registerBackHandler } from '../utils/navigation';
 import Dropdown from './common/Dropdown';
-import WindowFields, { launchFormValues, launchPayload } from './common/WindowFields';
+import WindowFields, { JvmArgsField, launchFormValues, launchPayload } from './common/WindowFields';
 import { useServerBannerSrc } from './common/ServerHeading';
 import Dialog from './common/Dialog';
 import ModrinthBrowser from './modrinth/ModrinthBrowser';
@@ -56,6 +56,7 @@ function InstanceFields({ values, setValues, versions, loadingVersions, settings
         <input type="text" inputMode="numeric" value={values.ramMax} onChange={(e) => set('ramMax', e.target.value.replace(/[^0-9]/g, ''))} placeholder={`Einstellung: ${settings?.ramMax || 6} GB`} style={{ width: '100%' }} />
       </div>
       <WindowFields values={values} onChange={set} inherit globalSettings={settings} />
+      <JvmArgsField values={values} onChange={set} />
     </div>
   );
 }

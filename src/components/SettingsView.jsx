@@ -7,7 +7,7 @@ import {
 import { SEASONS, applySeasonTheme } from '../services/seasonManager';
 import ThemeStudio from './common/ThemeStudio';
 import Fab from './common/Fab';
-import WindowFields from './common/WindowFields';
+import WindowFields, { JvmArgsField } from './common/WindowFields';
 import useSystemMemory from './common/useSystemMemory';
 import RamSlider from './common/RamSlider';
 import { addLauncherToSteam } from './common/SteamModal';
@@ -605,6 +605,9 @@ export default function SettingsView({ settings, setSettings, onReloadManifest }
               values={{ ...formData, windowMode: formData.windowMode || 'default' }}
               onChange={(key, value) => setFormData(prev => ({ ...prev, [key]: value }))}
             />
+            <div style={{ marginTop: '12px' }}>
+              <JvmArgsField values={formData} onChange={(key, value) => setFormData(prev => ({ ...prev, [key]: value }))} />
+            </div>
             <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginTop: '8px' }}>
               Gilt für alle Server und Instanzen. Ein Server oder eine Instanz kann in ihren eigenen Einstellungen davon abweichen, das geht dann vor.
             </div>

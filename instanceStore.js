@@ -16,6 +16,8 @@ function cleanText(value) {
   return String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
+const JVM_ARGS_MAX = 500;
+
 export const WINDOW_MODES = ['default', 'custom', 'fullscreen'];
 
 function cleanInt(value, min, max) {
@@ -37,7 +39,12 @@ export function sanitizeLaunchOverrides(input) {
   if (windowWidth === undefined || windowHeight === undefined) return { ok: false, error: 'Die Fenstergröße ist ungültig (mindestens 320 × 240).' };
   if (windowMode === 'custom' && (!windowWidth || !windowHeight)) return { ok: false, error: 'Gib für ein eigenes Fenster Breite und Höhe an.' };
 
-  return { ok: true, launch: { ramMax, windowMode, windowWidth, windowHeight } };
+  const jvmArgs = cleanText(input?.jvmArgs).slice(0, JVM_ARGS_MAX);
+  if (jvmArgs && !jvmArgs.split(' ').every(token => token.startsWith('-'))) {
+    return { ok: false, error: 'Java-Argumente müssen mit einem Minus beginnen, z. B. -XX:UseAVX=2.' };
+  }
+
+  return { ok: true, launch: { ramMax, windowMode, windowWidth, windowHeight, jvmArgs: jvmArgs || null } };
 }
 
 // Wie viel Arbeitsspeicher Minecraft höchstens bekommen kann: der gesamte eingebaute RAM (mindestens 2, höchstens 64 GB)
@@ -56,7 +63,9 @@ export function resolveLaunchOptions(settings, overrides) {
     ramMax: pick('ramMax', 6),
     windowMode,
     windowWidth: Number(customSource?.windowWidth) || 1280,
-    windowHeight: Number(customSource?.windowHeight) || 720
+    windowHeight: Number(customSource?.windowHeight) || 720,
+    // Eigene Argumente der Instanz/des Servers ersetzen die globalen
+    jvmArgs: String(overrides?.jvmArgs || settings?.jvmArgs || '').split(/s+/).filter(token => token.startsWith('-'))
   };
 }
 
@@ -88,6 +97,7 @@ export function createInstanceRecord(clean, takenFolders, extra = {}) {
     windowMode: clean.windowMode ?? null,
     windowWidth: clean.windowWidth ?? null,
     windowHeight: clean.windowHeight ?? null,
+    jvmArgs: clean.jvmArgs ?? null,
     modpack: null,
     createdAt: new Date().toISOString(),
     lastPlayedAt: null,

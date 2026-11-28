@@ -1,5 +1,16 @@
 export const releaseNotes = [
   {
+    version: '0.1.19',
+    date: '28.11.2026',
+    title: 'Java-Argumente einstellen und Anleitungen mehrfach löschen',
+    whatsNew: [
+      'Neues Feld „Java-Argumente“ in den Einstellungen, bei jeder Instanz und bei jedem Server (z. B. -XX:UseAVX=2 gegen Abstürze der Java-Laufzeit). Eigene Argumente einer Instanz oder eines Servers ersetzen die globalen',
+      'In der Anleitungen-Liste kann der Admin mehrere Anleitungen auswählen und auf einmal löschen'
+    ],
+    bugFixes: [],
+    adjustments: []
+  },
+  {
     version: '0.1.18',
     date: '23.11.2026',
     title: 'Mods passen zusammen: Konflikte werden automatisch gelöst',

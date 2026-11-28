@@ -4,7 +4,7 @@ import {
   BookOpen, Search, Plus, Trash2, Edit3, Eye, Upload, Save,
   CheckCircle2, AlertCircle, ChevronRight, Image as ImageIcon,
   ExternalLink, Sparkles, HelpCircle, Layers, ArrowLeft, X,
-  Share2, RefreshCw, Check, AlertTriangle, Download, ArrowUpDown, ChevronUp, ChevronDown
+  Share2, RefreshCw, Check, AlertTriangle, Download, ArrowUpDown, ChevronUp, ChevronDown, SquareCheck, Square, ListChecks
 } from 'lucide-react';
 import { ModrinthService } from '../services/modrinthService';
 import Dropdown from './common/Dropdown';
@@ -349,6 +349,16 @@ export default function GuidesView({ isAdmin = false, manifest = null, settings 
   const [showNewModModal, setShowNewModModal] = useState(false);
   const [showChapterModModal, setShowChapterModModal] = useState(false);
   const [confirmDialog, setConfirmDialog] = useState(null);
+
+  // Mehrfachauswahl in der Liste (nur Admin)
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState(() => new Set());
+  const toggleSelected = (id) => setSelectedIds(prev => {
+    const next = new Set(prev);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
+  const exitSelectMode = () => { setSelectMode(false); setSelectedIds(new Set()); };
 
   // Lokalen Entwurf laden
   useEffect(() => {
@@ -790,6 +800,32 @@ export default function GuidesView({ isAdmin = false, manifest = null, settings 
     });
   };
 
+  // Mehrere Anleitungen auf einmal löschen
+  const requestDeleteSelected = () => {
+    const ids = new Set(selectedIds);
+    if (ids.size === 0) return;
+    setConfirmDialog({
+      title: 'Anleitungen löschen',
+      message: `Möchtest du ${ids.size} ${ids.size === 1 ? 'Anleitung' : 'Anleitungen'} wirklich komplett löschen?`,
+      confirmText: 'Löschen',
+      confirmDanger: true,
+      onConfirm: async () => {
+        const nextGuides = guides.filter(g => !ids.has(g.id));
+        setGuides(nextGuides);
+        if (ids.has(selectedModId)) {
+          setSelectedModId(nextGuides[0]?.id || null);
+          setActiveChapterId(nextGuides[0]?.chapters?.[0]?.id || null);
+        }
+        exitSelectMode();
+        setConfirmDialog(null);
+        if (window.electronAPI?.saveGuides) {
+          const res = await window.electronAPI.saveGuides(nextGuides);
+          if (!res?.success) showStatus('error', res?.error || 'Speichern fehlgeschlagen.');
+        }
+      }
+    });
+  };
+
   // Ausgewählte Mod aus dem Modal anlegen
   // Mehrere Mods auf einmal: pro Mod entsteht eine Anleitung, die erste wird zum Bearbeiten geöffnet
   const handleSelectModsFromModal = (items) => {
@@ -1120,6 +1156,29 @@ export default function GuidesView({ isAdmin = false, manifest = null, settings 
                 </Dropdown>
               </div>
 
+              {isAdmin && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '14px', flexWrap: 'wrap' }}>
+                  {selectMode ? (
+                    <>
+                      <button type="button" className="btn-secondary" onClick={() => setSelectedIds(selectedIds.size === filteredGuides.length ? new Set() : new Set(filteredGuides.map(g => g.id)))} style={{ padding: '5px 10px', fontSize: '12px' }}>
+                        {selectedIds.size === filteredGuides.length ? 'Keine' : 'Alle'}
+                      </button>
+                      <span style={{ fontSize: '12.5px', color: 'var(--text-muted)' }}>{selectedIds.size} ausgewählt</span>
+                      <button type="button" className="btn-secondary" onClick={requestDeleteSelected} disabled={selectedIds.size === 0} style={{ padding: '5px 10px', fontSize: '12px', display: 'inline-flex', alignItems: 'center', gap: '6px', color: '#ef4444' }}>
+                        <Trash2 size={14} />
+                        <span>Löschen</span>
+                      </button>
+                      <button type="button" className="btn-secondary" onClick={exitSelectMode} style={{ padding: '5px 10px', fontSize: '12px' }}>Abbrechen</button>
+                    </>
+                  ) : (
+                    <button type="button" className="btn-secondary" onClick={() => setSelectMode(true)} disabled={guides.length === 0} style={{ padding: '5px 10px', fontSize: '12px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                      <ListChecks size={14} />
+                      <span>Auswählen</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
               <div className="guides-mod-items-list">
                 {filteredGuides.map(guide => {
                                     const chapterCount = guide.chapters?.length || 0;
@@ -1131,11 +1190,16 @@ export default function GuidesView({ isAdmin = false, manifest = null, settings 
                       key={guide.id}
                       type="button"
                       className={`guide-overview-card${freshness ? ' is-fresh' : ''}`}
-                      onClick={() => handleSelectMod(guide.id)}
+                      onClick={() => (selectMode ? toggleSelected(guide.id) : handleSelectMod(guide.id))}
+                      style={selectMode && selectedIds.has(guide.id) ? { outline: '2px solid var(--color-primary)' } : undefined}
                     >
                       <div className="guide-overview-head">
                         <ModIcon iconUrl={resolvedIcon} title={guide.title} size={56} />
-                        <ChevronRight size={18} className="guide-overview-arrow" aria-hidden="true" />
+                        {selectMode
+                          ? (selectedIds.has(guide.id)
+                            ? <SquareCheck size={20} style={{ color: 'var(--color-primary)' }} aria-hidden="true" />
+                            : <Square size={20} style={{ color: 'var(--text-muted)' }} aria-hidden="true" />)
+                          : <ChevronRight size={18} className="guide-overview-arrow" aria-hidden="true" />}
                       </div>
                       <div className="guide-overview-title">{guide.title}</div>
                       <p className="guide-overview-summary">
