@@ -61,6 +61,10 @@
   margin: 0;
   padding: 0;
   user-select: none;
+  /* Farbverläufe sollen bis zum Rand reichen. Sonst beginnen sie erst innerhalb eines Rahmens und
+     wiederholen sich darunter: am Rand erscheint ein Strich in der Gegenfarbe (links blau, rechts rot).
+     !important, weil jede Kurzform "background" den Wert sonst zurücksetzt, auch inline im JSX. */
+  background-origin: border-box !important;
 }
 
 .selectable-text,
@@ -3433,166 +3437,6 @@ textarea:focus,
 .config-file-item.selected:hover {
   background: rgba(234, 88, 12, 0.2) !important;
 }
-
-/* ==========================================================================
-   SAISONALE THEMEN-EFFEKTE (PARTIKEL, SCHNEEFALL, SCHNEEKAPPEN, GLÜHWÜRMCHEN)
-   ========================================================================== */
-
-.seasonal-effects-layer {
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  overflow: hidden;
-  z-index: 45; /* über der Seitenleiste (40), unter Titelleiste und Dialogen */
-  user-select: none;
-}
-
-.season-particle {
-  position: absolute;
-  top: -24px;
-  pointer-events: none;
-  will-change: transform, opacity;
-}
-
-/* ❄️ WINTER: Schneefall */
-.season-particle.snowflake {
-  background: #ffffff;
-  border-radius: 50%;
-  opacity: 0.85;
-  box-shadow: 0 0 6px rgba(255, 255, 255, 0.9), 0 0 12px rgba(186, 230, 253, 0.6);
-  animation: snowfall linear infinite;
-}
-
-.season-particle.snowflake.crystal {
-  background: transparent;
-  box-shadow: none;
-  color: #bae6fd;
-  filter: drop-shadow(0 0 4px rgba(255, 255, 255, 0.9));
-  animation: snowfallCrystal linear infinite;
-}
-
-@keyframes snowfall {
-  0% {
-    transform: translateY(0) translateX(0);
-    opacity: 0;
-  }
-  10% {
-    opacity: 0.85;
-  }
-  50% {
-    transform: translateY(50vh) translateX(var(--sway));
-  }
-  90% {
-    opacity: 0.85;
-  }
-  100% {
-    transform: translateY(105vh) translateX(calc(var(--sway) * -0.5));
-    opacity: 0;
-  }
-}
-
-@keyframes snowfallCrystal {
-  0% {
-    transform: translateY(0) translateX(0) rotate(0deg);
-    opacity: 0;
-  }
-  12% {
-    opacity: 0.9;
-  }
-  50% {
-    transform: translateY(50vh) translateX(var(--sway)) rotate(180deg);
-  }
-  88% {
-    opacity: 0.9;
-  }
-  100% {
-    transform: translateY(105vh) translateX(calc(var(--sway) * -0.6)) rotate(360deg);
-    opacity: 0;
-  }
-}
-
-/* 🍁 HERBST: Taumelnde Blätter */
-/* Fallen gleichmäßig (linear). Das seitliche Schaukeln läuft getrennt über die Eigenschaft "translate",
-   so bleiben die Blätter nicht mehr zwischendurch fast stehen. */
-.season-particle.autumn-leaf {
-  animation: fallLeaf linear infinite, swayLeaf ease-in-out infinite alternate;
-}
-
-@keyframes fallLeaf {
-  0% {
-    transform: perspective(600px) translate(0, 0) rotateZ(0deg) rotateX(0deg) rotateY(0deg);
-    opacity: 0;
-  }
-  12% {
-    opacity: 0.85;
-  }
-  88% {
-    opacity: 0.85;
-  }
-  100% {
-    transform: perspective(600px) translate(var(--drift, 0vw), 105vh)
-      rotateZ(calc(var(--spin-z, 1) * 360deg)) rotateX(calc(var(--spin-x, 1) * 360deg)) rotateY(calc(var(--spin-y, 1) * 360deg));
-    opacity: 0;
-  }
-}
-
-@keyframes swayLeaf {
-  from { translate: calc(var(--sway) * -1) 0; }
-  to { translate: var(--sway) 0; }
-}
-
-/* 🌸 FRÜHLING: Sakura Blütenblätter (gleichmäßiger Fall, Schaukeln getrennt) */
-.season-particle.sakura-petal {
-  animation: fallSakura linear infinite, swayLeaf ease-in-out infinite alternate;
-}
-
-@keyframes fallSakura {
-  0% {
-    transform: perspective(600px) translate(0, 0) rotateZ(0deg) rotateX(0deg) rotateY(0deg);
-    opacity: 0;
-  }
-  15% {
-    opacity: 0.8;
-  }
-  85% {
-    opacity: 0.8;
-  }
-  100% {
-    transform: perspective(600px) translate(var(--drift, 0vw), 105vh)
-      rotateZ(calc(var(--spin-z, 1) * 200deg)) rotateX(calc(var(--spin-x, 1) * 360deg)) rotateY(calc(var(--spin-y, 1) * 360deg));
-    opacity: 0;
-  }
-}
-
-/* ☀️ SOMMER: Magische Glühwürmchen */
-.season-particle.firefly {
-  border-radius: 50%;
-  animation: fireflyFloat ease-in-out infinite alternate, fireflyGlow 2.5s ease-in-out infinite alternate;
-}
-
-@keyframes fireflyFloat {
-  0% {
-    transform: translate(0, 0);
-  }
-  50% {
-    transform: translate(var(--sway), -30px);
-  }
-  100% {
-    transform: translate(calc(var(--sway) * -1), 25px);
-  }
-}
-
-@keyframes fireflyGlow {
-  0%, 100% {
-    opacity: 0.15;
-    filter: blur(1px);
-  }
-  50% {
-    opacity: 0.95;
-    filter: blur(0px);
-  }
-}
-
 /* ==========================================================================
    WINTER SCHNEEKAPPEN & FROST-AKZENTE
    ========================================================================== */
@@ -4976,3 +4820,154 @@ html.tv-osk-open .tv-hints {
 .cp-quick-swatch:hover { transform: scale(1.12); }
 .cp-actions { display: flex; justify-content: flex-end; }
 .cp-actions .btn-primary { display: inline-flex; align-items: center; gap: 6px; }
+
+/* Handy-Anbindung: zwei Spalten, auf schmalen Fenstern untereinander */
+.companion-grid { display: grid; grid-template-columns: minmax(260px, 300px) 1fr; gap: 24px; align-items: start; }
+@media (max-width: 760px) { .companion-grid { grid-template-columns: 1fr; } }
+
+/* ==========================================================================
+   SERVER-ADMIN AUF SCHMALEN BILDSCHIRMEN (Handy-Anbindung)
+   Am PC ist das Fenster mindestens 900px breit, diese Regeln greifen dort nie.
+   !important, weil die Admin-Bauteile ihr Layout als Inline-Styles setzen.
+   ========================================================================== */
+@media (max-width: 700px) {
+  .admin-header h1 { font-size: 18px !important; }
+
+  /* Bereiche und Unterbereiche: eine Zeile zum Wischen statt eines umgebrochenen Blocks */
+  .admin-nav { flex-direction: column; align-items: stretch !important; gap: 10px !important; }
+  .admin-nav > .segmented-control { align-self: stretch !important; display: flex; }
+  .admin-nav > .segmented-control > button { flex: 1; justify-content: center; }
+  .admin-nav .mr-type-tabs,
+  .me-tabs {
+    flex-wrap: nowrap !important;
+    overflow-x: auto;
+    max-width: 100%;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    scroll-snap-type: x proximity;
+  }
+  .admin-nav .mr-type-tabs::-webkit-scrollbar,
+  .me-tabs::-webkit-scrollbar { display: none; }
+  .admin-nav .mr-type-tab,
+  .me-tabs > button { flex-shrink: 0; white-space: nowrap; scroll-snap-align: start; }
+
+  /* Kopf einer Liste: Titel oben, Aktionen darunter in voller Breite */
+  .me-head { flex-direction: column; align-items: stretch !important; gap: 10px; }
+  .me-head h2 { font-size: 17px !important; }
+  .me-head > div:last-child { display: flex; flex-wrap: wrap; gap: 8px !important; }
+  .me-head > div:last-child > button { flex: 1 1 auto; justify-content: center; min-height: 38px; }
+
+  /* Suche, Sortierung und Filter untereinander */
+  .me-toolbar > * { min-width: 0 !important; flex: 1 1 100% !important; }
+  .me-toolbar .app-dd-trigger { width: 100%; min-width: 0 !important; }
+  .me-toolbar input { height: 42px !important; font-size: 16px !important; }
+
+  /* Einträge: Name und Infos über die volle Breite, Bedienung darunter rechts */
+  .me-list > div { flex-wrap: wrap; gap: 10px !important; padding: 12px !important; }
+  .me-list > div > :nth-child(2) { flex: 1 1 calc(100% - 46px) !important; min-width: 0 !important; }
+  .me-list > div > :nth-child(3) { margin-left: auto; }
+  .me-list > div [title] { max-width: 100%; }
+}
+
+/* Aufklappbare Spoiler in Anleitungen (wie bei Modrinth): <details><summary>Titel</summary> ... </details> */
+.guide-reading-prose .guide-spoiler {
+  margin: 12px 0;
+  border: 1px solid var(--border-card);
+  border-radius: 14px;
+  background: var(--bg-well);
+  overflow: hidden;
+}
+.guide-reading-prose .guide-spoiler-summary {
+  cursor: pointer;
+  padding: 12px 16px;
+  font-weight: 700;
+  color: var(--text-main);
+  user-select: none;
+  list-style-position: inside;
+}
+.guide-reading-prose .guide-spoiler-summary:hover { color: var(--color-primary); }
+.guide-reading-prose .guide-spoiler[open] > .guide-spoiler-summary { border-bottom: 1px solid var(--border-card); }
+.guide-reading-prose .guide-spoiler-body { padding: 4px 16px 12px; }
+
+
+/* ==========================================================================
+   ANLEITUNGEN DIREKT SCHREIBEN (GuideRichEditor): sieht aus wie die Leseansicht
+   ========================================================================== */
+.guide-rich-editor {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-card);
+  border-radius: 16px;
+  background: var(--bg-input, var(--bg-card));
+  min-height: 0;
+}
+.guide-rich-editor:focus-within { border-color: var(--color-primary); box-shadow: 0 0 0 3px var(--color-primary-soft); }
+.guide-rich-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 6px;
+  border-bottom: 1px solid var(--border-card);
+  background: var(--bg-well);
+  border-radius: 16px 16px 0 0;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+.guide-rich-tool {
+  width: 34px;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.guide-rich-tool:hover:not(:disabled) { background: var(--bg-card); color: var(--text-main); }
+.guide-rich-tool.active { background: var(--color-primary-soft); color: var(--color-primary); }
+.guide-rich-tool:disabled { opacity: 0.35; cursor: default; }
+.guide-rich-body { flex: 1; min-height: 0; overflow-y: auto; max-width: none; }
+.guide-rich-body .guide-rich-content { min-height: 260px; padding: 14px 16px; outline: none; user-select: text; -webkit-user-select: text; }
+.guide-rich-body .guide-rich-content * { user-select: text; -webkit-user-select: text; }
+
+/* Gleiche Optik wie renderMarkdownContent (guide-h1, guide-p ...), nur mit normalen Tags */
+.guide-rich-content h1 { font-size: 22px; font-weight: 800; margin: 0 0 16px 0; }
+.guide-rich-content h2 { font-size: 18px; font-weight: 700; margin: 24px 0 10px 0; }
+.guide-rich-content h3 { font-size: 15px; font-weight: 600; margin: 20px 0 8px 0; color: var(--color-primary); }
+.guide-rich-content > :first-child { margin-top: 0; }
+.guide-rich-content p { margin: 0 0 14px 0; opacity: 0.92; }
+.guide-rich-content ul, .guide-rich-content ol { margin: 0 0 16px 0; padding-left: 24px; }
+.guide-rich-content li > p { margin: 0 0 4px 0; }
+.guide-rich-content code { background: var(--bg-well); border: 1px solid var(--border-card); padding: 2px 6px; border-radius: 6px; font-family: monospace; font-size: 13px; color: var(--color-primary); }
+.guide-rich-content a { color: var(--color-primary); text-decoration: underline; text-underline-offset: 3px; }
+.guide-rich-content blockquote {
+  background: var(--color-primary-soft);
+  border-left: 4px solid var(--color-primary);
+  border-radius: 0 12px 12px 0;
+  padding: 12px 16px;
+  margin: 16px 0;
+  font-size: 13.5px;
+}
+.guide-rich-content blockquote p { margin: 0; }
+.guide-rich-content img {
+  display: block;
+  max-width: 100%;
+  max-height: 420px;
+  margin: 16px 0;
+  border-radius: 12px;
+  border: 1px solid var(--border-card);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+}
+.guide-rich-content img.ProseMirror-selectednode { outline: 3px solid var(--color-primary); }
+/* Spoiler im Editor: Kasten wie beim Lesen. Beim Schreiben ist der Inhalt immer sichtbar,
+   zugeklappt wird er erst in der Leseansicht. Deshalb gibt es hier keinen Aufklapp-Knopf. */
+.guide-rich-content .guide-spoiler { margin: 12px 0; border: 1px dashed var(--color-primary-border); border-radius: 14px; background: var(--bg-well); padding: 10px 14px; }
+.guide-rich-content .guide-spoiler > button { display: none; }
+.guide-rich-content .guide-spoiler-summary { font-weight: 700; list-style: none; display: block; }
+.guide-rich-content .guide-spoiler-summary::-webkit-details-marker { display: none; }
+.guide-rich-content .guide-spoiler-body,
+.guide-rich-content .guide-spoiler-body[hidden] { display: block !important; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border-card); }

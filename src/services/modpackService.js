@@ -142,6 +142,12 @@ export function setModSide(draft, slug, side) {
   return { ...draft, mods: draft.mods.map(m => (m.slug === slug ? { ...m, side } : m)) };
 }
 
+// Pflicht-Mod: muss bei jedem Spieler aktiv sein. Abgeschaltet oder gelöscht holt der Abgleich sie beim Start zurück.
+// Ohne Markierung entscheidet der Spieler selbst (nur neue und aktualisierte Mods kommen automatisch).
+export function setModRequired(draft, slug, required) {
+  return { ...draft, mods: draft.mods.map(m => (m.slug === slug ? { ...m, required: Boolean(required) } : m)) };
+}
+
 export function toggleModInDraft(draft, slug) {
   const target = draft.mods.find(m => m.slug === slug);
   if (!target) return { draft, warnings: [] };
@@ -172,13 +178,15 @@ export function diffManifests(published, draft) {
       const old = before.get(m.slug);
       return old.versionId !== m.versionId 
         || (old.side || 'both') !== (m.side || 'both')
-        || Boolean(old.disabled) !== Boolean(m.disabled);
+        || Boolean(old.disabled) !== Boolean(m.disabled)
+        || Boolean(old.required) !== Boolean(m.required);
     })
     .map(m => ({ 
       ...m, 
       fromVersion: before.get(m.slug).versionNumber || null, 
       fromSide: before.get(m.slug).side || 'both',
-      fromDisabled: Boolean(before.get(m.slug).disabled)
+      fromDisabled: Boolean(before.get(m.slug).disabled),
+      fromRequired: Boolean(before.get(m.slug).required)
     }));
 
   // Ressourcen- und Shaderpakete, getrennt von den Mods

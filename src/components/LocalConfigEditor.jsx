@@ -1,9 +1,11 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   FileText, Folder, RefreshCw, Save, Search, Check, AlertCircle,
-  Sliders, Code, ChevronRight, ChevronDown, FileCode, SlidersHorizontal, ArrowLeft
+  Sliders, Code, ChevronRight, ChevronDown, FileCode, SlidersHorizontal, ArrowLeft, Trash2, Plus, X
 } from 'lucide-react';
 import { appConfirm, appAlert } from '../utils/appDialog';
+import { parseConfig, applyConfigEdit, prettifyConfigKey } from '../utils/configParser';
+import Dropdown from './common/Dropdown';
 
 // target 'test': Configs der Testinstanz (Server-Admin). Ohne Angabe: Configs des Spielers.
 export default function LocalConfigEditor({ target } = {}) {
@@ -142,6 +144,28 @@ export default function LocalConfigEditor({ target } = {}) {
     }
   };
 
+  // Config löschen (kommt in den Papierkorb). Die Mod legt sie beim nächsten Start neu an, wenn sie sie braucht.
+  const handleDelete = async () => {
+    if (!selectedFile || !window.electronAPI?.deleteLocalConfigFile) return;
+    const ok = await appConfirm(`"${selectedFile.path}" löschen? Die Datei kommt in den Papierkorb. Ist die Mod noch installiert, legt sie die Config beim nächsten Start mit Standardwerten neu an.`, {
+      title: 'Config löschen?',
+      confirmLabel: 'Löschen',
+      cancelLabel: 'Abbrechen',
+      danger: true
+    });
+    if (!ok) return;
+    const res = await window.electronAPI.deleteLocalConfigFile(selectedFile.path, target);
+    if (!res?.success) {
+      appAlert(res?.error || 'Die Datei konnte nicht gelöscht werden.', { warning: true });
+      return;
+    }
+    setSelectedFile(null);
+    setFileContent('');
+    setInitialContent('');
+    setMobileView('list');
+    loadFileList(true);
+  };
+
   // Gefilterte Dateien nach Suchbegriff
   const filteredFiles = useMemo(() => {
     const q = filterQuery.trim().toLowerCase();
@@ -164,163 +188,13 @@ export default function LocalConfigEditor({ target } = {}) {
     return groups;
   }, [filteredFiles]);
 
-  // VISUELLER PARSER: Wandelt Konfigurationszeilen (YAML, Properties, TOML, JSON) in interaktive Felder um
-  const visualConfigItems = useMemo(() => {
-    if (!fileContent) return [];
-    const lines = fileContent.split(/\r?\n/);
-    const items = [];
-    let currentComment = [];
+  // Grafischer Editor: die Datei als Ganzes lesen (Gruppen, Listen, Kommentare), siehe configParser.js
+  const parsedConfig = useMemo(() => (selectedFile ? parseConfig(selectedFile.name, fileContent) : { items: [] }), [fileContent, selectedFile]);
+  const visualConfigItems = parsedConfig.items;
 
-    const isYaml = selectedFile?.name?.endsWith('.yml') || selectedFile?.name?.endsWith('.yaml');
-
-    lines.forEach((rawLine, index) => {
-      const trimmed = rawLine.trim();
-
-      // Kommentarzeile
-      if (trimmed.startsWith('#') || trimmed.startsWith('//')) {
-        currentComment.push(trimmed.replace(/^#+\s*|^\/\/+\s*/, ''));
-        return;
-      }
-
-      // Leerzeile oder reine Strukturklammern
-      if (!trimmed || trimmed === '{' || trimmed === '}' || trimmed === '[' || trimmed === ']') {
-        if (currentComment.length > 0) {
-          items.push({ type: 'comment_block', text: currentComment.join('\n'), index });
-          currentComment = [];
-        }
-        return;
-      }
-
-      // Abschnitts-Überschrift (z. B. "[general]" in TOML/INI oder "section:" in YAML)
-      if (/^\[.+\]$/.test(trimmed) || (isYaml && /^[a-zA-Z0-9_\-\.]+\s*:$/.test(trimmed))) {
-        const title = trimmed.replace(/:$/, '').replace(/^\[|\]$/g, '');
-        items.push({
-          type: 'section_header',
-          title,
-          description: currentComment.join('\n'),
-          index
-        });
-        currentComment = [];
-        return;
-      }
-
-      // Fall 1: JSON-Zeile (z. B. `"safeMode": true,` oder `"key": "value"`)
-      const jsonMatch = rawLine.match(/^(\s*)"([^"]+)"\s*:\s*(.*)$/);
-      if (jsonMatch) {
-        const indent = jsonMatch[1];
-        const key = jsonMatch[2];
-        let valRaw = jsonMatch[3].trim();
-        let hasTrailingComma = false;
-        if (valRaw.endsWith(',')) {
-          hasTrailingComma = true;
-          valRaw = valRaw.slice(0, -1).trim();
-        }
-
-        // Verschachtelte Objekte oder Arrays überspringen (bleiben im Quelltext-Editor bearbeitbar)
-        if (!valRaw.startsWith('{') && !valRaw.startsWith('[')) {
-          let valType = 'string';
-          let rawClean = valRaw.replace(/^['"]|['"]$/g, '');
-          if (rawClean.toLowerCase() === 'true' || rawClean.toLowerCase() === 'false') {
-            valType = 'boolean';
-          } else if (/^-?\d+(\.\d+)?$/.test(rawClean)) {
-            valType = 'number';
-          }
-
-          items.push({
-            type: 'setting',
-            isJson: true,
-            hasTrailingComma,
-            lineIndex: index,
-            indent,
-            key,
-            separator: ':',
-            value: rawClean,
-            valType,
-            originalValue: valRaw,
-            description: currentComment.join(' '),
-            rawLine
-          });
-          currentComment = [];
-          return;
-        }
-      }
-
-      // Fall 2: Key-Value-Paar (YAML: "key: value", Properties/TXT: "key=value" oder "key:value", TOML: "key = value")
-      const kvMatch = rawLine.match(/^(\s*)([a-zA-Z0-9_\-\.]+)\s*(:|=)\s*(.*)$/);
-      if (kvMatch) {
-        const indent = kvMatch[1];
-        const key = kvMatch[2];
-        const separator = kvMatch[3];
-        let value = kvMatch[4].trim();
-
-        // Trailing inline comments entfernen
-        let inlineComment = '';
-        const inlineCommentMatch = value.match(/\s+#\s*(.*)$/);
-        if (inlineCommentMatch) {
-          inlineComment = inlineCommentMatch[1];
-          value = value.slice(0, inlineCommentMatch.index).trim();
-        }
-
-        // Typ ermitteln
-        let valType = 'string';
-        let rawClean = value.replace(/^['"]|['"]$/g, '');
-
-        if (rawClean.toLowerCase() === 'true' || rawClean.toLowerCase() === 'false') {
-          valType = 'boolean';
-        } else if (/^-?\d+(\.\d+)?$/.test(rawClean)) {
-          valType = 'number';
-        }
-
-        items.push({
-          type: 'setting',
-          isJson: false,
-          lineIndex: index,
-          indent,
-          key,
-          separator,
-          value: rawClean,
-          valType,
-          originalValue: value,
-          description: currentComment.join(' ') || inlineComment,
-          rawLine
-        });
-        currentComment = [];
-      } else {
-        currentComment = [];
-      }
-    });
-
-    return items;
-  }, [fileContent, selectedFile]);
-
-  // Ändert einen Wert im visuellen Editor
+  // Ändert genau den Wert an seiner Stelle in der Datei, der Rest bleibt unverändert
   const handleVisualChange = (item, newValue) => {
-    const isCrlf = fileContent.includes('\r\n');
-    const lineEnding = isCrlf ? '\r\n' : '\n';
-    const lines = fileContent.split(/\r?\n/);
-
-    let formattedValue = newValue;
-    if (item.isJson) {
-      if (item.valType === 'string') {
-        formattedValue = JSON.stringify(newValue);
-      }
-      const comma = item.hasTrailingComma ? ',' : '';
-      lines[item.lineIndex] = `${item.indent}"${item.key}": ${formattedValue}${comma}`;
-    } else {
-      if (item.valType === 'string' && (item.originalValue.startsWith('"') || item.originalValue.startsWith("'"))) {
-        const quote = item.originalValue[0];
-        formattedValue = `${quote}${newValue}${quote}`;
-      }
-      // Trailing inline comment wieder anhängen falls vorhanden
-      const trailingCommentMatch = item.rawLine.match(/\s+#.*$/);
-      const trailingComment = trailingCommentMatch ? trailingCommentMatch[0] : '';
-      
-      // Bei Optionen ohne Leerzeichen vor dem Wert (wie standardmäßig in options.txt) oder mit Leerzeichen
-      const space = (item.separator === ':' && !item.rawLine.includes(': ')) ? '' : ' ';
-      lines[item.lineIndex] = `${item.indent}${item.key}${item.separator}${space}${formattedValue}${trailingComment}`;
-    }
-
-    setFileContent(lines.join(lineEnding));
+    setFileContent(prev => applyConfigEdit(prev, { ...item, format: parsedConfig.format }, newValue));
   };
 
   const hasSettingsInVisual = visualConfigItems.some(i => i.type === 'setting');
@@ -575,6 +449,19 @@ export default function LocalConfigEditor({ target } = {}) {
               </button>
             </div>
 
+            {/* Löschen */}
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={handleDelete}
+              disabled={!selectedFile || !window.electronAPI?.deleteLocalConfigFile}
+              title="Config löschen"
+              aria-label="Config löschen"
+              style={{ padding: '7px 10px', color: '#dc2626' }}
+            >
+              <Trash2 size={13} />
+            </button>
+
             {/* Speichern Button */}
             <button
               type="button"
@@ -654,7 +541,10 @@ export default function LocalConfigEditor({ target } = {}) {
                     fontSize: '13px'
                   }}
                 >
-                  <p style={{ margin: '0 0 8px 0', fontWeight: 600 }}>Keine einfachen Schalter/Werte in dieser Datei erkannt.</p>
+                  <p style={{ margin: '0 0 8px 0', fontWeight: 600 }}>
+                    {parsedConfig.error ? 'Die Datei hat einen Fehler und lässt sich nur im Quelltext bearbeiten.' : 'In dieser Datei gibt es keine Einstellungen zum Anklicken.'}
+                  </p>
+                  {parsedConfig.error && <p style={{ margin: '0 0 8px 0', fontSize: '12px', fontFamily: 'monospace' }}>{parsedConfig.error}</p>}
                   <button
                     type="button"
                     className="btn-secondary"
@@ -668,159 +558,113 @@ export default function LocalConfigEditor({ target } = {}) {
               )}
 
               {visualConfigItems.map((item, i) => {
-                if (item.type === 'section_header') {
+                // Untergruppen leicht einrücken (z. B. "quality" in sodium-options.json)
+                const indent = Math.min(item.depth || 0, 4) * 14;
+                if (item.type === 'section') {
                   return (
                     <div
                       key={i}
+                      className="lce-section"
                       style={{
-                        marginTop: '16px',
+                        marginTop: item.depth > 0 ? '8px' : '16px',
+                        marginLeft: `${indent}px`,
                         paddingBottom: '6px',
-                        borderBottom: '2px solid rgba(234, 88, 12, 0.2)',
-                        display: 'flex',
-                        alignItems: 'baseline',
-                        gap: '10px'
+                        borderBottom: `${item.depth > 0 ? 1 : 2}px solid var(--color-primary-border, rgba(234, 88, 12, 0.2))`
                       }}
                     >
-                      <span style={{ fontSize: '15px', fontWeight: 800, color: 'var(--color-primary)' }}>
-                        {item.title}
+                      <span style={{ fontSize: item.depth > 0 ? '13.5px' : '15px', fontWeight: 800, color: 'var(--color-primary)', wordBreak: 'break-word' }}>
+                        {item.title.split(' › ').map(prettifyConfigKey).join(' › ')}
                       </span>
                       {item.description && (
-                        <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                        <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px', whiteSpace: 'pre-line' }}>
                           {item.description}
-                        </span>
+                        </div>
                       )}
                     </div>
                   );
                 }
 
-                if (item.type === 'setting') {
-                  return (
-                    <div
-                      key={i}
-                      className="lce-setting"
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        flexWrap: 'wrap',
-                        gap: '10px',
-                        padding: '10px 14px',
-                        background: item.key === 'enabled' ? 'var(--color-primary-soft)' : 'var(--bg-well)',
-                        border: `1px solid ${item.key === 'enabled' ? 'var(--color-primary-border)' : 'var(--border-card)'}`,
-                        borderRadius: '12px',
-                        transition: 'all 0.15s ease'
-                      }}
-                    >
-                      {/* Label & Beschreibung */}
-                      <div className="lce-setting-label">
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                          <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-main)', fontFamily: 'monospace' }}>
-                            {item.key}
+                const isOn = String(item.value).toLowerCase() === 'true';
+                return (
+                  <div
+                    key={i}
+                    className="lce-setting"
+                    style={{
+                      display: 'flex',
+                      alignItems: item.valType === 'list' ? 'flex-start' : 'center',
+                      justifyContent: 'space-between',
+                      flexWrap: 'wrap',
+                      gap: '10px',
+                      marginLeft: `${indent}px`,
+                      padding: '10px 14px',
+                      background: item.key === 'enabled' ? 'var(--color-primary-soft)' : 'var(--bg-well)',
+                      border: `1px solid ${item.key === 'enabled' ? 'var(--color-primary-border)' : 'var(--border-card)'}`,
+                      borderRadius: '12px'
+                    }}
+                  >
+                    <div className="lce-setting-label">
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--text-main)', wordBreak: 'break-word' }}>
+                          {prettifyConfigKey(item.key)}
+                        </span>
+                        {item.key === 'enabled' && (
+                          <span style={{ fontSize: '10.5px', background: 'var(--color-primary)', color: '#ffffff', padding: '1px 6px', borderRadius: '6px', fontWeight: 700 }}>
+                            Hauptschalter
                           </span>
-                          {item.key === 'enabled' && (
-                            <span style={{ fontSize: '10.5px', background: 'var(--color-primary)', color: '#ffffff', padding: '1px 6px', borderRadius: '6px', fontWeight: 700 }}>
-                              Hauptschalter
-                            </span>
-                          )}
+                        )}
+                      </div>
+                      {/* Der echte Name in der Datei, klein darunter (zum Wiederfinden im Quelltext) */}
+                      <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontFamily: 'monospace', opacity: 0.75, wordBreak: 'break-all' }}>{item.key}</div>
+                      {item.description && (
+                        <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginTop: '2px', lineHeight: 1.4, whiteSpace: 'pre-line' }}>
+                          {item.description}
                         </div>
-                        {item.description && (
-                          <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginTop: '2px', lineHeight: 1.4 }}>
-                            {item.description}
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Interaktives Steuerelement */}
-                      <div className="lce-setting-control" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        {item.valType === 'boolean' ? (
-                          /* Toggle-Switch */
-                          <label
-                            style={{
-                              position: 'relative',
-                              display: 'inline-block',
-                              width: '48px',
-                              height: '26px',
-                              cursor: 'pointer'
-                            }}
-                          >
-                            <input
-                              type="checkbox"
-                              checked={item.value.toLowerCase() === 'true'}
-                              onChange={(e) => handleVisualChange(item, e.target.checked ? 'true' : 'false')}
-                              style={{ opacity: 0, width: 0, height: 0 }}
-                            />
-                            <span
-                              style={{
-                                position: 'absolute',
-                                top: 0,
-                                left: 0,
-                                right: 0,
-                                bottom: 0,
-                                background: item.value.toLowerCase() === 'true' ? '#10b981' : '#cbd5e1',
-                                borderRadius: '999px',
-                                transition: '0.2s ease',
-                                boxShadow: 'inset 0 1px 3px rgba(0,0,0,0.1)'
-                              }}
-                            >
-                              <span
-                                style={{
-                                  position: 'absolute',
-                                  content: '""',
-                                  height: '20px',
-                                  width: '20px',
-                                  left: item.value.toLowerCase() === 'true' ? '25px' : '3px',
-                                  bottom: '3px',
-                                  background: '#ffffff',
-                                  borderRadius: '50%',
-                                  transition: '0.2s ease',
-                                  boxShadow: '0 2px 4px rgba(0,0,0,0.2)'
-                                }}
-                              />
-                            </span>
-                          </label>
-                        ) : item.valType === 'number' ? (
-                          /* Number-Input */
-                          <input
-                            type="number"
-                            value={item.value}
-                            onChange={(e) => handleVisualChange(item, e.target.value)}
-                            style={{
-                              width: '110px',
-                              padding: '6px 10px',
-                              borderRadius: '8px',
-                              border: '1px solid var(--border-card)',
-                              fontSize: '13px',
-                              fontFamily: 'monospace',
-                              textAlign: 'right',
-                              background: 'var(--bg-input)',
-                              color: 'var(--text-main)'
-                            }}
-                          />
-                        ) : (
-                          /* Text-Input */
-                          <input
-                            type="text"
-                            value={item.value}
-                            onChange={(e) => handleVisualChange(item, e.target.value)}
-                            style={{
-                              width: '220px',
-                              maxWidth: '100%',
-                              padding: '6px 10px',
-                              borderRadius: '8px',
-                              border: '1px solid var(--border-card)',
-                              fontSize: '13px',
-                              fontFamily: 'monospace',
-                              background: 'var(--bg-input)',
-                              color: 'var(--text-main)'
-                            }}
-                          />
-                        )}
-                      </div>
+                      )}
                     </div>
-                  );
-                }
 
-                return null;
+                    <div className="lce-setting-control" style={{ display: 'flex', alignItems: 'center', gap: '8px', maxWidth: '100%' }}>
+                      {item.valType === 'boolean' ? (
+                        <label style={{ position: 'relative', display: 'inline-block', width: '48px', height: '26px', cursor: 'pointer' }}>
+                          <input
+                            type="checkbox"
+                            checked={isOn}
+                            onChange={(e) => handleVisualChange(item, e.target.checked ? 'true' : 'false')}
+                            aria-label={item.key}
+                            style={{ opacity: 0, width: 0, height: 0 }}
+                          />
+                          <span style={{ position: 'absolute', inset: 0, background: isOn ? '#10b981' : '#cbd5e1', borderRadius: '999px', transition: '0.2s ease', boxShadow: 'inset 0 1px 3px rgba(0,0,0,0.1)' }}>
+                            <span style={{ position: 'absolute', height: '20px', width: '20px', left: isOn ? '25px' : '3px', bottom: '3px', background: '#ffffff', borderRadius: '50%', transition: '0.2s ease', boxShadow: '0 2px 4px rgba(0,0,0,0.2)' }} />
+                          </span>
+                        </label>
+                      ) : item.valType === 'list' ? (
+                        <ConfigListEditor values={item.list.map(l => String(l.value))} onChange={(next) => handleVisualChange(item, next)} label={item.key} />
+                      ) : item.options ? (
+                        <Dropdown value={item.value} onChange={(e) => handleVisualChange(item, e.target.value)} aria-label={item.key} style={{ minWidth: '160px', height: '32px', fontSize: '12.5px' }}>
+                          {(item.options.includes(item.value) ? item.options : [item.value, ...item.options]).map(opt => (
+                            <option key={opt} value={opt}>{opt}</option>
+                          ))}
+                        </Dropdown>
+                      ) : item.valType === 'number' ? (
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          value={item.value}
+                          onChange={(e) => handleVisualChange(item, e.target.value.replace(',', '.'))}
+                          aria-label={item.key}
+                          style={{ width: '120px', padding: '6px 10px', borderRadius: '8px', border: '1px solid var(--border-card)', fontSize: '13px', fontFamily: 'monospace', textAlign: 'right', background: 'var(--bg-input)', color: 'var(--text-main)' }}
+                        />
+                      ) : (
+                        <input
+                          type="text"
+                          value={item.value}
+                          onChange={(e) => handleVisualChange(item, e.target.value)}
+                          aria-label={item.key}
+                          style={{ width: '240px', maxWidth: '100%', padding: '6px 10px', borderRadius: '8px', border: '1px solid var(--border-card)', fontSize: '13px', fontFamily: 'monospace', background: 'var(--bg-input)', color: 'var(--text-main)' }}
+                        />
+                      )}
+                    </div>
+                  </div>
+                );
               })}
             </div>
           )}
@@ -831,3 +675,51 @@ export default function LocalConfigEditor({ target } = {}) {
   );
 }
 
+// Liste aus einfachen Werten (z. B. gesperrte Blöcke): Einträge entfernen oder neue hinzufügen
+function ConfigListEditor({ values, onChange, label }) {
+  const [draft, setDraft] = useState('');
+  const add = () => {
+    const v = draft.trim();
+    if (!v) return;
+    onChange([...values, v]);
+    setDraft('');
+  };
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', width: '320px', maxWidth: '100%' }}>
+      {values.length > 0 ? (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+          {values.map((v, k) => (
+            <span key={`${k}-${v}`} className="lce-chip" style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', maxWidth: '100%', padding: '3px 4px 3px 9px', borderRadius: '999px', background: 'var(--bg-card)', border: '1px solid var(--border-card)', fontSize: '12px', fontFamily: 'monospace' }}>
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={v}>{v}</span>
+              <button
+                type="button"
+                onClick={() => onChange(values.filter((_, j) => j !== k))}
+                aria-label={`${v} entfernen`}
+                title="Entfernen"
+                style={{ display: 'flex', border: 'none', background: 'transparent', color: 'var(--text-muted)', cursor: 'pointer', padding: '2px', borderRadius: '999px' }}
+              >
+                <X size={12} />
+              </button>
+            </span>
+          ))}
+        </div>
+      ) : (
+        <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Leer</span>
+      )}
+      <div style={{ display: 'flex', gap: '6px' }}>
+        <input
+          type="text"
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } }}
+          placeholder="Neuer Eintrag"
+          aria-label={`Eintrag zu ${label} hinzufügen`}
+          style={{ flex: 1, minWidth: 0, padding: '6px 10px', borderRadius: '8px', border: '1px solid var(--border-card)', fontSize: '12.5px', fontFamily: 'monospace', background: 'var(--bg-input)', color: 'var(--text-main)' }}
+        />
+        <button type="button" className="btn-secondary" onClick={add} disabled={!draft.trim()} title="Hinzufügen" aria-label="Hinzufügen" style={{ padding: '6px 10px' }}>
+          <Plus size={13} />
+        </button>
+      </div>
+    </div>
+  );
+}

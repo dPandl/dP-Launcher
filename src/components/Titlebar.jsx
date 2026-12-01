@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { Minus, Square, X, Tv } from 'lucide-react';
+import { Minus, Square, X, Tv, Smartphone } from 'lucide-react';
 
-export default function Titlebar({ activeSeason, currentVersion, tvMode = false, onToggleTv }) {
+export default function Titlebar({ activeSeason, currentVersion, tvMode = false, onToggleTv, onOpenCompanion }) {
   const [isMaximized, setIsMaximized] = useState(false);
 
   useEffect(() => {
@@ -51,6 +51,16 @@ export default function Titlebar({ activeSeason, currentVersion, tvMode = false,
       </div>
 
       <div className="titlebar-controls">
+        {onOpenCompanion && (
+          <button
+            className="titlebar-btn"
+            title="Handy-Anbindung: den Launcher vom Handy steuern"
+            aria-label="Handy-Anbindung"
+            onClick={onOpenCompanion}
+          >
+            <Smartphone size={15} />
+          </button>
+        )}
         <button
           className={`titlebar-btn ${tvMode ? 'active' : ''}`}
           title={tvMode ? 'TV-Modus ausschalten' : 'TV-Modus einschalten (Controller und Tastatur)'}

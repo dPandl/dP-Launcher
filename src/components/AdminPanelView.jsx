@@ -583,7 +583,7 @@ export default function AdminPanelView({
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', maxHeight: '100%', gap: '14px', flex: 1, minHeight: 0, overflow: 'hidden', padding: 0, boxSizing: 'border-box' }}>
       {/* Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px', flexShrink: 0 }}>
+      <div className="admin-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px', flexShrink: 0 }}>
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '4px' }}>
             <span className="badge badge-accent" style={{ padding: '3px 8px', fontSize: '11px' }}>
@@ -631,7 +631,7 @@ export default function AdminPanelView({
       )}
 
       {/* Hauptbereiche: Modpack vs. Server & Subtabs */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap', flexShrink: 0 }}>
+      <div className="admin-nav" style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap', flexShrink: 0 }}>
         <div className="segmented-control" style={{ alignSelf: 'flex-start' }}>
           <button
             type="button"

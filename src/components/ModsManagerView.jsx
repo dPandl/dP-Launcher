@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { FolderOpen, Trash2, ToggleLeft, ToggleRight, RefreshCw, Package, Sparkles, Palette, ShoppingBag, FolderArchive, Search, ArrowUpDown, Sliders, Box, Layers, Globe, ArrowUpCircle } from 'lucide-react';
+import { FolderOpen, Trash2, ToggleLeft, ToggleRight, RefreshCw, Package, Sparkles, Palette, ShoppingBag, FolderArchive, Search, ArrowUpDown, Sliders, Box, Layers, Globe, ArrowUpCircle, Lock } from 'lucide-react';
 import { appConfirm, appAlert } from '../utils/appDialog';
 import ModrinthStoreView from './ModrinthStoreView';
 import LocalConfigEditor from './LocalConfigEditor';
@@ -64,6 +64,12 @@ export default function ModsManagerView({ manifest, settings, initialInstanceId 
   const storeManifest = targetInstance
     ? { gameVersion: targetInstance.gameVersion, loader: targetInstance.loader === 'vanilla' ? 'fabric' : targetInstance.loader, mods: [], serverName: targetInstance.name }
     : manifest;
+  // Pflicht-Mods des Servers (vom Admin markiert): bleiben immer aktiv, der Launcher holt sie beim Start zurück
+  const requiredFiles = useMemo(() => new Set(
+    targetInstance ? [] : (manifest?.mods || [])
+      .filter(m => m.required && !m.disabled && m.side !== 'server')
+      .map(m => m.filename || `${m.slug}.jar`)
+  ), [manifest, targetInstance]);
   const [mainTab, setMainTab] = useState(initialTab); // 'installed' | 'store'
   const [category, setCategory] = useState('mods'); // 'mods' | 'shaderpacks' | 'resourcepacks' | 'configs'
   const [items, setItems] = useState([]);
@@ -446,6 +452,7 @@ export default function ModsManagerView({ manifest, settings, initialInstanceId 
                   const sizeMb = (item.size / (1024 * 1024)).toFixed(2);
                   const FallbackIcon = category === 'shaderpacks' ? Sparkles : (category === 'resourcepacks' ? Palette : Package);
                   const isDisabled = !item.enabled;
+                  const isRequired = category === 'mods' && requiredFiles.has(item.filename.replace(/.disabled$/, ''));
                   const dateText = item.modified
                     ? new Date(item.modified).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' })
                     : '';
@@ -467,7 +474,15 @@ export default function ModsManagerView({ manifest, settings, initialInstanceId 
                         transition: 'all 0.15s ease'
                       }}
                     >
-                      {category === 'mods' && (
+                      {isRequired ? (
+                        <span
+                          style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 26, flexShrink: 0, color: '#8b5cf6' }}
+                          title="Pflicht-Mod: der Server braucht sie, sie bleibt immer aktiv"
+                          aria-label="Pflicht-Mod"
+                        >
+                          <Lock size={18} />
+                        </span>
+                      ) : category === 'mods' && (
                         <button
                           type="button"
                           onClick={() => handleToggle(item.filename)}
@@ -535,6 +550,9 @@ export default function ModsManagerView({ manifest, settings, initialInstanceId 
                           {isDisabled && (
                             <span className="badge" style={{ color: '#94a3b8', fontSize: '11px', padding: '1px 8px' }}>deaktiviert</span>
                           )}
+                          {isRequired && (
+                            <span className="badge" style={{ color: '#8b5cf6', fontSize: '11px', padding: '1px 8px' }} title="Der Server braucht diese Mod, sie bleibt immer aktiv">Pflicht</span>
+                          )}
                           {updates[item.filename] && (
                             <span
                               className="badge"
@@ -552,7 +570,7 @@ export default function ModsManagerView({ manifest, settings, initialInstanceId 
                       </div>
                       </div>
 
-                      {updates[item.filename] && (
+                      {updates[item.filename] && !isRequired && (
                         <button
                           type="button"
                           className="btn-secondary"
@@ -564,15 +582,17 @@ export default function ModsManagerView({ manifest, settings, initialInstanceId 
                           {updatingFile === item.filename ? <RefreshCw size={13} className="spin" /> : <ArrowUpCircle size={13} />}
                         </button>
                       )}
-                      <button
-                        type="button"
-                        className="btn-secondary"
-                        style={{ padding: '6px 10px', color: '#dc2626' }}
-                        onClick={() => handleDelete(item.filename)}
-                        title="Datei löschen"
-                      >
-                        <Trash2 size={13} />
-                      </button>
+                      {!isRequired && (
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          style={{ padding: '6px 10px', color: '#dc2626' }}
+                          onClick={() => handleDelete(item.filename)}
+                          title="Datei löschen"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      )}
                     </div>
                   );
                 })}

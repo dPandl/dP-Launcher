@@ -1,3 +1,4 @@
+import './SeasonalEffects.css';
 import React, { useMemo } from 'react';
 
 // Generiert reproduzierbare Partikel-Positionen für eine Jahreszeit

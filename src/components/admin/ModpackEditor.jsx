@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Trash2, RefreshCw, ArrowUpCircle, RotateCcw, AlertCircle, ToggleLeft, ToggleRight, Search, ArrowUpDown, Copy, Check, Sparkles, Layers, Box, Star, Sliders, FilePlus } from 'lucide-react';
+import { Trash2, RefreshCw, ArrowUpCircle, RotateCcw, AlertCircle, ToggleLeft, ToggleRight, Search, ArrowUpDown, Copy, Check, Sparkles, Layers, Box, Star, Sliders, FilePlus, Lock, LockOpen } from 'lucide-react';
 import {
   removeModFromDraft,
   updateModInDraft,
   toggleModInDraft,
   setModSide,
+  setModRequired,
   diffManifests,
   removeResourcepackFromDraft,
   toggleResourcepackActive,
@@ -282,7 +283,7 @@ export default function ModpackEditor({ draft, published, warnings, onDraftChang
       <div className="glass-card" style={{ flex: 1, minHeight: 0, height: '100%', display: 'flex', flexDirection: 'column', padding: '16px 18px', overflow: 'hidden' }}>
         
         {/* Haupt-Tabs: Mods, Ressourcenpakete, Shader */}
-        <div style={{ display: 'flex', gap: '8px', marginBottom: '14px', borderBottom: '1px solid var(--border-card)', paddingBottom: '12px', flexShrink: 0 }}>
+        <div className="me-tabs" style={{ display: 'flex', gap: '8px', marginBottom: '14px', borderBottom: '1px solid var(--border-card)', paddingBottom: '12px', flexShrink: 0 }}>
           <button
             type="button"
             onClick={() => setActiveTab('mods')}
@@ -375,7 +376,7 @@ export default function ModpackEditor({ draft, published, warnings, onDraftChang
         {/* Tab 1: Mods */}
         {activeTab === 'mods' && (
           <>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px', flexShrink: 0 }}>
+            <div className="me-head" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px', flexShrink: 0 }}>
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <h2 style={{ fontSize: '16px', fontWeight: 700, margin: 0, color: 'var(--text-main)' }}>
@@ -420,7 +421,7 @@ export default function ModpackEditor({ draft, published, warnings, onDraftChang
             </div>
 
             {/* Suchfeld, Sortierung & Filterleiste */}
-            <div style={{ display: 'flex', gap: '10px', alignItems: 'center', marginBottom: '12px', flexShrink: 0, flexWrap: 'wrap' }}>
+            <div className="me-toolbar" style={{ display: 'flex', gap: '10px', alignItems: 'center', marginBottom: '12px', flexShrink: 0, flexWrap: 'wrap' }}>
               <div style={{ position: 'relative', flex: 1, minWidth: '220px' }}>
                 <Search size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
                 <input
@@ -527,7 +528,7 @@ export default function ModpackEditor({ draft, published, warnings, onDraftChang
               </div>
             )}
 
-            <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden', paddingRight: '4px', paddingBottom: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <div className="me-list" style={{ flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden', paddingRight: '4px', paddingBottom: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
               {filteredAndSortedMods.map(mod => {
                 const iconUrl = mod.iconUrl || iconMap[mod.slug] || iconMap[mod.projectId];
                 const isDisabled = Boolean(mod.disabled);
@@ -608,6 +609,7 @@ export default function ModpackEditor({ draft, published, warnings, onDraftChang
                             {mod.name}
                           </span>
                           {isDisabled && <StatusBadge color="#94a3b8">deaktiviert</StatusBadge>}
+                          {mod.required && <StatusBadge color="#8b5cf6" title="Pflicht-Mod: muss bei jedem Spieler aktiv sein">Pflicht</StatusBadge>}
                           {mod.custom && <StatusBadge color="#0ea5e9" title="Eigene Mod, liegt im Ordner custom-mods des Modpack-Repositorys">Eigene Mod</StatusBadge>}
                           {availableUpdates[`mods:${mod.slug}`] && <StatusBadge color="#f59e0b" title={`Neue Version verfügbar: ${mod.versionNumber} → ${availableUpdates[`mods:${mod.slug}`].versionNumber}`}>Update {availableUpdates[`mods:${mod.slug}`].versionNumber}</StatusBadge>}
                           {addedSlugs.has(mod.slug) && <StatusBadge color="#059669">neu</StatusBadge>}
@@ -637,6 +639,26 @@ export default function ModpackEditor({ draft, published, warnings, onDraftChang
                         <option key={option.id} value={option.id}>{option.label}</option>
                       ))}
                     </Dropdown>
+
+                    {/* Pflicht-Mod: kommt bei jedem Spieler zurück, auch wenn er sie abschaltet oder löscht */}
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{
+                        padding: '6px 10px',
+                        color: mod.required ? 'var(--color-primary)' : 'var(--text-muted)',
+                        borderColor: mod.required ? 'var(--color-primary-border)' : undefined,
+                        background: mod.required ? 'var(--color-primary-soft)' : undefined
+                      }}
+                      disabled={Boolean(busyKey)}
+                      aria-pressed={Boolean(mod.required)}
+                      onClick={() => runChange(`required:${mod.slug}`, async () => ({ draft: setModRequired(draft, mod.slug, !mod.required) }))}
+                      title={mod.required
+                        ? 'Pflicht-Mod: Spieler können sie nicht dauerhaft abschalten. Klicken, um sie freizugeben.'
+                        : 'Als Pflicht markieren: abgeschaltet oder gelöscht holt der Launcher sie beim Start zurück.'}
+                    >
+                      {mod.required ? <Lock size={13} /> : <LockOpen size={13} />}
+                    </button>
 
                     <button
                       className="btn-secondary"
@@ -690,7 +712,7 @@ export default function ModpackEditor({ draft, published, warnings, onDraftChang
         {/* Tab 2: Ressourcenpakete */}
         {activeTab === 'resourcepacks' && (
           <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px', flexShrink: 0 }}>
+            <div className="me-head" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px', flexShrink: 0 }}>
               <div>
                 <h2 style={{ fontSize: '16px', fontWeight: 700, margin: 0, color: 'var(--text-main)' }}>
                   Ressourcenpakete ({resourcepacks.length})
@@ -717,7 +739,7 @@ export default function ModpackEditor({ draft, published, warnings, onDraftChang
               )}
             </div>
 
-            <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', paddingRight: '4px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <div className="me-list" style={{ flex: 1, minHeight: 0, overflowY: 'auto', paddingRight: '4px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
               {resourcepacks.filter(pack => !onlyUpdates || availableUpdates[`resourcepacks:${pack.slug}`]).map(pack => {
                 const isDisabled = Boolean(pack.disabled);
                 const sizeLabel = formatBytes(pack.size);
@@ -847,7 +869,7 @@ export default function ModpackEditor({ draft, published, warnings, onDraftChang
         {/* Tab 3: Shader */}
         {activeTab === 'shaderpacks' && (
           <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px', flexShrink: 0 }}>
+            <div className="me-head" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px', flexShrink: 0 }}>
               <div>
                 <h2 style={{ fontSize: '16px', fontWeight: 700, margin: 0, color: 'var(--text-main)' }}>
                   Shader ({shaderpacks.length})
@@ -874,7 +896,7 @@ export default function ModpackEditor({ draft, published, warnings, onDraftChang
               )}
             </div>
 
-            <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', paddingRight: '4px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <div className="me-list" style={{ flex: 1, minHeight: 0, overflowY: 'auto', paddingRight: '4px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
               {shaderpacks.filter(pack => !onlyUpdates || availableUpdates[`shaderpacks:${pack.slug}`]).map(pack => {
                 const isDisabled = Boolean(pack.disabled);
                 const isDefault = draft?.defaultShader === pack.filename;

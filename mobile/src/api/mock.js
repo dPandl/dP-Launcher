@@ -1,0 +1,244 @@
+import { demoConfigs } from './demoConfigs.js';
+// Beispieldaten für die Entwicklung ohne PC (npm run dev:mobile oder ?demo).
+// Gleiche Funktionen wie window.electronAPI (preload.js) und gleiche Antwort-Formen wie die ipcMain-Kanäle in main.js.
+// Wenn sich dort eine Antwort ändert, muss sie hier mitziehen.
+
+function emitter() {
+  const subs = new Set();
+  return {
+    on(cb) { subs.add(cb); return () => subs.delete(cb); },
+    emit(value) { subs.forEach(cb => cb(value)); }
+  };
+}
+
+const wait = (ms) => new Promise(r => setTimeout(r, ms));
+
+// servers-list: { servers, activeServerId, adminServer }
+const servers = [
+  { id: 's1', name: 'Pasci SMP', folder: 'pasci-smp', address: 'mc.pasci.example', description: 'Unser Survival-Server', banner: '', mapUrl: '', chatPort: 8899, owner: '', repo: '', branch: 'main' },
+  { id: 's2', name: 'Freunde Server', folder: 'freunde', address: 'freunde.example:25570', description: '', banner: '', mapUrl: '', chatPort: null, owner: '', repo: '', branch: 'main' }
+];
+let activeServerId = 's1';
+
+// instances-list: { instances }
+const instances = [
+  { id: 'i1', name: 'Kreativ-Bauwelt', folder: 'kreativ', gameVersion: '1.21.4', loader: 'fabric', loaderVersion: '' }
+];
+
+// check-server-status: players ist ein Objekt { online, max }
+const status = {
+  'mc.pasci.example': { success: true, online: true, players: { online: 4, max: 20 } },
+  'freunde.example:25570': { success: false, online: false, players: null }
+};
+
+// modpack-fetch-published: { manifest }
+const manifest = { serverName: 'Pasci SMP', modpackVersion: '2.4.1', gameVersion: '1.21.4', loader: 'fabric', serverMapUrl: '', mods: [
+  // Zum Ansehen: Fabric API ist vom Admin als Pflicht markiert
+  { slug: 'fabric-api', name: 'Fabric API', filename: 'fabric-api-0.114.0.jar', required: true },
+  { slug: 'sodium', name: 'Sodium', filename: 'sodium-fabric-0.6.5.jar' },
+  { slug: 'lithium', name: 'Lithium', filename: 'lithium-fabric-0.14.3.jar' },
+  { slug: 'jade', name: 'Jade', filename: 'jade-15.9.0.jar' }
+] };
+
+// get-installed-items liefert je Datei: filename, name, description, version, icon (Bild-Adresse), enabled ...
+const files = {
+  server: {
+    mods: [['sodium', 'sodium-fabric-0.6.5.jar'], ['lithium', 'lithium-fabric-0.14.3.jar'], ['fabric-api', 'fabric-api-0.114.0.jar'], ['jade', 'jade-15.9.0.jar.disabled']],
+    resourcepacks: [['fresh-animations', 'FreshAnimations_v1.9.zip']],
+    shaderpacks: [['complementary-reimagined', 'ComplementaryReimagined_r5.4.zip']]
+  },
+  i1: { mods: [['modmenu', 'modmenu-13.0.2.jar']], resourcepacks: [], shaderpacks: [] }
+};
+
+const guides = [
+  {
+    id: 'g1', title: 'Create Mod Einstieg', summary: 'Wasserrad, Zahnräder und die erste Maschine', iconUrl: '',
+    chapters: [
+      { id: 'c1', title: '1. Kraft erzeugen', content: 'Platziere ein **Wasserrad** neben fließendem Wasser.\n\n- Verbinde es mit Wellen\n- und Zahnrädern', images: [] },
+      { id: 'c2', title: '2. Die erste Presse', content: 'Die Mechanische Presse braucht Drehkraft von oben und ein Becken darunter.', images: [] }
+    ]
+  }
+];
+
+// get-settings: dieselben Schlüssel wie im Launcher (ohne Geheimnisse, so wie die Brücke sie ans Handy gibt)
+const settings = {
+  ramMax: 6, jvmArgs: '', javaPath: '', windowMode: 'default', windowWidth: 1280, windowHeight: 720,
+  graphicsBackend: 'keep', gameLaunchBehavior: 'hide', autoSyncOnStart: true,
+  themeSeason: 'auto', darkMode: 'system', seasonalEffects: true, customEffect: 'sparks',
+  customTheme: { mode: 'gradient', color1: '#38bdf8', color2: '#c084fc', color3: '#ec4899', angle: 135 },
+  account: { name: 'Pasci', uuid: '', type: 'microsoft' },
+  // Admin-Modus an, damit Anleitungen-Editor und Server-Admin im Mock sichtbar sind
+  enableAdminMode: true,
+  bisectConfig: { panelUrl: 'https://games.bisecthosting.com', serverId: 'demo1234' },
+  adminServer: { name: 'Pasci SMP', address: 'mc.pasci.example', owner: 'demo', repo: 'pasci-smp', branch: 'main' }
+};
+
+const iconCache = new Map();
+async function iconsFor(slugs) {
+  const missing = slugs.filter(s => !iconCache.has(s));
+  if (missing.length) {
+    try {
+      const res = await fetch(`https://api.modrinth.com/v2/projects?ids=${encodeURIComponent(JSON.stringify(missing))}`);
+      (res.ok ? await res.json() : []).forEach(p => iconCache.set(p.slug, p));
+    } catch { /* ohne Netz ohne Icons */ }
+  }
+}
+
+export function createMockApi() {
+  const buses = {};
+  const bus = (name) => (buses[name] ||= emitter());
+  const on = (name) => (cb) => bus(name).on(cb);
+  let gameStatus = { status: 'idle', message: '', percent: 0 };
+  let target = 'server';
+  let timer = null;
+  let draftStore = null;
+  const configStore = { ...demoConfigs };
+
+  const setStatus = (next) => { gameStatus = next; bus('game-status').emit(gameStatus); };
+  const log = (line) => bus('game-log').emit(line);
+
+  function simulateLaunch(name) {
+    clearInterval(timer);
+    let percent = 0;
+    log(`[Launcher] Starte ${name} ...`);
+    setStatus({ status: 'preparing', message: 'Dateien werden geprüft', percent: 0 });
+    timer = setInterval(() => {
+      percent += 10;
+      if (percent >= 100) {
+        clearInterval(timer);
+        setStatus({ status: 'running', message: 'Minecraft läuft', percent: 100 });
+        log('[Launcher] Minecraft ist offen');
+        timer = setInterval(() => {
+          const lines = ['[Render thread/INFO]: Reloading ResourceManager', '[Render thread/WARN]: Missing texture create:cogwheel', '[Netty Client IO #2/ERROR]: Connection reset by peer'];
+          log(lines[Math.floor(Math.random() * lines.length)]);
+        }, 1800);
+        return;
+      }
+      setStatus({ status: percent < 60 ? 'preparing' : 'launching', message: percent < 60 ? 'Dateien werden geprüft' : 'Spiel wird gestartet', percent });
+    }, 450);
+  }
+
+  const companion = {
+    connection: 'online',
+    pcName: 'Pascals PC',
+    hasToken: () => true,
+    onConnection: () => () => {},
+    async connect() {},
+    retry() { return Promise.resolve(); },
+    adoptNewToken() { return false; },
+    async launchServer(id) {
+      activeServerId = id;
+      simulateLaunch(servers.find(s => s.id === id)?.name || 'Server');
+      return { success: true };
+    },
+    async syncServer() {
+      const names = ['Fabric API', 'Sodium', 'Lithium', 'Jade'];
+      (async () => {
+        for (let i = 0; i < names.length; i++) {
+          bus('sync-progress').emit({ current: i + 1, total: names.length, modName: names[i], status: 'checking' });
+          await wait(450);
+        }
+        bus('sync-progress').emit({ current: names.length, total: names.length, status: 'completed' });
+      })();
+      return { success: true };
+    },
+    onNotice: on('companion-notice'),
+    onSettingsChanged: on('settings-changed')
+  };
+
+  // Fehlende Ereignis-Abos (on...) liefern ein stilles Abo, damit die Demo nicht abstürzt
+  const fallback = (t, k) => (k in t ? t[k] : (typeof k === 'string' && /^on[A-Z]/.test(k) ? on(k) : undefined));
+  return new Proxy({
+    companion,
+    getAccount: async () => settings.account,
+    getSettings: async () => ({ ...settings, servers, instances, activeServerId }),
+    saveSettings: async (patch) => { Object.assign(settings, patch); return { ...settings }; },
+    getSystemMemory: async () => ({ totalGb: 32, maxGb: 32 }),
+
+    listServers: async () => { await wait(120); return { servers, activeServerId, adminServer: null }; },
+    setActiveServer: async (id) => { activeServerId = id; bus('servers-changed').emit(null); return { success: true }; },
+    checkServerStatus: async (address) => { await wait(300); return status[address] || { success: false, online: false, players: null }; },
+    onServersChanged: on('servers-changed'),
+    listInstances: async () => { await wait(120); return { instances }; },
+    launchInstance: async (id) => { simulateLaunch(instances.find(i => i.id === id)?.name || 'Instanz'); return { success: true, started: true }; },
+    onInstancesChanged: on('instances-changed'),
+    fetchPublishedModpack: async () => ({ manifest }),
+
+    setModsTarget: async (next) => { target = next?.kind === 'instance' ? next.id : 'server'; return { success: true }; },
+    async getInstalledItems(category) {
+      const rows = files[target]?.[category] || [];
+      await iconsFor(rows.map(r => r[0]));
+      return rows.map(([slug, filename]) => {
+        const p = iconCache.get(slug);
+        return { filename, name: p?.title || filename, description: p?.description || null, version: null, icon: p?.icon_url || null, enabled: !filename.endsWith('.disabled'), size: 0, isDirectory: false };
+      });
+    },
+    async toggleMod(filename) {
+      const row = files[target].mods.find(r => r[1] === filename);
+      if (!row) return { success: false, error: 'Datei nicht gefunden' };
+      row[1] = filename.endsWith('.disabled') ? filename.slice(0, -9) : `${filename}.disabled`;
+      return { success: true, newFilename: row[1] };
+    },
+    async deleteItem(category, filename) {
+      const rows = files[target][category];
+      const i = rows.findIndex(r => r[1] === filename);
+      if (i < 0) return { success: false, error: 'Datei nicht gefunden' };
+      rows.splice(i, 1);
+      return { success: true };
+    },
+    async downloadModrinthFile({ filename, category, project }) {
+      await wait(800);
+      files[target][category].push([project?.slug || filename, filename]);
+      if (project) iconCache.set(project.slug, project);
+      return { success: true };
+    },
+    checkItemUpdates: async () => ({ success: true, updates: {} }),
+    applyItemUpdate: async () => ({ success: true }),
+    // resolve-installed-project: { success, projectId } (im Launcher über den Datei-Hash bei Modrinth)
+    async resolveInstalledProject(category, filename) {
+      const row = (files[target]?.[category] || []).find(r => r[1] === filename);
+      return row ? { success: true, projectId: row[0] } : { success: false, error: 'Diese Datei ist auf Modrinth nicht bekannt.' };
+    },
+    onSyncProgress: on('sync-progress'),
+
+    getGameStatus: async () => gameStatus,
+    killGame: async () => { clearInterval(timer); log('[Launcher] Minecraft wurde beendet'); setStatus({ status: 'idle', message: '', percent: 0 }); return { success: true }; },
+    resetGameStatus: async () => gameStatus,
+    onGameStatus: on('game-status'),
+    onGameLog: on('game-log'),
+
+    getGuides: async () => ({ success: true, guides }),
+
+    // Server-Admin
+    saveGuides: async (next) => { guides.splice(0, guides.length, ...next); return { success: true }; },
+    publishGuides: async () => { await wait(800); return { success: true }; },
+    async serverConsoleConnect() {
+      bus('server-console-status').emit({ connected: true, state: 'authenticating' });
+      await wait(400);
+      bus('server-console-status').emit({ connected: true, state: 'ready' });
+      ['[Server thread/INFO]: Done (4.2s)! For help, type "help"', '[Server thread/INFO]: Mia joined the game'].forEach(l => bus('server-console-line').emit(l));
+      return { success: true };
+    },
+    serverConsoleDisconnect: async () => { bus('server-console-status').emit({ connected: false }); return { success: true }; },
+    async serverConsoleSend({ command }) {
+      bus('server-console-line').emit(`> ${command}`);
+      bus('server-console-line').emit('[Server thread/INFO]: There are 4 of a max of 20 players online');
+      return { success: true };
+    },
+    onServerConsoleLine: on('server-console-line'),
+    onServerConsoleStatus: on('server-console-status'),
+    onAdminServerChanged: on('admin-server-changed'),
+    onModpackDraftUpdated: on('modpack-draft-updated'),
+    // Config-Editor: Liste, Lesen, Speichern, Löschen wie local-config-*
+    getLocalConfigFiles: async () => ({ success: true, files: Object.keys(configStore).map(p => ({ name: p.split('/').pop(), path: p, size: configStore[p].length, modified: Date.now(), category: 'Allgemeine Mod-Configs' })) }),
+    readLocalConfigFile: async (p) => (p in configStore ? { success: true, content: configStore[p], path: p } : { success: false, error: 'Datei nicht gefunden' }),
+    saveLocalConfigFile: async (p, content) => { configStore[p] = content; return { success: true }; },
+    deleteLocalConfigFile: async (p) => { delete configStore[p]; return { success: true }; },
+    // Entwurf für den Server-Admin (Demo): eine Kopie der veröffentlichten Liste
+    fetchPublishedModpackAdmin: async () => ({ success: true, manifest }),
+    getModpackDraft: async () => (draftStore ||= { ...manifest, mods: manifest.mods.map(m => ({ ...m, versionId: 'demo', downloadUrl: 'https://cdn.modrinth.com/demo.jar', sha1: 'demo' })) }),
+    saveModpackDraft: async (next) => { draftStore = next; return { success: true }; },
+    onModpackServerLog: on('modpack-server-log'),
+    onModpackServerProgress: on('modpack-server-progress')
+  }, { get: fallback });
+}

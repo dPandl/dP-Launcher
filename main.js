@@ -81,15 +81,31 @@ import {
   isSafeModFilename,
   isSafePackFilename,
   isValidManifest,
+  planModFileState,
   planServerSync
 } from './modpackUtils.js';
 import { createModrinthIo, resolveModInstall, inspectJar, findInstalledConflicts, repairModConflicts } from './modResolver.js';
 import { applyClientDefaults } from './clientDefaults.js';
+import { createCompanionServer, createCompanionBridge, phoneSettings, DEFAULT_PORT as COMPANION_DEFAULT_PORT, generateToken, lanAddresses } from './companion/index.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 let mainWindow = null;
+
+// Merkt sich alle ipcMain.handle-Funktionen, damit die Handy-Anbindung dieselbe Logik aufrufen kann
+// (Serverstatus, Anleitungen ...), ohne sie zu kopieren. Muss vor der ersten Registrierung stehen.
+const ipcRegistry = new Map();
+const registerIpcHandle = ipcMain.handle.bind(ipcMain);
+ipcMain.handle = (channel, listener) => {
+  ipcRegistry.set(channel, listener);
+  return registerIpcHandle(channel, listener);
+};
+function invokeIpc(channel, ...args) {
+  const listener = ipcRegistry.get(channel);
+  if (!listener) throw new Error(`Unbekannter Kanal: ${channel}`);
+  return listener({ sender: mainWindow?.webContents }, ...args);
+}
 
 // Für automatische Tests: eigener Datenordner, damit die echten Daten unberührt bleiben
 if (process.env.DP_LAUNCHER_TEST_ROOT) {
@@ -134,12 +150,13 @@ const defaultSettings = {
   },
   lastSyncedModpackVersion: null,
   graphicsBackend: 'keep', // 'keep' | 'vulkan' | 'opengl'
-  gameLaunchBehavior: 'hide' // 'hide' | 'minimize' | 'close' | 'keep'
+  gameLaunchBehavior: 'hide', // 'hide' | 'minimize' | 'close' | 'keep'
+  companion: { enabled: false, port: COMPANION_DEFAULT_PORT, token: '' } // Handy-Anbindung, das Token ist verschlüsselt
 };
 
 // Geheimnisse (Tokens, API-Keys) werden mit dem Betriebssystem-Schlüsselbund (safeStorage) verschlüsselt.
 // Alte Klartext-Dateien bleiben lesbar und werden beim nächsten Speichern verschlüsselt.
-const SECRET_PATHS = [['account', 'token'], ['bisectConfig', 'apiKey'], ['githubConfig', 'token']];
+const SECRET_PATHS = [['account', 'token'], ['bisectConfig', 'apiKey'], ['githubConfig', 'token'], ['companion', 'token']];
 
 function canEncrypt() {
   try {
@@ -440,8 +457,18 @@ function allTakenFolders() {
 // Welche Instanz die Mods-Seite gerade bearbeitet. Gilt nur, solange diese Seite offen ist.
 let editTarget = null;
 
+// Aufrufe vom Handy laufen in einem eigenen Kontext mit eigener Auswahl. So verstellt das Handy nicht,
+// welche Instanz die Mods-Seite am PC gerade bearbeitet (und umgekehrt).
+const phoneContext = new AsyncLocalStorage();
+const phoneState = { editTarget: null };
+
+function currentEditTarget() {
+  return phoneContext.getStore() ? phoneContext.getStore().editTarget : editTarget;
+}
+
 function getEditInstance() {
-  return editTarget?.kind === 'instance' ? getInstanceById(editTarget.id) : null;
+  const target = currentEditTarget();
+  return target?.kind === 'instance' ? getInstanceById(target.id) : null;
 }
 
 // Ordner, den die Mods-Seite und die Config-Editoren bearbeiten: eine eigene Instanz oder der aktive Server
@@ -678,6 +705,14 @@ function createWindow() {
 
   mainWindow.setMenuBarVisibility(false);
 
+  // Was der Launcher an sein Fenster meldet, geht (falls freigegeben) auch an die gekoppelten Handys.
+  // So bekommt das Handy genau dieselben Ereignisse wie die Oberfläche, ohne dass jede Stelle sie extra schickt.
+  const sendToWindow = mainWindow.webContents.send.bind(mainWindow.webContents);
+  mainWindow.webContents.send = (channel, ...args) => {
+    sendToWindow(channel, ...args);
+    companionForward(channel, args[0]);
+  };
+
   if (!app.isPackaged && process.env.NODE_ENV !== 'production') {
     mainWindow.loadURL('http://localhost:5173');
   } else {
@@ -734,6 +769,7 @@ app.whenReady().then(() => {
   const startFile = findServerFileArg(process.argv);
   if (startFile) handleOpenedServerFile(startFile);
   createWindow();
+  startCompanionIfEnabled();
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
@@ -746,6 +782,7 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   try { warpShell?.kill(); } catch { /* egal */ }
+  companionServer.stop();
   destroyTray();
 });
 
@@ -1305,7 +1342,7 @@ ipcMain.handle('local-config-list', async (event, target) => {
 
           if (ent.isDirectory()) {
             scanDir(fullPath, currentRel, depth + 1);
-          } else if (/\.(ya?ml|json|toml|properties|txt|cfg|conf|ini)$/i.test(ent.name)) {
+          } else if (/\.(ya?ml|json5?|jsonc|toml|properties|txt|cfg|conf|ini)$/i.test(ent.name)) {
             const stat = fs.statSync(fullPath);
             let category = 'Allgemeine Mod-Configs';
             if (relPrefix) {
@@ -1342,6 +1379,23 @@ ipcMain.handle('local-config-read', async (event, relPath, target) => {
     return { success: true, content, path: relPath };
   } catch (err) {
     console.error(`Fehler beim Lesen von ${relPath}:`, err);
+    return { success: false, error: err.message };
+  }
+});
+
+// Config löschen (Spieler und Server-Admin). Sie landet im Papierkorb, damit man sie zurückholen kann.
+ipcMain.handle('local-config-delete', async (event, relPath, target) => {
+  try {
+    const targetPath = safeResolveLocalConfigPath(relPath, target);
+    if (!fs.existsSync(targetPath) || !fs.statSync(targetPath).isFile()) throw new Error(`Datei nicht gefunden: ${relPath}`);
+    try {
+      await shell.trashItem(targetPath);
+    } catch (_e) {
+      fs.unlinkSync(targetPath);
+    }
+    return { success: true };
+  } catch (err) {
+    console.error(`Fehler beim Löschen von ${relPath}:`, err);
     return { success: false, error: err.message };
   }
 });
@@ -1468,8 +1522,11 @@ function extractItemMetadata(filePath, filename, stat, category) {
   return meta;
 }
 
-ipcMain.handle('get-installed-items', async (event, category = 'mods') => {
-  const targetDir = path.join(getEditInstanceDir(), category);
+ipcMain.handle('get-installed-items', async (event, category = 'mods') => listInstalledItems(getEditInstanceDir(), category));
+
+// Mods, Resourcepacks oder Shader eines Instanz-Ordners (auch für die Handy-Anbindung)
+function listInstalledItems(instanceDir, category = 'mods') {
+  const targetDir = path.join(instanceDir, category);
   if (!fs.existsSync(targetDir)) return [];
 
   const files = fs.readdirSync(targetDir);
@@ -1495,7 +1552,14 @@ ipcMain.handle('get-installed-items', async (event, category = 'mods') => {
     }
   }
   return items;
-});
+}
+
+// Das Icon einer einzelnen Datei (die Handy-Seite holt Icons einzeln statt als große Liste)
+function getItemIcon(categoryDir, category, filename) {
+  const fullPath = path.join(categoryDir, filename);
+  const stat = fs.statSync(fullPath);
+  return extractItemMetadata(fullPath, filename, stat, category).icon || null;
+}
 
 // Ordnet eine installierte Datei über ihren SHA-1 einem Modrinth-Projekt zu (für die Detailseite)
 const installedProjectCache = new Map();
@@ -1664,7 +1728,7 @@ ipcMain.handle('toggle-mod', async (event, filename) => {
 // Das GitHub-Token bleibt im Main-Prozess und erreicht den Renderer nie
 function toRendererSettings(settings) {
   if (!settings) return settings;
-  const { githubConfig, ...rendererSettings } = settings;
+  const { githubConfig, companion, ...rendererSettings } = settings;
   return rendererSettings;
 }
 
@@ -1686,8 +1750,11 @@ ipcMain.handle('steam-add', async () => {
 ipcMain.handle('get-settings', () => toRendererSettings(getSettings()));
 
 ipcMain.handle('save-settings', (event, newSettings) => {
-  const { githubConfig, servers, activeServerId, adminServer, instances, ...allowedSettings } = newSettings || {};
-  return toRendererSettings(saveSettings(allowedSettings));
+  // Die Handy-Anbindung (mit ihrem Token) ändert nur der Launcher selbst, nie die Oberfläche über die Einstellungen
+  const { githubConfig, servers, activeServerId, adminServer, instances, companion, ...allowedSettings } = newSettings || {};
+  const saved = saveSettings(allowedSettings);
+  if (saved) companionBroadcastSettings();
+  return toRendererSettings(saved);
 });
 
 // ─── Modpack: Entwurf, Veröffentlichung & Server-Abgleich ──────────────────
@@ -4605,6 +4672,7 @@ ipcMain.handle('instances-remove', (event, { id, deleteFiles = false }) => {
   if (busy) return { success: false, error: busy };
   saveInstances(getInstances().filter(item => item.id !== id));
   if (editTarget?.id === id) editTarget = null;
+  if (phoneState.editTarget?.id === id) phoneState.editTarget = null;
   if (deleteFiles) {
     try {
       fs.rmSync(instanceDirFor(instance), { recursive: true, force: true });
@@ -4627,7 +4695,9 @@ ipcMain.handle('instances-open-folder', async (event, id) => {
   return { success: true };
 });
 
-ipcMain.handle('instances-launch', (event, id) => {
+ipcMain.handle('instances-launch', (event, id) => launchInstanceById(id));
+
+function launchInstanceById(id) {
   const instance = getInstanceById(id);
   if (!instance) return { success: false, error: 'Instanz nicht gefunden.' };
   const dir = instanceDirFor(instance);
@@ -4642,16 +4712,21 @@ ipcMain.handle('instances-launch', (event, id) => {
     loaderVersion: instance.loaderVersion,
     launchOverrides: instance
   });
-});
+}
 
 // Die Mods-Seite wählt, welche Instanz sie bearbeitet (null = der aktive Server)
 ipcMain.handle('mods-target-set', (event, target) => {
+  const phone = phoneContext.getStore();
+  const setTarget = (value) => {
+    if (phone) phone.editTarget = value;
+    else editTarget = value;
+  };
   if (!target) {
-    editTarget = null;
+    setTarget(null);
     return { success: true };
   }
   if (target.kind === 'instance' && getInstanceById(target.id)) {
-    editTarget = { kind: 'instance', id: target.id };
+    setTarget({ kind: 'instance', id: target.id });
     return { success: true };
   }
   return { success: false, error: 'Instanz nicht gefunden.' };
@@ -5354,7 +5429,7 @@ async function verifyAndAutoRepairLocalDependencies(manifest, modsDir) {
       console.log(`[PreLaunchCheck] Fehlende Mod-Abhängigkeit entdeckt: "${item.depId}" (wird von "${item.requiredBy}" benötigt)`);
       setGameStatus('preparing', `Lade fehlende Abhängigkeit "${item.depId}"...`, 93);
       if (mainWindow) {
-        mainWindow.webContents.send('sync-progress', {
+        sendSyncProgress({
           modName: `Abhängigkeit: ${item.depId}`,
           status: 'downloading'
         });
@@ -5497,6 +5572,31 @@ async function syncModsToDir(manifest, modsDir, keepFiles = new Set()) {
     let completed = 0;
     const syncedFiles = new Set();
 
+    // Gespeicherter Stand vom letzten Abgleich: welche Datei pro Mod zuletzt kam.
+    // Daran erkennen wir neue und aktualisierte Mods. Ohne Stand (erster Start) gilt alles als neu.
+    const statePath = path.join(path.dirname(modsDir), '.dp-mod-sync.json');
+    let previousState = null;
+    try {
+      if (fs.existsSync(statePath)) previousState = JSON.parse(fs.readFileSync(statePath, 'utf8'))?.mods || null;
+    } catch (_) { previousState = null; }
+    const nextState = {};
+    const removeFile = (p) => { try { if (fs.existsSync(p)) fs.unlinkSync(p); } catch (e) { console.warn('[ModSync] Konnte nicht löschen:', p, e.message); } };
+
+    // Prüft per Größe oder SHA1, ob eine Datei die erwartete Version ist
+    const isIntact = async (filePath, mod, expectedSha1) => {
+      try {
+        const stat = fs.statSync(filePath);
+        if (mod.size && stat.size === mod.size) return true;
+        if (expectedSha1) {
+          const localHash = await getFileSha1(filePath);
+          return Boolean(localHash && localHash.toLowerCase() === expectedSha1.toLowerCase());
+        }
+        return stat.size > 0;
+      } catch (_) {
+        return false;
+      }
+    };
+
     for (const mod of clientMods) {
       const filename = mod.filename || `${mod.slug}.jar`;
       if (!isSafeModFilename(filename)) {
@@ -5506,65 +5606,83 @@ async function syncModsToDir(manifest, modsDir, keepFiles = new Set()) {
         throw new Error(`Ungültige Download-Adresse für ${mod.name || mod.slug}`);
       }
       const targetPath = path.join(modsDir, filename);
+      const disabledPath = `${targetPath}.disabled`;
       const expectedSha1 = getModSha1(mod);
       syncedFiles.add(filename);
+      syncedFiles.add(`${filename}.disabled`);
 
       const basePercent = total > 0 ? Math.round((completed / total) * 90) : 0;
       setGameStatus('preparing', `Prüfe ${mod.name || mod.slug} (${completed + 1}/${total})...`, basePercent);
-
-      // Status an Renderer melden
       if (mainWindow) {
-        mainWindow.webContents.send('sync-progress', {
-          current: completed + 1,
-          total,
-          modName: mod.name || mod.slug,
-          status: 'checking'
-        });
+        sendSyncProgress({ current: completed + 1, total, modName: mod.name || mod.slug, status: 'checking' });
       }
 
-      // Prüfen ob Datei bereits existiert und intakt ist (Fast-Check per Dateigröße)
-      let needsDownload = true;
-      if (fs.existsSync(targetPath)) {
-        try {
-          const stat = fs.statSync(targetPath);
-          if (mod.size && stat.size === mod.size) {
-            // Exakte Bytegröße stimmt überein -> Fast Path ohne Festplatten-Hashing
-            needsDownload = false;
-          } else if (expectedSha1) {
-            const localHash = await getFileSha1(targetPath);
-            if (localHash && localHash.toLowerCase() === expectedSha1.toLowerCase()) {
-              needsDownload = false;
-            }
-          } else if (stat.size > 0) {
-            needsDownload = false;
+      const key = mod.slug || filename;
+      const previous = previousState ? previousState[key] : null;
+      const isNew = !previous;
+      const isUpdate = Boolean(previous) && (previous.filename !== filename || (expectedSha1 && previous.sha1 && previous.sha1 !== expectedSha1));
+
+      // Bei einem Update die Dateien der alten Version suchen (aktiv oder abgeschaltet)
+      let previousWasDisabled = false;
+      if (isUpdate && previous.filename && previous.filename !== filename && isSafeModFilename(previous.filename)) {
+        const oldEnabled = path.join(modsDir, previous.filename);
+        const oldDisabled = `${oldEnabled}.disabled`;
+        previousWasDisabled = fs.existsSync(oldDisabled) && !fs.existsSync(oldEnabled);
+        removeFile(oldEnabled);
+        removeFile(oldDisabled);
+      } else if (isUpdate) {
+        previousWasDisabled = fs.existsSync(disabledPath) && !fs.existsSync(targetPath);
+      }
+
+      const plan = planModFileState({
+        required: Boolean(mod.required),
+        isNew,
+        isUpdate,
+        enabledExists: fs.existsSync(targetPath),
+        disabledExists: fs.existsSync(disabledPath),
+        previousWasDisabled
+      });
+
+      if (plan !== 'none') {
+        const finalPath = plan === 'enabled' ? targetPath : disabledPath;
+        const otherPath = plan === 'enabled' ? disabledPath : targetPath;
+        // Abgeschaltete Pflicht-Mod einfach wieder einschalten (umbenennen statt neu laden)
+        if (!fs.existsSync(finalPath) && fs.existsSync(otherPath)) {
+          try { fs.renameSync(otherPath, finalPath); } catch (e) { console.warn('[ModSync] Umbenennen fehlgeschlagen:', e.message); }
+        }
+        // Nie beide Varianten derselben Mod liegen lassen
+        if (fs.existsSync(finalPath)) removeFile(otherPath);
+
+        if (!(fs.existsSync(finalPath) && await isIntact(finalPath, mod, expectedSha1))) {
+          setGameStatus('downloading', `Lade ${mod.name || mod.slug} (${completed + 1}/${total})...`, basePercent);
+          if (mainWindow) {
+            sendSyncProgress({ current: completed + 1, total, modName: mod.name || mod.slug, status: 'downloading' });
           }
-        } catch (_) {}
-      }
-
-      if (needsDownload) {
-        setGameStatus('downloading', `Lade ${mod.name || mod.slug} (${completed + 1}/${total})...`, basePercent);
-        if (mainWindow) {
-          mainWindow.webContents.send('sync-progress', {
-            current: completed + 1,
-            total,
-            modName: mod.name || mod.slug,
-            status: 'downloading'
+          await downloadVerified(mod.downloadUrl, finalPath, expectedSha1, (pct) => {
+            const itemPercent = total > 0 ? Math.round(((completed + (pct / 100)) / total) * 90) : pct;
+            setGameStatus('downloading', `Lade ${mod.name || mod.slug} (${completed + 1}/${total}): ${pct}%`, itemPercent);
           });
         }
-        await downloadVerified(mod.downloadUrl, targetPath, expectedSha1, (pct) => {
-          const itemPercent = total > 0 ? Math.round(((completed + (pct / 100)) / total) * 90) : pct;
-          setGameStatus('downloading', `Lade ${mod.name || mod.slug} (${completed + 1}/${total}): ${pct}%`, itemPercent);
-        });
       }
 
+      nextState[key] = { filename, sha1: expectedSha1 || null };
       completed++;
+    }
+
+    try {
+      fs.writeFileSync(statePath, JSON.stringify({ mods: nextState, updatedAt: Date.now() }, null, 2));
+    } catch (e) {
+      console.warn('[ModSync] Stand konnte nicht gespeichert werden:', e.message);
     }
 
     // Optional: Aufräumen von alten Mods, die im Manifest nicht mehr gelistet sind
     if (manifest.cleanOldMods) {
       const existingFiles = fs.readdirSync(modsDir);
       for (const file of existingFiles) {
-        if (file.endsWith('.jar') && !syncedFiles.has(file) && !keepFiles.has(file)) {
+        // Auch abgeschaltete Reste (.jar.disabled) von Mods, die nicht mehr im Modpack sind
+        const isJar = file.endsWith('.jar') || file.endsWith('.jar.disabled');
+        const baseName = file.replace(/.disabled$/, '');
+        if (isJar && !syncedFiles.has(file) && !keepFiles.has(file) && !keepFiles.has(baseName)) {
           try {
             fs.unlinkSync(path.join(modsDir, file));
           } catch (e) {
@@ -5625,7 +5743,7 @@ async function syncModsToDir(manifest, modsDir, keepFiles = new Set()) {
     setGameStatus('preparing', 'Spieldateien vorbereitet...', 95);
 
     if (mainWindow) {
-      mainWindow.webContents.send('sync-progress', {
+      sendSyncProgress({
         current: total,
         total,
         status: 'completed'
@@ -6216,7 +6334,12 @@ function markMinecraftReady() {
   emitGameLog(`[Launcher] Minecraft ist offen (PID: ${activeMinecraftProcess.pid})`);
 
   const settings = getSettings();
-  const behavior = settings.gameLaunchBehavior || 'hide';
+  let behavior = settings.gameLaunchBehavior || 'hide';
+  // Beendet sich der Launcher, ist auch die Handy-Anbindung weg. Dann bleibt er lieber ausgeblendet im Hintergrund.
+  if (behavior === 'close' && companionServer.isRunning()) {
+    behavior = 'hide';
+    emitGameLog('[Launcher] Die Handy-Anbindung ist an, deshalb bleibt der Launcher ausgeblendet im Hintergrund.');
+  }
 
   if (behavior === 'hide') {
     emitGameLog('[Launcher] Launcher pausiert und ausgeblendet, um maximale Systemressourcen für Minecraft freizugeben.');
@@ -6880,4 +7003,172 @@ ipcMain.handle('open-external', async (event, url) => {
 
 ipcMain.handle('show-message', async (event, { type = 'info', message, title = 'dP Launcher' }) => {
   return await dialog.showMessageBox(mainWindow, { type, message, title, buttons: ['OK'] });
+});
+
+// ─── Handy-Anbindung (Companion) ───────────────────────────────────────────
+// Ein kleiner Webserver im Hauptprozess: er liefert die Handy-Seite aus und nimmt Befehle an.
+// Er läuft nur, wenn man ihn im Launcher einschaltet, und jede Anfrage braucht das Token aus dem QR-Code.
+let companionError = '';
+
+function companionBroadcast(event, data) {
+  companionServer.broadcast(event, data);
+}
+
+// Fenster-Ereignisse, die auch die Handys bekommen. Admin-Ereignisse nur im Admin-Modus.
+const PHONE_EVENTS = new Set(['game-status', 'game-log', 'sync-progress', 'servers-changed', 'instances-changed']);
+const PHONE_ADMIN_EVENTS = new Set(['server-console-line', 'server-console-status', 'admin-server-changed', 'modpack-server-log', 'modpack-server-progress', 'modpack-draft-updated']);
+
+function companionForward(channel, data) {
+  if (!companionServer.isRunning() || companionServer.clientCount() === 0) return;
+  if (PHONE_EVENTS.has(channel) || (PHONE_ADMIN_EVENTS.has(channel) && getSettings().enableAdminMode)) {
+    companionBroadcast(channel, data);
+  }
+}
+
+// Einstellungen (ohne Geheimnisse) an die Handys, wenn sie sich am PC ändern
+function companionBroadcastSettings() {
+  companionBroadcast('settings-changed', phoneSettings(toRendererSettings(getSettings())));
+}
+
+// Abgleich-Fortschritt geht an das Fenster und an die gekoppelten Handys
+function sendSyncProgress(data) {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('sync-progress', data);
+}
+
+// Server starten und abgleichen läuft in der Oberfläche (dort liegt die Logik für Modliste und Adresse).
+// Das Handy löst es aus, als hätte man am PC auf "Spielen" geklickt.
+function companionRelay(command) {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    return Promise.resolve({ ok: false, error: 'Das Launcher-Fenster ist nicht bereit.' });
+  }
+  mainWindow.webContents.send('companion-command', command);
+  return Promise.resolve({ ok: true });
+}
+
+// Welche Instanz das Handy gerade bearbeitet, als "instance:<id>" oder "server:<id>" (für Icon-Adressen)
+function phoneTargetKey() {
+  const target = phoneState.editTarget;
+  return target?.kind === 'instance' ? `instance:${target.id}` : `server:${getSettings().activeServerId || ''}`;
+}
+
+const companionBridge = createCompanionBridge({
+  // Derselbe Kanal wie aus der Oberfläche, aber mit der eigenen Mods-Auswahl des Handys
+  invokePhone: (channel, ...args) => phoneContext.run(phoneState, () => invokeIpc(channel, ...args)),
+  relay: companionRelay,
+  getSettings,
+  serverBusyError,
+  notify: (notice) => companionBroadcast('companion-notice', notice),
+  pcName: () => os.hostname(),
+  currentTargetKey: phoneTargetKey,
+  // Eine Änderung vom Handy soll auch im Launcher-Fenster ankommen
+  onSettingsSaved: (patch) => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('settings-changed-remotely', patch);
+  },
+  getItemIcon: (targetKey, category, filename) => {
+    const [kind, id] = targetKey.split(':');
+    let dir = null;
+    if (kind === 'instance') {
+      const instance = getInstanceById(id);
+      if (instance) dir = instanceDirFor(instance);
+    } else {
+      const server = getServers().find(item => item.id === id);
+      if (server) dir = getInstanceDir(server);
+    }
+    if (!dir) return null;
+    try {
+      return getItemIcon(path.join(dir, category), category, filename);
+    } catch {
+      return null;
+    }
+  }
+});
+
+const companionServer = createCompanionServer({
+  webRoot: path.join(__dirname, 'dist-mobile'),
+  handlers: companionBridge.handlers,
+  getFile: companionBridge.getFile
+});
+
+function companionConfig() {
+  const config = getSettings().companion || {};
+  return { enabled: Boolean(config.enabled), token: String(config.token || '') };
+}
+
+function saveCompanionConfig(patch) {
+  saveSettings({ companion: { ...companionConfig(), ...patch } });
+}
+
+async function startCompanion() {
+  let { token } = companionConfig();
+  if (!token) {
+    token = generateToken();
+    saveCompanionConfig({ token });
+  }
+  companionError = '';
+  try {
+    await companionServer.start({ port: COMPANION_DEFAULT_PORT, token });
+  } catch (err) {
+    companionError = err.code === 'EADDRINUSE'
+      ? 'Alle Ports von 47800 bis 47809 sind belegt.'
+      : `Der Server konnte nicht starten: ${err.message}`;
+    console.warn('Handy-Anbindung:', companionError);
+  }
+}
+
+function startCompanionIfEnabled() {
+  if (companionConfig().enabled) startCompanion();
+}
+
+function companionState() {
+  const { enabled, token } = companionConfig();
+  const running = companionServer.isRunning();
+  const port = companionServer.getPort();
+  return {
+    enabled,
+    running,
+    port,
+    clients: companionServer.clientCount(),
+    error: companionError,
+    // Dieselbe Handy-Oberfläche am PC selbst, im Standard-Browser
+    localUrl: running ? `http://127.0.0.1:${port}/#t=${token}` : '',
+    addresses: running
+      ? lanAddresses().map(entry => ({
+        name: entry.name,
+        address: entry.address,
+        priv: entry.priv,
+        url: `http://${entry.address}:${port}/`,
+        pairUrl: `http://${entry.address}:${port}/#t=${token}`
+      }))
+      : []
+  };
+}
+
+ipcMain.handle('companion-state', () => companionState());
+
+ipcMain.handle('companion-set-enabled', async (event, enabled) => {
+  if (enabled) {
+    saveCompanionConfig({ enabled: true });
+    await startCompanion();
+  } else {
+    saveCompanionConfig({ enabled: false });
+    companionError = '';
+    await companionServer.stop();
+  }
+  return companionState();
+});
+
+// Neues Token: bereits gekoppelte Handys werden getrennt und müssen den QR-Code neu scannen
+ipcMain.handle('companion-new-token', () => {
+  const token = generateToken();
+  saveCompanionConfig({ token });
+  companionServer.setToken(token);
+  return companionState();
+});
+
+// Meldungen der Oberfläche an die Handys (z. B. ein Fehler beim Abgleich, der sonst nur am PC erscheint)
+ipcMain.handle('companion-report', (event, notice) => {
+  const level = notice?.level === 'error' ? 'error' : 'info';
+  const message = String(notice?.message || '').slice(0, 300);
+  if (message) companionBroadcast('companion-notice', { level, message });
+  return { success: true };
 });

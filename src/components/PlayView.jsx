@@ -14,7 +14,14 @@ function getTargetGameVersion(manifest, serverPing) {
   return serverPing?.version || manifest?.gameVersion || '26.3';
 }
 
-export default function PlayView({ manifest, activeSeason, settings, account, onOpenProfile, onRefreshManifest, onModpackSynced, autoLaunch = false, onAutoLaunchHandled }) {
+// Fehler zeigt der Launcher am PC an und meldet sie zusätzlich an gekoppelte Handys,
+// damit ein vom Handy ausgelöster Abgleich nicht stumm hängen bleibt
+function reportProblem(message) {
+  window.electronAPI?.companionReport?.({ level: 'error', message });
+  return appAlert(message, { warning: true });
+}
+
+export default function PlayView({ manifest, activeSeason, settings, account, onOpenProfile, onRefreshManifest, onModpackSynced, autoLaunch = false, onAutoLaunchHandled, autoSync = false, onAutoSyncHandled }) {
   const activeServer = getActiveServer(settings);
   const openProfilePage = onOpenProfile;
   const [isSyncing, setIsSyncing] = useState(false);
@@ -160,7 +167,7 @@ export default function PlayView({ manifest, activeSeason, settings, account, on
       }
 
       if (!result.success) {
-        appAlert(`Synchronisationsfehler: ${result.error}`, { warning: true });
+        reportProblem(`Synchronisationsfehler: ${result.error}`);
         return false;
       }
 
@@ -171,7 +178,7 @@ export default function PlayView({ manifest, activeSeason, settings, account, on
       return true;
     } catch (err) {
       console.error(err);
-      appAlert(`Fehler bei der Abfrage von Modrinth: ${err.message}`, { warning: true });
+      reportProblem(`Fehler bei der Abfrage von Modrinth: ${err.message}`);
       return false;
     } finally {
       setIsSyncing(false);
@@ -223,14 +230,14 @@ export default function PlayView({ manifest, activeSeason, settings, account, on
 
         if (res && !res.success) {
           setIsPreparingLaunch(false);
-          appAlert(`Startfehler: ${res.error}`, { warning: true });
+          reportProblem(`Startfehler: ${res.error}`);
         }
       }
     } catch (err) {
       setIsPreparingLaunch(false);
       window.electronAPI?.resetGameStatus?.();
       console.error(err);
-      appAlert(`Fehler beim Spielstart: ${err.message}`, { warning: true });
+      reportProblem(`Fehler beim Spielstart: ${err.message}`);
     } finally {
       launchLockRef.current = false;
     }
@@ -278,6 +285,13 @@ export default function PlayView({ manifest, activeSeason, settings, account, on
     onAutoLaunchHandled?.();
     handleLaunch();
   }, [autoLaunch, activeServer?.id]);
+
+  // Vom Handy ausgelöst: nur die Mods abgleichen, ohne zu starten
+  useEffect(() => {
+    if (!autoSync || !activeServer) return;
+    onAutoSyncHandled?.();
+    handleSyncMods();
+  }, [autoSync, activeServer?.id]);
 
   if (!activeServer) {
     return (

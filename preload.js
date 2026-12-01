@@ -212,6 +212,25 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getLocalConfigFiles: (target) => ipcRenderer.invoke('local-config-list', target),
   readLocalConfigFile: (filePath, target) => ipcRenderer.invoke('local-config-read', filePath, target),
   saveLocalConfigFile: (filePath, content, target) => ipcRenderer.invoke('local-config-write', { path: filePath, content, target }),
+  deleteLocalConfigFile: (filePath, target) => ipcRenderer.invoke('local-config-delete', filePath, target),
+
+  // Handy-Anbindung
+  companionState: () => ipcRenderer.invoke('companion-state'),
+  companionSetEnabled: (enabled) => ipcRenderer.invoke('companion-set-enabled', enabled),
+  companionNewToken: () => ipcRenderer.invoke('companion-new-token'),
+  companionReport: (notice) => ipcRenderer.invoke('companion-report', notice),
+  // Befehle, die ein Handy auslöst und die in der Oberfläche laufen (Server starten, Mods abgleichen)
+  onCompanionCommand: (callback) => {
+    const subscription = (event, command) => callback(command);
+    ipcRenderer.on('companion-command', subscription);
+    return () => ipcRenderer.removeListener('companion-command', subscription);
+  },
+  // Einstellungen, die am Handy geändert wurden
+  onSettingsChangedRemotely: (callback) => {
+    const subscription = (event, patch) => callback(patch);
+    ipcRenderer.on('settings-changed-remotely', subscription);
+    return () => ipcRenderer.removeListener('settings-changed-remotely', subscription);
+  },
 
   // Utilities
   openExternal: (url) => ipcRenderer.invoke('open-external', url),

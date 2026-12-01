@@ -29,7 +29,8 @@ export const showDialog = ({
 }) => new Promise(resolve => {
   const overlay = document.createElement('div');
   overlay.className = 'confirm-modal-overlay';
-  overlay.style.setProperty('z-index', '200000', 'important');
+  // Über allen Dialogen (.modal-overlay liegt auf 999999), sonst verschwindet eine Rückfrage aus einem Dialog dahinter
+  overlay.style.setProperty('z-index', '1000001', 'important');
 
   const card = document.createElement('div');
   card.className = 'confirm-modal-card';

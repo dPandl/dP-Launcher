@@ -121,3 +121,19 @@ export function planServerSync(mods, serverFiles, managedFiles) {
 
   return { upload, remove, unchanged };
 }
+
+// ─── Abgleich der Server-Mods: was mit einer Mod beim Start passiert ──────────
+// Pflicht-Mods (vom Admin markiert) müssen immer aktiv sein: abgeschaltet werden sie wieder
+// aktiviert, gelöscht wieder heruntergeladen. Bei normalen Mods entscheidet der Spieler: was er
+// abschaltet, bleibt aus, was er löscht, bleibt weg. Neue und aktualisierte Mods kommen trotzdem
+// (aktualisierte, die aus waren, bleiben aus). Ohne gespeicherten Stand (erster Start) gilt alles als neu.
+//
+// Rückgabe: 'enabled' (Datei aktiv), 'disabled' (Datei als .disabled) oder 'none' (keine Datei)
+export function planModFileState({ required, isNew, isUpdate, enabledExists, disabledExists, previousWasDisabled }) {
+  if (required) return 'enabled';
+  if (isUpdate) return previousWasDisabled || (disabledExists && !enabledExists) ? 'disabled' : 'enabled';
+  if (isNew) return disabledExists && !enabledExists ? 'disabled' : 'enabled';
+  if (enabledExists) return 'enabled';
+  if (disabledExists) return 'disabled';
+  return 'none';
+}

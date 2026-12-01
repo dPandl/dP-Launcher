@@ -1,0 +1,159 @@
+
+/* ==========================================================================
+   SAISONALE THEMEN-EFFEKTE (PARTIKEL, SCHNEEFALL, SCHNEEKAPPEN, GLÜHWÜRMCHEN)
+   ========================================================================== */
+
+.seasonal-effects-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 45; /* über der Seitenleiste (40), unter Titelleiste und Dialogen */
+  user-select: none;
+}
+
+.season-particle {
+  position: absolute;
+  top: -24px;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+/* ❄️ WINTER: Schneefall */
+.season-particle.snowflake {
+  background: #ffffff;
+  border-radius: 50%;
+  opacity: 0.85;
+  box-shadow: 0 0 6px rgba(255, 255, 255, 0.9), 0 0 12px rgba(186, 230, 253, 0.6);
+  animation: snowfall linear infinite;
+}
+
+.season-particle.snowflake.crystal {
+  background: transparent;
+  box-shadow: none;
+  color: #bae6fd;
+  filter: drop-shadow(0 0 4px rgba(255, 255, 255, 0.9));
+  animation: snowfallCrystal linear infinite;
+}
+
+@keyframes snowfall {
+  0% {
+    transform: translateY(0) translateX(0);
+    opacity: 0;
+  }
+  10% {
+    opacity: 0.85;
+  }
+  50% {
+    transform: translateY(50vh) translateX(var(--sway));
+  }
+  90% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translateY(105vh) translateX(calc(var(--sway) * -0.5));
+    opacity: 0;
+  }
+}
+
+@keyframes snowfallCrystal {
+  0% {
+    transform: translateY(0) translateX(0) rotate(0deg);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.9;
+  }
+  50% {
+    transform: translateY(50vh) translateX(var(--sway)) rotate(180deg);
+  }
+  88% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateY(105vh) translateX(calc(var(--sway) * -0.6)) rotate(360deg);
+    opacity: 0;
+  }
+}
+
+/* 🍁 HERBST: Taumelnde Blätter */
+/* Fallen gleichmäßig (linear). Das seitliche Schaukeln läuft getrennt über die Eigenschaft "translate",
+   so bleiben die Blätter nicht mehr zwischendurch fast stehen. */
+.season-particle.autumn-leaf {
+  animation: fallLeaf linear infinite, swayLeaf ease-in-out infinite alternate;
+}
+
+@keyframes fallLeaf {
+  0% {
+    transform: perspective(600px) translate(0, 0) rotateZ(0deg) rotateX(0deg) rotateY(0deg);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.85;
+  }
+  88% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: perspective(600px) translate(var(--drift, 0vw), 105vh)
+      rotateZ(calc(var(--spin-z, 1) * 360deg)) rotateX(calc(var(--spin-x, 1) * 360deg)) rotateY(calc(var(--spin-y, 1) * 360deg));
+    opacity: 0;
+  }
+}
+
+@keyframes swayLeaf {
+  from { translate: calc(var(--sway) * -1) 0; }
+  to { translate: var(--sway) 0; }
+}
+
+/* 🌸 FRÜHLING: Sakura Blütenblätter (gleichmäßiger Fall, Schaukeln getrennt) */
+.season-particle.sakura-petal {
+  animation: fallSakura linear infinite, swayLeaf ease-in-out infinite alternate;
+}
+
+@keyframes fallSakura {
+  0% {
+    transform: perspective(600px) translate(0, 0) rotateZ(0deg) rotateX(0deg) rotateY(0deg);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.8;
+  }
+  85% {
+    opacity: 0.8;
+  }
+  100% {
+    transform: perspective(600px) translate(var(--drift, 0vw), 105vh)
+      rotateZ(calc(var(--spin-z, 1) * 200deg)) rotateX(calc(var(--spin-x, 1) * 360deg)) rotateY(calc(var(--spin-y, 1) * 360deg));
+    opacity: 0;
+  }
+}
+
+/* ☀️ SOMMER: Magische Glühwürmchen */
+.season-particle.firefly {
+  border-radius: 50%;
+  animation: fireflyFloat ease-in-out infinite alternate, fireflyGlow 2.5s ease-in-out infinite alternate;
+}
+
+@keyframes fireflyFloat {
+  0% {
+    transform: translate(0, 0);
+  }
+  50% {
+    transform: translate(var(--sway), -30px);
+  }
+  100% {
+    transform: translate(calc(var(--sway) * -1), 25px);
+  }
+}
+
+@keyframes fireflyGlow {
+  0%, 100% {
+    opacity: 0.15;
+    filter: blur(1px);
+  }
+  50% {
+    opacity: 0.95;
+    filter: blur(0px);
+  }
+}

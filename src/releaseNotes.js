@@ -1,5 +1,26 @@
 export const releaseNotes = [
   {
+    version: '0.1.21',
+    date: '01.12.2026',
+    title: 'Launcher vom Handy steuern, Pflicht-Mods und besserer Config-Editor',
+    whatsNew: [
+      'Handy-Anbindung: Über das Handy-Symbol oben in der Titelleiste schaltest du sie ein und scannst den QR-Code. Auf dem Handy gibt es dann denselben Launcher im WLAN: Server oder Instanz wählen, starten und stoppen, synchronisieren, Mods, Resourcepacks und Shader verwalten und von Modrinth installieren, Anleitungen, Chat und Karte, Einstellungen mit Themes und Effekten',
+      'Server-Admins haben auf dem Handy den ganzen Admin-Bereich: Konsole, Entwurf, Mods entdecken, Changelog, Testen und Veröffentlichen sowie Anleitungen schreiben (mit Bildern aus der Galerie)',
+      'Pflicht-Mods: Der Admin markiert im Modpack-Editor mit dem Schloss Mods, die jeder Spieler braucht. Schaltet ein Spieler eine Pflicht-Mod ab, ist sie beim nächsten Start wieder an, löscht er sie, wird sie neu geladen. Normale Mods, die ein Spieler abschaltet oder löscht, bleiben so. Neue Mods kommen trotzdem, und Updates bleiben aus, wenn die Mod vorher aus war',
+      'Anleitungen schreibst du jetzt direkt in der fertigen Ansicht (fett, Überschriften, Listen, Bilder an der Cursor-Stelle), ohne ## oder lange Bild-Adressen. Neu sind Spoiler wie bei Modrinth: Markierter Text und Bilder werden zu einem aufklappbaren Bereich',
+      'Anleitungen lassen sich durchsuchen und sortieren',
+      'Configs lassen sich löschen, für Spieler unter Mods > Configs und für Admins im Entwurf. Die Datei kommt in den Papierkorb'
+    ],
+    bugFixes: [
+      'Der Config-Editor zeigt jetzt alle Optionen: verschachtelte Gruppen (z. B. bei Sodium), Listen, Kommentare im Format /* */ und YAML-Gruppen. Dateien mit .json5 und .jsonc fehlten vorher ganz in der Liste',
+      'Eine abgeschaltete Mod liegt nach dem Abgleich beim Start nicht mehr doppelt im Mods-Ordner (abgeschaltet und neu geladen)'
+    ],
+    adjustments: [
+      'Der Config-Editor zeigt lesbare Namen („Hidden fluid culling“ statt hidden_fluid_culling), Listen als Einträge zum Entfernen und Hinzufügen und eine Auswahl, wo die Mod die erlaubten Werte nennt',
+      'Pflicht-Mods sind auf der Mods-Seite mit einem Schloss gekennzeichnet und lassen sich dort nicht abschalten oder löschen'
+    ]
+  },
+  {
     version: '0.1.20',
     date: '29.11.2026',
     title: 'Java-Argumente funktionieren, kein doppelter Start mehr',

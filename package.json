@@ -7,11 +7,14 @@
   "type": "module",
   "main": "main.js",
   "scripts": {
+    "predev": "npm run build:mobile",
     "dev": "node scripts/dev.js",
     "dev:vite": "vite",
     "build": "vite build",
-    "build:electron": "vite build --mode electron",
+    "build:electron": "vite build --mode electron && vite build --config vite.mobile.config.js",
     "preview": "vite preview",
+    "dev:mobile": "vite --config vite.mobile.config.js",
+    "build:mobile": "vite build --config vite.mobile.config.js",
     "start": "electron .",
     "electron:dev": "node scripts/dev.js",
     "predeploy": "npm run build",
@@ -39,6 +42,8 @@
     },
     "files": [
       "dist/**/*",
+      "dist-mobile/**/*",
+      "companion/**/*",
       "public/**/*",
       "main.js",
       "modpackUtils.js",
@@ -92,12 +97,18 @@
     }
   },
   "dependencies": {
+    "@tiptap/extension-details": "3.33.1",
+    "@tiptap/extension-image": "3.33.1",
+    "@tiptap/pm": "3.33.1",
+    "@tiptap/react": "3.33.1",
+    "@tiptap/starter-kit": "3.33.1",
     "dompurify": "^3.4.17",
     "fflate": "^0.8.3",
     "lucide-react": "^1.18.0",
     "marked": "^18.1.2",
     "minecraft-launcher-core": "^3.18.2",
     "msmc": "^5.0.5",
+    "qrcode": "^1.5.4",
     "react": "^19.2.6",
     "react-dom": "^19.2.6",
     "skinview3d": "^3.4.2"

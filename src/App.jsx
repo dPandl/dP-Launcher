@@ -27,6 +27,7 @@ import GlobalBackButton from './components/common/GlobalBackButton';
 import TvHints from './components/common/TvHints';
 import TvCursor from './components/common/TvCursor';
 import SteamModal from './components/common/SteamModal';
+import CompanionModal from './components/common/CompanionModal';
 import TvKeyboard from './components/common/TvKeyboard';
 import { startTvNavigation, startTvToggleWatcher, setTvZoom } from './utils/tvNavigation';
 import ServerImportModal from './components/ServerImportModal';
@@ -73,6 +74,8 @@ export default function App() {
   const [publishedManifest, setPublishedManifest] = useState(defaultLocalManifest);
   const [incomingServerFile, setIncomingServerFile] = useState(null);
   const [autoLaunch, setAutoLaunch] = useState(false);
+  const [autoSync, setAutoSync] = useState(false);
+  const [showCompanion, setShowCompanion] = useState(false);
   const [modsInstanceId, setModsInstanceId] = useState(null);
   const [manifestReady, setManifestReady] = useState(!window.electronAPI);
   const [draft, setDraft] = useState(null);
@@ -261,6 +264,39 @@ export default function App() {
     handleTabChange('servers');
   };
 
+  // Wie der Schnellstart, aber nur die Mods abgleichen (vom Handy ausgelöst)
+  const handleQuickSync = async (serverId) => {
+    if (window.electronAPI) {
+      const res = await window.electronAPI.setActiveServer(serverId);
+      if (!res?.success) {
+        window.electronAPI.companionReport?.({ level: 'error', message: res?.error || 'Der Server konnte nicht gewählt werden.' });
+        return;
+      }
+      const list = await window.electronAPI.listServers();
+      setSettings(prev => ({ ...prev, servers: list.servers, activeServerId: list.activeServerId }));
+    }
+    setAutoSync(true);
+    handleTabChange('servers');
+  };
+
+  // Befehle vom Handy: laufen hier, weil Modliste und Serveradresse in der Oberfläche liegen
+  const companionActionsRef = useRef({});
+  companionActionsRef.current = { 'launch-server': handleQuickStart, 'sync-server': handleQuickSync };
+  useEffect(() => {
+    if (!window.electronAPI?.onCompanionCommand) return undefined;
+    return window.electronAPI.onCompanionCommand((command) => {
+      companionActionsRef.current[command?.type]?.(command.id);
+    });
+  }, []);
+
+  // Eine am Handy geänderte Einstellung (Design, RAM ...) gilt sofort auch hier
+  useEffect(() => {
+    if (!window.electronAPI?.onSettingsChangedRemotely) return undefined;
+    return window.electronAPI.onSettingsChangedRemotely((patch) => {
+      setSettings(prev => ({ ...prev, ...patch }));
+    });
+  }, []);
+
   // Die vorgewählte Instanz der Mods-Seite gilt nur für einen Besuch
   useEffect(() => {
     if (currentTab !== 'mods' && currentTab !== 'modrinth') setModsInstanceId(null);
@@ -443,6 +479,7 @@ export default function App() {
           currentVersion={CURRENT_VERSION}
           tvMode={tvMode}
           onToggleTv={() => updateSettings({ tvMode: !tvMode })}
+          onOpenCompanion={window.electronAPI?.companionState ? () => setShowCompanion(true) : undefined}
         />
       )}
 
@@ -484,6 +521,8 @@ export default function App() {
                     account,
                     autoLaunch,
                     onAutoLaunchHandled: () => setAutoLaunch(false),
+                    autoSync,
+                    onAutoSyncHandled: () => setAutoSync(false),
                     onOpenProfile: () => handleTabChange('profile'),
                     onRefreshManifest: refreshManifest,
                     onModpackSynced: (version) => updateSettings({ lastSyncedModpackVersion: version })
@@ -587,6 +626,7 @@ export default function App() {
       )}
 
       {showSteamModal && <SteamModal onClose={closeSteamModal} />}
+      {showCompanion && <CompanionModal onClose={() => setShowCompanion(false)} />}
 
       {/* Auto-Update Modal */}
       {showUpdateModal && updateInfo && (

@@ -8,8 +8,11 @@ import {
 } from 'lucide-react';
 import { ModrinthService } from '../services/modrinthService';
 import Dropdown from './common/Dropdown';
-import { appAlert } from '../utils/appDialog';
+import { appAlert, appPrompt } from '../utils/appDialog';
 import { getActiveServer, getServers } from '../utils/serverAddress';
+import { filterAndSortGuides } from '../utils/guideFilter.js';
+import { renderMarkdownContent } from '../utils/guideMarkdown.jsx';
+import GuideRichEditor from './common/GuideRichEditor';
 
 const KNOWN_ICON_MAP = {
   'splinecart': 'https://cdn.modrinth.com/data/8k5WFoGm/3b2d8e3bf6bef7c2f42d34324e61f9469e2065af_96.webp',
@@ -161,155 +164,6 @@ function ModIcon({ iconUrl, title, size = 36 }) {
       }}
     />
   );
-}
-
-// Markdown-Renderer
-function renderMarkdownContent(text, onImageClick) {
-  if (!text) return null;
-
-  const lines = text.split('\n');
-  const elements = [];
-  let currentList = null;
-  let listType = null;
-  let blockquoteLines = [];
-
-  const flushBlockquote = (key) => {
-    if (blockquoteLines.length > 0) {
-      elements.push(
-        <div key={key} className="guide-callout-box">
-          <Sparkles size={18} className="guide-callout-icon" />
-          <div className="guide-callout-content">
-            {blockquoteLines.map((line, lIdx) => (
-              <p key={lIdx} style={{ margin: 0 }}>{formatInline(line)}</p>
-            ))}
-          </div>
-        </div>
-      );
-      blockquoteLines = [];
-    }
-  };
-
-  const flushList = (key) => {
-    if (currentList) {
-      if (listType === 'ol') {
-        elements.push(<ol key={key} className="guide-ol">{currentList}</ol>);
-      } else {
-        elements.push(<ul key={key} className="guide-ul">{currentList}</ul>);
-      }
-      currentList = null;
-      listType = null;
-    }
-  };
-
-  const formatInline = (str) => {
-    const tokens = [];
-    const inlineRegex = /(!?\[([^\]]*)\]\(([^)]+)\)|\*\*([^*]+)\*\*|\*([^*]+)\*|`([^`]+)`)/g;
-    let match;
-    let lastIndex = 0;
-    let idx = 0;
-
-    while ((match = inlineRegex.exec(str)) !== null) {
-      if (match.index > lastIndex) {
-        tokens.push(str.substring(lastIndex, match.index));
-      }
-
-      const full = match[0];
-      if (full.startsWith('![')) {
-        const alt = match[2];
-        const src = match[3];
-        tokens.push(
-          <div key={`img-${idx++}`} className="guide-inline-image-wrap" onClick={() => onImageClick && onImageClick(src, alt)}>
-            <img src={src} alt={alt} className="guide-inline-image" />
-            {alt && <span className="guide-image-caption">{alt}</span>}
-          </div>
-        );
-      } else if (full.startsWith('[')) {
-        const label = match[2];
-        const href = match[3];
-        tokens.push(
-          <a key={`link-${idx++}`} href={href} target="_blank" rel="noopener noreferrer" className="guide-link">
-            {label}
-          </a>
-        );
-      } else if (full.startsWith('**')) {
-        tokens.push(<strong key={`b-${idx++}`}>{match[4]}</strong>);
-      } else if (full.startsWith('*')) {
-        tokens.push(<em key={`i-${idx++}`}>{match[5]}</em>);
-      } else if (full.startsWith('`')) {
-        tokens.push(<code key={`c-${idx++}`} className="guide-code">{match[6]}</code>);
-      }
-
-      lastIndex = inlineRegex.lastIndex;
-    }
-
-    if (lastIndex < str.length) {
-      tokens.push(str.substring(lastIndex));
-    }
-
-    return tokens.length > 0 ? tokens : str;
-  };
-
-  lines.forEach((line, i) => {
-    const trimmed = line.trim();
-
-    if (trimmed.startsWith('>')) {
-      flushList(`flush-list-${i}`);
-      blockquoteLines.push(trimmed.replace(/^>\s*/, ''));
-      return;
-    } else {
-      flushBlockquote(`flush-bq-${i}`);
-    }
-
-    if (!trimmed) {
-      flushList(`flush-list-blank-${i}`);
-      return;
-    }
-
-    if (trimmed.startsWith('### ')) {
-      flushList(`flush-list-${i}`);
-      elements.push(<h3 key={`h3-${i}`} className="guide-h3">{formatInline(trimmed.substring(4))}</h3>);
-      return;
-    }
-    if (trimmed.startsWith('## ')) {
-      flushList(`flush-list-${i}`);
-      elements.push(<h2 key={`h2-${i}`} className="guide-h2">{formatInline(trimmed.substring(3))}</h2>);
-      return;
-    }
-    if (trimmed.startsWith('# ')) {
-      flushList(`flush-list-${i}`);
-      elements.push(<h1 key={`h1-${i}`} className="guide-h1">{formatInline(trimmed.substring(2))}</h1>);
-      return;
-    }
-
-    if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
-      if (listType !== 'ul') {
-        flushList(`flush-list-before-ul-${i}`);
-        currentList = [];
-        listType = 'ul';
-      }
-      currentList.push(<li key={`li-${i}`}>{formatInline(trimmed.substring(2))}</li>);
-      return;
-    }
-
-    const olMatch = trimmed.match(/^(\d+)\.\s+(.*)$/);
-    if (olMatch) {
-      if (listType !== 'ol') {
-        flushList(`flush-list-before-ol-${i}`);
-        currentList = [];
-        listType = 'ol';
-      }
-      currentList.push(<li key={`li-${i}`}>{formatInline(olMatch[2])}</li>);
-      return;
-    }
-
-    flushList(`flush-list-${i}`);
-    elements.push(<p key={`p-${i}`} className="guide-p">{formatInline(line)}</p>);
-  });
-
-  flushBlockquote('final-bq');
-  flushList('final-list');
-
-  return elements;
 }
 
 export default function GuidesView({ isAdmin = false, manifest = null, settings = null }) {
@@ -474,30 +328,8 @@ export default function GuidesView({ isAdmin = false, manifest = null, settings 
     if (seen === undefined) return 'new';
     return (guide.updatedAt || 0) > seen ? 'updated' : null;
   };
-  const filteredGuides = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    const filtered = q
-      ? guides.filter(g =>
-        (g.title && g.title.toLowerCase().includes(q)) ||
-        (g.summary && g.summary.toLowerCase().includes(q)) ||
-        (g.modSlug && g.modSlug.toLowerCase().includes(q)) ||
-        (g.chapters && g.chapters.some(c =>
-          c.title.toLowerCase().includes(q) || (c.content && c.content.toLowerCase().includes(q)) ||
-          (c.modName && c.modName.toLowerCase().includes(q)) || (c.modSlug && c.modSlug.toLowerCase().includes(q))
-        ))
-      )
-      : guides;
-    // Neueste = zuletzt angelegt (Reihenfolge in der Datei)
-    const indexed = filtered.map(g => ({ g, i: guides.indexOf(g) }));
-    indexed.sort((a, b) => {
-      if (listSort === 'name-desc') return (b.g.title || '').localeCompare(a.g.title || '', 'de', { sensitivity: 'base' });
-      if (listSort === 'updated-desc') return ((b.g.updatedAt || 0) - (a.g.updatedAt || 0)) || (b.i - a.i);
-      if (listSort === 'date-desc') return b.i - a.i;
-      if (listSort === 'date-asc') return a.i - b.i;
-      return (a.g.title || '').localeCompare(b.g.title || '', 'de', { sensitivity: 'base' });
-    });
-    return indexed.map(x => x.g);
-  }, [guides, searchQuery, listSort]);
+  // Gleiche Suche und Sortierung wie auf der Handy-Seite (src/utils/guideFilter.js)
+  const filteredGuides = useMemo(() => filterAndSortGuides(guides, searchQuery, listSort), [guides, searchQuery, listSort]);
 
   // Aktive Mod
   const activeGuide = useMemo(() => {
@@ -685,29 +517,21 @@ export default function GuidesView({ isAdmin = false, manifest = null, settings 
     });
   };
 
-  // Bild für aktuelles Kapitel hochladen
-  const handleUploadImageForChapter = async () => {
+  // Bild für das Kapitel auswählen. Der Editor setzt es an die Cursor-Stelle.
+  const pickGuideImage = async () => {
     if (!window.electronAPI?.uploadGuideImage) {
       setStatusMessage({ type: 'error', text: 'Bild-Upload ist erst nach Neustart des Launchers aktiv.' });
-      return;
+      return null;
     }
     try {
       const res = await window.electronAPI.uploadGuideImage();
-      if (res?.success && res.dataUrl) {
-        setEditedGuide(prev => {
-          const next = { ...prev };
-          const chapterIdx = next.chapters.findIndex(c => c.id === activeChapterId);
-          if (chapterIdx >= 0) {
-            const chap = { ...next.chapters[chapterIdx] };
-            chap.images = [...(chap.images || []), { url: res.dataUrl, caption: res.fileName || 'Screenshot' }];
-            chap.content = (chap.content || '') + `\n\n![${res.fileName || 'Screenshot'}](${res.dataUrl})`;
-            next.chapters[chapterIdx] = chap;
-          }
-          return next;
-        });
-      }
+      if (!res?.success || !res.dataUrl) return null;
+      // Der Dateiname ohne Endung wird zur Bildunterschrift
+      const alt = String(res.fileName || 'Screenshot').replace(/\.[^.]+$/, '').replace(/[[\]()]/g, '') || 'Screenshot';
+      return { src: res.dataUrl, alt };
     } catch (err) {
       setStatusMessage({ type: 'error', text: `Bild-Upload fehlgeschlagen: ${err.message}` });
+      return null;
     }
   };
 
@@ -1331,44 +1155,26 @@ export default function GuidesView({ isAdmin = false, manifest = null, settings 
                           />
                         </div>
 
-                        {/* Toolbar */}
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', padding: '8px 12px', background: 'var(--bg-well)', borderRadius: '12px', border: '1px solid var(--border-card)' }}>
-                          <button
-                            type="button"
-                            onClick={handleUploadImageForChapter}
-                            className="btn-secondary"
-                            style={{ padding: '5px 10px', fontSize: '12px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
-                          >
-                            <ImageIcon size={14} />
-                            <span>Bild / Screenshot einfügen</span>
-                          </button>
-                          <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                            Tipp: Unterstützt <code>**fett**</code>, <code>*kursiv*</code>, <code>## Überschrift</code>, <code>- Aufzählung</code>, <code>&gt; Infobox</code>
-                          </span>
-                        </div>
-
+                        {/* Direkt in der fertigen Ansicht schreiben (derselbe Editor wie auf der Handy-Seite) */}
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
                           <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)' }}>Inhalt:</label>
-                          <textarea
-                            rows={18}
-                            value={
-                              editedGuide?.chapters?.find(c => c.id === activeChapterId)?.content || ''
-                            }
-                            onChange={(e) => {
-                              const val = e.target.value;
+                          <GuideRichEditor
+                            key={activeChapterId}
+                            value={editedGuide?.chapters?.find(c => c.id === activeChapterId)?.content || ''}
+                            onChange={(content) => {
                               setEditedGuide(prev => {
-                                const next = { ...prev };
+                                const next = { ...prev, chapters: [...prev.chapters] };
                                 const idx = next.chapters.findIndex(c => c.id === activeChapterId);
-                                if (idx >= 0) {
-                                  next.chapters[idx] = { ...next.chapters[idx], content: val };
-                                }
+                                if (idx >= 0) next.chapters[idx] = { ...next.chapters[idx], content };
                                 return next;
                               });
                             }}
-                            className="app-input"
-                            style={{ borderRadius: '12px', padding: '14px', fontFamily: 'inherit', lineHeight: '1.6', resize: 'vertical' }}
-                            placeholder="Schreibe die Anleitung..."
+                            onPickImage={pickGuideImage}
+                            promptLink={(preset) => appPrompt('Adresse des Links (leer lassen zum Entfernen)', { title: 'Link', value: preset, placeholder: 'https://' })}
                           />
+                          <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                            Markiere Text und Bilder und drücke den Spoiler-Knopf, dann sind sie beim Lesen zugeklappt (wie bei Modrinth).
+                          </span>
                         </div>
                       </div>
                     ) : (

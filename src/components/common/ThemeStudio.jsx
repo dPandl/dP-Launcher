@@ -2,7 +2,7 @@ import React from 'react';
 import ColorPicker from './ColorPicker';
 import { Check, ArrowRight, Sparkles, Calendar, Flower2, Sun, Leaf, CloudSnow, Ban } from 'lucide-react';
 
-const ACCENT_PRESETS = [
+export const ACCENT_PRESETS = [
   { name: 'Blau', value: '#0284c7' },
   { name: 'Petrol', value: '#0d9488' },
   { name: 'Grün', value: '#16a34a' },
@@ -13,7 +13,7 @@ const ACCENT_PRESETS = [
   { name: 'Schiefer', value: '#475569' }
 ];
 
-const GRADIENT_PRESETS = [
+export const GRADIENT_PRESETS = [
   { name: 'Goldgelb & Bernstein', color1: '#d97706', color2: '#facc15' },
   { name: 'Warmes Orange & Pfirsich', color1: '#ea580c', color2: '#fb923c' },
   { name: 'Himmelblau & Türkis', color1: '#0284c7', color2: '#14b8a6' },
@@ -25,14 +25,14 @@ const GRADIENT_PRESETS = [
 ];
 
 // Jede Gruppe ist eine Richtung und ihre Umkehrung: Klick auf die aktive dreht um
-const DIRECTIONS = [
+export const DIRECTIONS = [
   { main: 90, back: 270, mainLabel: 'Links nach Rechts', backLabel: 'Rechts nach Links', title: 'Horizontaler Verlauf' },
   { main: 180, back: 0, mainLabel: 'Oben nach Unten', backLabel: 'Unten nach Oben', title: 'Vertikaler Verlauf' },
   { main: 135, back: 315, mainLabel: 'Diagonal nach unten', backLabel: 'Diagonal nach oben', title: 'Diagonale nach unten rechts' },
   { main: 45, back: 225, mainLabel: 'Diagonal nach rechts', backLabel: 'Diagonal nach links', title: 'Diagonale nach oben rechts' }
 ];
 
-const EFFECT_OPTIONS = [
+export const EFFECT_OPTIONS = [
   { id: 'sparks', name: 'Funken', hint: 'Schimmernde Lichtfunken im Hintergrund', icon: Sparkles },
   { id: 'seasonal', name: 'Saisonal', hint: 'Folgt automatisch der Jahreszeit: Schnee, Blätter, Blüten oder Glühwürmchen', icon: Calendar },
   { id: 'spring', name: 'Frühling', hint: 'Rosa Blütenblätter', icon: Flower2 },
@@ -42,7 +42,7 @@ const EFFECT_OPTIONS = [
   { id: 'none', name: 'Kein Effekt', hint: 'Ruhiger Hintergrund ohne Partikel', icon: Ban }
 ];
 
-const DEFAULT_THEME = { mode: 'gradient', color1: '#38bdf8', color2: '#c084fc', color3: null, angle: 135 };
+export const DEFAULT_THEME = { mode: 'gradient', color1: '#38bdf8', color2: '#c084fc', color3: null, angle: 135 };
 
 const sameColor = (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase();
 
