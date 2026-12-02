@@ -233,7 +233,7 @@ export function createCompanionServer({ webRoot, handlers, getFile, onClientsCha
       try {
         const file = await getFile(url.searchParams);
         if (!file) return send(res, 404, 'Not Found');
-        return send(res, 200, file.buffer, { 'Content-Type': file.contentType, 'Cache-Control': 'private, max-age=3600' });
+        return send(res, 200, file.buffer, { 'Content-Type': file.contentType, 'Cache-Control': 'private, max-age=3600', ...(file.headers || {}) });
       } catch {
         return send(res, 500, 'Fehler');
       }

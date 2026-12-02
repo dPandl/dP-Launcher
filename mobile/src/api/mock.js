@@ -92,6 +92,22 @@ export function createMockApi() {
   let target = 'server';
   let timer = null;
   let draftStore = null;
+  const shotOwners = [
+    { key: 'server:s1', kind: 'server', name: 'Pasci SMP' },
+    { key: 'server:s2', kind: 'server', name: 'Freunde Server' },
+    { key: 'instance:i1', kind: 'instance', name: 'Kreativ-Bauwelt' },
+    { key: 'instance:i2', kind: 'instance', name: 'Hardcore Test' }
+  ];
+  const shotSvg = (h1, h2, label) => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl(${h1},70%,55%)"/><stop offset="1" stop-color="hsl(${h2},70%,30%)"/></linearGradient></defs><rect width="1280" height="720" fill="url(#g)"/><rect y="520" width="1280" height="200" fill="hsl(${h2},45%,22%)"/><circle cx="1040" cy="160" r="70" fill="hsla(50,90%,85%,0.85)"/><text x="60" y="660" font-family="sans-serif" font-size="54" fill="white" opacity="0.85">${label}</text></svg>`);
+  const shotStore = Array.from({ length: 14 }, (_, n) => {
+    const owner = shotOwners[[0, 0, 2, 0, 1, 2, 0, 2, 1, 0, 2, 0, 1, 0][n]];
+    const mtime = Date.now() - n * 26 * 3600 * 1000;
+    const d = new Date(mtime);
+    const name = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}_${String(d.getHours()).padStart(2, '0')}.${String(d.getMinutes()).padStart(2, '0')}.${String(n).padStart(2, '0')}.png`;
+    const url = shotSvg((n * 47) % 360, (n * 47 + 80) % 360, owner.name);
+    return { id: `shot${n}`, name, ownerKey: owner.key, ownerKind: owner.kind, ownerName: owner.name, size: 1800000 + n * 91000, mtime, thumbUrl: url, url, downloadUrl: url };
+  });
   const configStore = { ...demoConfigs };
 
   const setStatus = (next) => { gameStatus = next; bus('game-status').emit(gameStatus); };
@@ -229,6 +245,16 @@ export function createMockApi() {
     onServerConsoleStatus: on('server-console-status'),
     onAdminServerChanged: on('admin-server-changed'),
     onModpackDraftUpdated: on('modpack-draft-updated'),
+    // Screenshots (Demo): Farbverläufe als Bilder, verteilt auf Server und Instanz
+    async listScreenshots() {
+      await wait(150);
+      return { success: true, owners: shotOwners.map(o => ({ ...o, count: shotStore.filter(x => x.ownerKey === o.key).length })), items: [...shotStore] };
+    },
+    async deleteScreenshots(ids) {
+      for (const id of ids) { const i = shotStore.findIndex(x => x.id === id); if (i >= 0) shotStore.splice(i, 1); }
+      return { success: true, deleted: ids.length };
+    },
+    onScreenshotsChanged: on('screenshots-changed'),
     // KI-Assistent (Demo): feste Antwort mit einem Vorschlag
     aiGetConfig: async () => ({ hasKey: true, model: 'gemini-demo-flash' }),
     aiListModels: async () => ({ success: true, model: 'gemini-demo-flash', models: [{ id: 'gemini-demo-flash', name: 'Gemini Demo Flash' }] }),

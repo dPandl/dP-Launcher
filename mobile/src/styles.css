@@ -313,3 +313,6 @@ svg { flex-shrink: 0; }
 /* Tastatur offen: Knopf und Navigation ausblenden, die Seite dahinter bleibt stehen */
 html.ai-keyboard-open .ai-fab, html.ai-keyboard-open nav.tabs { visibility: hidden; }
 html.ai-keyboard-open, html.ai-keyboard-open body { overflow: hidden; overscroll-behavior: none; }
+
+/* Screenshots auf dem Handy: die Seite scrollt mit, nicht in einem eigenen Bereich */
+.screen .shots-page { height: auto; overflow: visible; padding: 0; }

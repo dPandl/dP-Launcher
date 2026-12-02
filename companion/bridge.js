@@ -65,7 +65,7 @@ function withoutOverride(args) {
  * @param {(targetKey: string, category: string, filename: string) => string|null} deps.getItemIcon Data-URL des Icons
  */
 export function createCompanionBridge(deps) {
-  const { invokePhone, relay, getSettings, serverBusyError, notify, onSettingsSaved, pcName, getItemIcon, currentTargetKey } = deps;
+  const { invokePhone, relay, getSettings, serverBusyError, notify, onSettingsSaved, pcName, getItemIcon, currentTargetKey, getScreenshot } = deps;
 
   // Kanal -> Prüfung der Argumente (wirft bei Unerlaubtem) und Aufbereitung der Antwort
   const CHANNELS = {
@@ -216,6 +216,20 @@ export function createCompanionBridge(deps) {
     'local-config-write': { admin: ([options]) => options?.target === 'test', pass: true },
     'local-config-delete': { admin: ([, target]) => target === 'test', pass: true },
 
+    // Screenshots ansehen, speichern und löschen (Bilder kommen einzeln über /api/file)
+    'screenshots-list': {
+      result: (res) => (res && Array.isArray(res.items) ? {
+        ...res,
+        items: res.items.map(item => {
+          const base = `/api/file?kind=screenshot&id=${encodeURIComponent(item.id)}&v=${item.mtime}`;
+          return { ...item, thumbUrl: `${base}&thumb=1`, url: base, downloadUrl: `${base}&download=1` };
+        })
+      } : res)
+    },
+    'screenshots-delete': {
+      args: ([ids]) => [(Array.isArray(ids) ? ids : []).map(id => String(id ?? '').slice(0, 600)).slice(0, 1000)]
+    },
+
     // KI-Assistent: nur Fragen stellen. Den Key trägt man am PC ein, er geht nie ans Handy.
     'ai-get-config': { admin: true },
     'ai-list-models': { admin: true },
@@ -278,6 +292,15 @@ export function createCompanionBridge(deps) {
 
   // Icons, die der Browser per <img> holt (dort lässt sich kein Token-Header setzen)
   async function getFile(query) {
+    if (query.get('kind') === 'screenshot' && getScreenshot) {
+      const file = await getScreenshot(String(query.get('id') || ''), { thumb: query.get('thumb') === '1' });
+      if (!file) return null;
+      // Mit download=1 speichert das Handy die Datei unter ihrem Namen
+      const headers = query.get('download') === '1' && file.filename
+        ? { 'Content-Disposition': `attachment; filename="${file.filename.replace(/[^\w.-]/g, '_')}"` }
+        : {};
+      return { contentType: file.contentType, buffer: file.buffer, headers };
+    }
     if (query.get('kind') !== 'icon') return null;
     const category = query.get('category');
     const filename = safeName(query.get('filename'));

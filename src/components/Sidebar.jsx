@@ -1,6 +1,6 @@
 import React from 'react';
 import TvSidebarHints from './common/TvSidebarHints';
-import { Play, BookOpen, MessageSquare, Package, Settings, FileText, User, Shirt, ServerCog, Globe } from 'lucide-react';
+import { Play, BookOpen, MessageSquare, Package, Settings, FileText, User, Shirt, ServerCog, Globe, Images } from 'lucide-react';
 
 export default function Sidebar({ currentTab, setCurrentTab, activeSeason, account, isAdmin, tvMode = false }) {
 
@@ -11,6 +11,7 @@ export default function Sidebar({ currentTab, setCurrentTab, activeSeason, accou
     { id: 'chat', label: 'Chat & Karte', icon: MessageSquare },
     ...(isAdmin ? [{ id: 'admin', label: 'Server-Admin', icon: ServerCog }] : []),
     { id: 'mods', label: 'Mods', icon: Package },
+    { id: 'screenshots', label: 'Screenshots', icon: Images },
     { id: 'settings', label: 'Einstellungen', icon: Settings },
     { id: 'changelog', label: 'Changelog', icon: FileText }
   ];

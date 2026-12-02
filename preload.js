@@ -213,6 +213,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
   readLocalConfigFile: (filePath, target) => ipcRenderer.invoke('local-config-read', filePath, target),
   saveLocalConfigFile: (filePath, content, target) => ipcRenderer.invoke('local-config-write', { path: filePath, content, target }),
   deleteLocalConfigFile: (filePath, target) => ipcRenderer.invoke('local-config-delete', filePath, target),
+  listScreenshots: () => ipcRenderer.invoke('screenshots-list'),
+  deleteScreenshots: (ids) => ipcRenderer.invoke('screenshots-delete', ids),
+  revealScreenshot: (id) => ipcRenderer.invoke('screenshots-reveal', id),
+  copyScreenshot: (id) => ipcRenderer.invoke('screenshots-copy', id),
+  openScreenshotFolder: (ownerKey) => ipcRenderer.invoke('screenshots-open-folder', ownerKey),
+  onScreenshotsChanged: (callback) => {
+    const listener = () => callback();
+    ipcRenderer.on('screenshots-changed', listener);
+    return () => ipcRenderer.removeListener('screenshots-changed', listener);
+  },
   aiGetConfig: () => ipcRenderer.invoke('ai-get-config'),
   aiSaveConfig: (config) => ipcRenderer.invoke('ai-save-config', config),
   aiListModels: () => ipcRenderer.invoke('ai-list-models'),

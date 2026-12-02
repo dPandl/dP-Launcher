@@ -1,5 +1,18 @@
 export const releaseNotes = [
   {
+    version: '0.1.23',
+    date: '02.12.2026',
+    title: 'Screenshots-Seite für Launcher und Handy',
+    whatsNew: [
+      'Neue Seite „Screenshots“ in der Seitenleiste: alle Bilder deiner Server und Instanzen, umschaltbar zwischen „Alle Bilder“ und „Instanzen“ (jede Instanz als Album)',
+      'Suche, Sortierung nach Datum, Name oder Größe, mehrere Bilder auswählen und löschen (kommen in den Papierkorb)',
+      'Große Ansicht mit Blättern und Zoomen, Bild in die Zwischenablage kopieren (z. B. für WhatsApp am PC) oder im Ordner zeigen. Neue Screenshots aus dem Spiel erscheinen von selbst',
+      'Auf dem Handy unter Mehr > Screenshots: ansehen, auf dem Handy speichern und löschen'
+    ],
+    bugFixes: [],
+    adjustments: []
+  },
+  {
     version: '0.1.22',
     date: '02.12.2026',
     title: 'KI-Assistent für Configs und Configs auf dem Handy',

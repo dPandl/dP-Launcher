@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { ChevronRight, MessageSquare, ServerCog, Settings } from 'lucide-react';
+import { ChevronRight, Images, MessageSquare, ServerCog, Settings } from 'lucide-react';
+import ScreenshotsView from '../../../src/components/ScreenshotsView.jsx';
 import ChatScreen from './ChatScreen.jsx';
 import SettingsScreen from './SettingsScreen.jsx';
 import AdminScreen from './AdminScreen.jsx';
@@ -14,11 +15,13 @@ export default function MoreScreen(props) {
   const isAdmin = Boolean(props.settings?.enableAdminMode);
 
   const items = [
+    { id: 'screenshots', label: 'Screenshots', sub: 'Ansehen, speichern und teilen', Icon: Images },
     { id: 'chat', label: 'Chat & Karte', sub: 'Server-Chat und Live-Karte', Icon: MessageSquare },
     ...(isAdmin ? [{ id: 'admin', label: 'Server-Admin', sub: 'Modliste, Veröffentlichen, Changelog, Konsole', Icon: ServerCog }] : []),
     { id: 'settings', label: 'Einstellungen', sub: 'Design, Arbeitsspeicher, Java, Verhalten', Icon: Settings }
   ];
 
+  if (sub === 'screenshots') return <div className="screen"><ScreenshotsView onBack={back} toast={props.toast} /></div>;
   if (sub === 'chat') return <ChatScreen {...props} onBack={back} />;
   if (sub === 'admin' && isAdmin) return <AdminScreen {...props} onBack={back} />;
   if (sub === 'settings') return <SettingsScreen {...props} onBack={back} />;

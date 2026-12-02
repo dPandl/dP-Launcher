@@ -11,6 +11,7 @@ import ServerChatView from './components/ServerChatView';
 import SkinStudioView from './components/SkinStudioView';
 import AdminPanelView from './components/AdminPanelView';
 import GuidesView from './components/GuidesView';
+import ScreenshotsView from './components/ScreenshotsView';
 import ChangelogModal from './components/ChangelogModal';
 import UpdateModal from './components/UpdateModal';
 import SeasonalEffects from './components/effects/SeasonalEffects';
@@ -500,14 +501,14 @@ export default function App() {
         />
 
         <div
-          className={`content-viewport ${currentTab === 'skins' || currentTab === 'profile' || currentTab === 'chat' || currentTab === 'mods' || currentTab === 'play' || currentTab === 'admin' || currentTab === 'guides' ? 'no-scroll' : ''}`}
+          className={`content-viewport ${currentTab === 'skins' || currentTab === 'profile' || currentTab === 'chat' || currentTab === 'mods' || currentTab === 'play' || currentTab === 'admin' || currentTab === 'guides' || currentTab === 'screenshots' ? 'no-scroll' : ''}`}
           data-scrolled={contentScrolled ? 'true' : 'false'}
         >
           <div className="content-scroll-fade top" aria-hidden="true" />
           <main
             ref={contentAreaRef}
             onScroll={handleContentScroll}
-            className={`content-area ${currentTab === 'skins' || currentTab === 'profile' || currentTab === 'chat' || currentTab === 'mods' || currentTab === 'play' || currentTab === 'admin' || currentTab === 'guides' ? 'no-scroll' : ''}`}
+            className={`content-area ${currentTab === 'skins' || currentTab === 'profile' || currentTab === 'chat' || currentTab === 'mods' || currentTab === 'play' || currentTab === 'admin' || currentTab === 'guides' || currentTab === 'screenshots' ? 'no-scroll' : ''}`}
           >
             <div key={currentTab} className="app-page-enter">
               {currentTab === 'servers' && (
@@ -589,6 +590,8 @@ export default function App() {
                   initialTab={currentTab === 'modrinth' ? 'store' : 'installed'}
                 />
               )}
+
+              {currentTab === 'screenshots' && <ScreenshotsView />}
 
               {currentTab === 'settings' && (
                 <SettingsView

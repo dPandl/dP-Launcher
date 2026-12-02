@@ -48,6 +48,7 @@
       "main.js",
       "modpackUtils.js",
       "aiAssistant.js",
+      "screenshots.js",
       "src/utils/configParser.js",
       "modResolver.js",
       "clientDefaults.js",

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, nativeImage, safeStorage } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, nativeImage, safeStorage, protocol, clipboard } from 'electron';
 import path from 'path';
 import fs from 'fs';
 import https from 'https';
@@ -86,6 +86,7 @@ import {
 } from './modpackUtils.js';
 import { createModrinthIo, resolveModInstall, inspectJar, findInstalledConflicts, repairModConflicts } from './modResolver.js';
 import { applyClientDefaults } from './clientDefaults.js';
+import { createScreenshotStore, contentTypeFor } from './screenshots.js';
 import { configAssist, listModels as listAiModels, pickDefaultModel, pickFallbackModels, pickQuickModel } from './aiAssistant.js';
 import { createCompanionServer, createCompanionBridge, phoneSettings, DEFAULT_PORT as COMPANION_DEFAULT_PORT, generateToken, lanAddresses } from './companion/index.js';
 
@@ -760,7 +761,26 @@ app.on('open-file', (event, filePath) => {
   if (filePath.toLowerCase().endsWith(`.${SERVER_FILE_EXTENSION}`)) handleOpenedServerFile(filePath);
 });
 
+// Screenshots im Launcher-Fenster: dp-shot://img/<id>?thumb=1 (Vorschau) bzw. ohne thumb (Original)
+protocol.registerSchemesAsPrivileged([{ scheme: 'dp-shot', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
+
 app.whenReady().then(() => {
+  protocol.handle('dp-shot', async (request) => {
+    try {
+      const url = new URL(request.url);
+      const id = decodeURIComponent(url.pathname.replace(/^\/+/, ''));
+      if (url.searchParams.get('thumb')) {
+        const buffer = await screenshotStore.thumbnail(id);
+        return buffer ? new Response(buffer, { headers: { 'Content-Type': 'image/jpeg', 'Cache-Control': 'max-age=31536000' } }) : new Response('Not Found', { status: 404 });
+      }
+      const hit = screenshotStore.resolve(id);
+      if (!hit) return new Response('Not Found', { status: 404 });
+      return new Response(await fs.promises.readFile(hit.file), { headers: { 'Content-Type': contentTypeFor(hit.filename) } });
+    } catch {
+      return new Response('Fehler', { status: 500 });
+    }
+  });
+
   if (!hasSingleInstanceLock) return;
   migrateLegacySetup();
   migrateAdminServer();
@@ -1374,6 +1394,98 @@ ipcMain.handle('local-config-list', async (event, target) => {
     console.error('Fehler bei local-config-list:', err);
     return { success: false, error: err.message, files: [] };
   }
+});
+
+// ─── Screenshots (Seite "Screenshots", auch auf dem Handy) ──────────────────
+// Besitzer: jeder Server und jede eigene Instanz, mit ihrem Spielordner
+function screenshotOwners() {
+  const owners = [];
+  for (const server of getServers()) {
+    try { owners.push({ key: `server:${server.id}`, kind: 'server', name: server.name || 'Server', dir: getInstanceDir(server) }); } catch { /* ohne Ordner */ }
+  }
+  for (const instance of getInstances()) {
+    try { owners.push({ key: `instance:${instance.id}`, kind: 'instance', name: instance.name || 'Instanz', dir: instanceDirFor(instance) }); } catch { /* ohne Ordner */ }
+  }
+  return owners.filter(o => /^(server|instance):[\w-]+$/.test(o.key));
+}
+
+// Vorschau: Windows und macOS liefern sie schnell und ohne das Fenster zu blockieren, sonst selbst verkleinern
+async function makeScreenshotThumbnail(file, width) {
+  let image = null;
+  if (typeof nativeImage.createThumbnailFromPath === 'function' && (process.platform === 'win32' || process.platform === 'darwin')) {
+    try { image = await nativeImage.createThumbnailFromPath(file, { width, height: width }); } catch { image = null; }
+  }
+  if (!image || image.isEmpty()) {
+    const full = nativeImage.createFromPath(file);
+    image = full.getSize().width > width ? full.resize({ width, quality: 'good' }) : full;
+  }
+  return image.toJPEG(82);
+}
+
+const screenshotStore = createScreenshotStore({
+  owners: screenshotOwners,
+  thumbDir: path.join(app.getPath('userData'), 'screenshot-thumbs'),
+  makeThumbnail: makeScreenshotThumbnail,
+  trash: async (file) => {
+    try { await shell.trashItem(file); } catch { await fs.promises.unlink(file); }
+  }
+});
+
+function notifyScreenshotsChanged() {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('screenshots-changed', null);
+}
+
+ipcMain.handle('screenshots-list', () => {
+  try {
+    const { items, owners } = screenshotStore.list();
+    screenshotStore.watch(notifyScreenshotsChanged);
+    return {
+      success: true,
+      owners,
+      items: items.map(item => ({
+        ...item,
+        thumbUrl: `dp-shot://img/${item.id}?thumb=1&v=${item.mtime}`,
+        url: `dp-shot://img/${item.id}?v=${item.mtime}`
+      }))
+    };
+  } catch (err) {
+    return { success: false, error: err.message, items: [], owners: [] };
+  }
+});
+
+ipcMain.handle('screenshots-delete', async (event, ids) => {
+  try {
+    const list = (Array.isArray(ids) ? ids : []).map(String).slice(0, 1000);
+    const deleted = await screenshotStore.remove(list);
+    notifyScreenshotsChanged();
+    return { success: true, deleted };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
+ipcMain.handle('screenshots-reveal', (event, id) => {
+  const hit = screenshotStore.resolve(id);
+  if (!hit) return { success: false, error: 'Screenshot nicht gefunden.' };
+  shell.showItemInFolder(hit.file);
+  return { success: true };
+});
+
+ipcMain.handle('screenshots-copy', (event, id) => {
+  const hit = screenshotStore.resolve(id);
+  if (!hit) return { success: false, error: 'Screenshot nicht gefunden.' };
+  const image = nativeImage.createFromPath(hit.file);
+  if (image.isEmpty()) return { success: false, error: 'Das Bild konnte nicht gelesen werden.' };
+  clipboard.writeImage(image);
+  return { success: true };
+});
+
+ipcMain.handle('screenshots-open-folder', async (event, ownerKey) => {
+  const dir = screenshotStore.folderOf(String(ownerKey || ''));
+  if (!dir) return { success: false, error: 'Ordner nicht gefunden.' };
+  await fs.promises.mkdir(dir, { recursive: true });
+  const err = await shell.openPath(dir);
+  return err ? { success: false, error: err } : { success: true };
 });
 
 // ─── KI-Assistent (nur Server-Admin, eigener Google-AI-Studio-Key) ──────────
@@ -7111,7 +7223,7 @@ function companionBroadcast(event, data) {
 }
 
 // Fenster-Ereignisse, die auch die Handys bekommen. Admin-Ereignisse nur im Admin-Modus.
-const PHONE_EVENTS = new Set(['game-status', 'game-log', 'sync-progress', 'servers-changed', 'instances-changed']);
+const PHONE_EVENTS = new Set(['game-status', 'game-log', 'sync-progress', 'servers-changed', 'instances-changed', 'screenshots-changed']);
 const PHONE_ADMIN_EVENTS = new Set(['server-console-line', 'server-console-status', 'admin-server-changed', 'modpack-server-log', 'modpack-server-progress', 'modpack-draft-updated']);
 
 function companionForward(channel, data) {
@@ -7159,6 +7271,15 @@ const companionBridge = createCompanionBridge({
   // Eine Änderung vom Handy soll auch im Launcher-Fenster ankommen
   onSettingsSaved: (patch) => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('settings-changed-remotely', patch);
+  },
+  // Screenshots fürs Handy: Vorschau als JPEG, sonst das Original
+  getScreenshot: async (id, { thumb }) => {
+    if (thumb) {
+      const buffer = await screenshotStore.thumbnail(id);
+      return buffer ? { contentType: 'image/jpeg', buffer } : null;
+    }
+    const hit = screenshotStore.resolve(id);
+    return hit ? { contentType: contentTypeFor(hit.filename), buffer: await fs.promises.readFile(hit.file), filename: hit.filename } : null;
   },
   getItemIcon: (targetKey, category, filename) => {
     const [kind, id] = targetKey.split(':');
