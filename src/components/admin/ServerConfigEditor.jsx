@@ -6,6 +6,8 @@ import {
 } from 'lucide-react';
 import { BisectService } from '../../services/bisectService';
 import { appConfirm, appAlert } from '../../utils/appDialog';
+import ConfigVisualEditor from '../common/ConfigVisualEditor';
+import { useConfigFocus } from '../../utils/configFocus';
 
 // Zuletzt geladene Dateilisten, damit beim erneuten Öffnen sofort etwas da ist
 const configListCache = new Map();
@@ -31,6 +33,9 @@ export default function ServerConfigEditor({
   const [editorMode, setEditorMode] = useState('visual'); // 'visual' | 'code'
   const [commandFeedback, setCommandFeedback] = useState(null);
   const [expandedCategories, setExpandedCategories] = useState({});
+  // Vom KI-Assistenten gezeigte Einstellung: { file, id, value, reason }
+  const [aiFocus, setAiFocus] = useState(null);
+  const focusOpened = useRef(false);
 
   const toggleCategory = (category) => {
     setExpandedCategories(prev => ({
@@ -55,7 +60,7 @@ export default function ServerConfigEditor({
         setConfigFiles(partial);
         setIsLoadingList(false);
         // Falls noch keine Datei ausgewählt ist, bevorzugt server.properties wählen
-        if (!selectedFile && !autoSelected && partial.length > 0) {
+        if (!selectedFile && !autoSelected && !focusOpened.current && partial.length > 0) {
           autoSelected = true;
           loadFile(partial.find(f => f.name === 'server.properties') || partial[0]);
         }
@@ -74,8 +79,19 @@ export default function ServerConfigEditor({
     loadFileList();
   }, [selectedServer?.attributes?.identifier, isConnected]);
 
+  // KI-Assistent: dieselbe Datei auf dem Server öffnen und das Feld hervorheben (geändert wird nichts)
+  useConfigFocus((focus) => {
+    focusOpened.current = true;
+    setEditorMode('visual');
+    setAiFocus({ file: focus.file, id: focus.id, value: focus.value, reason: focus.reason, seq: focus.seq });
+    if (selectedFile?.path !== focus.file) {
+      const known = configFiles.find(x => x.path === focus.file);
+      loadFile(known || { name: focus.file.split('/').pop(), path: focus.file, category: focus.file.split('/').length > 2 ? focus.file.split('/')[1] : 'Allgemeine Mod-Configs' }, { keepFocus: true });
+    }
+  }, (focus) => focus.target === 'server');
+
   // Lädt den Inhalt einer ausgewählten Config-Datei
-  const loadFile = async (file) => {
+  const loadFile = async (file, options = {}) => {
     if (hasUnsavedChanges) {
       const ok = await appConfirm('Du hast ungespeicherte Änderungen. Möchtest du wirklich eine andere Datei öffnen?', {
         title: 'Ungespeicherte Änderungen',
@@ -90,6 +106,7 @@ export default function ServerConfigEditor({
       setExpandedCategories(prev => ({ ...prev, [file.category]: true }));
     }
 
+    if (!options.keepFocus) setAiFocus(null);
     setSelectedFile(file);
     setIsLoadingFile(true);
     setSaveSuccess(false);
@@ -170,112 +187,6 @@ export default function ServerConfigEditor({
     return groups;
   }, [filteredFiles]);
 
-  // VISUELLER PARSER: Wandelt Konfigurationszeilen (YAML, Properties, etc.) in interaktive Felder um
-  const visualConfigItems = useMemo(() => {
-    if (!fileContent) return [];
-    const lines = fileContent.split(/\r?\n/);
-    const items = [];
-    let currentComment = [];
-
-    const isYaml = selectedFile?.name?.endsWith('.yml') || selectedFile?.name?.endsWith('.yaml');
-
-    lines.forEach((rawLine, index) => {
-      const trimmed = rawLine.trim();
-
-      // Kommentarzeile
-      if (trimmed.startsWith('#') || trimmed.startsWith('//')) {
-        currentComment.push(trimmed.replace(/^#+\s*|^\/\/+\s*/, ''));
-        return;
-      }
-
-      // Leerzeile
-      if (!trimmed) {
-        if (currentComment.length > 0) {
-          items.push({ type: 'comment_block', text: currentComment.join('\n'), index });
-          currentComment = [];
-        }
-        return;
-      }
-
-      // Abschnitts-Überschrift (z. B. "[category]" in TOML/INI oder "section:" in YAML)
-      if (/^\[.+\]$/.test(trimmed) || (isYaml && /^[a-zA-Z0-9_\-\.]+\s*:$/.test(trimmed))) {
-        const title = trimmed.replace(/:$/, '').replace(/^\[|\]$/g, '');
-        items.push({
-          type: 'section_header',
-          title,
-          description: currentComment.join('\n'),
-          index
-        });
-        currentComment = [];
-        return;
-      }
-
-      // Key-Value-Paar (YAML: "key: value" oder Properties: "key=value" / "key:value")
-      const kvMatch = rawLine.match(/^(\s*)([a-zA-Z0-9_\-\.]+)\s*(:|=)\s*(.*)$/);
-      if (kvMatch) {
-        const indent = kvMatch[1];
-        const key = kvMatch[2];
-        const separator = kvMatch[3];
-        let value = kvMatch[4].trim();
-
-        // Trailing inline comments entfernen
-        let inlineComment = '';
-        const inlineCommentMatch = value.match(/\s+#\s*(.*)$/);
-        if (inlineCommentMatch) {
-          inlineComment = inlineCommentMatch[1];
-          value = value.slice(0, inlineCommentMatch.index).trim();
-        }
-
-        // Typ ermitteln
-        let valType = 'string';
-        let rawClean = value.replace(/^['"]|['"]$/g, '');
-
-        if (rawClean.toLowerCase() === 'true' || rawClean.toLowerCase() === 'false') {
-          valType = 'boolean';
-        } else if (/^-?\d+(\.\d+)?$/.test(rawClean)) {
-          valType = 'number';
-        }
-
-        items.push({
-          type: 'setting',
-          lineIndex: index,
-          indent,
-          key,
-          separator,
-          value: rawClean,
-          valType,
-          originalValue: value,
-          description: currentComment.join(' ') || inlineComment,
-          rawLine
-        });
-        currentComment = [];
-      } else {
-        // Nicht passendes Textfragment
-        currentComment = [];
-      }
-    });
-
-    return items;
-  }, [fileContent, selectedFile]);
-
-  // Ändert einen Wert im visuellen Editor
-  const handleVisualChange = (item, newValue) => {
-    const isCrlf = fileContent.includes('\r\n');
-    const lineEnding = isCrlf ? '\r\n' : '\n';
-    const lines = fileContent.split(/\r?\n/);
-    const oldLine = lines[item.lineIndex];
-
-    let formattedValue = newValue;
-    if (item.valType === 'string' && (item.originalValue.startsWith('"') || item.originalValue.startsWith("'"))) {
-      const quote = item.originalValue[0];
-      formattedValue = `${quote}${newValue}${quote}`;
-    }
-
-    // Zeile rekonstruieren
-    const newLine = `${item.indent}${item.key}${item.separator} ${formattedValue}`;
-    lines[item.lineIndex] = newLine;
-    setFileContent(lines.join(lineEnding));
-  };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', flex: 1, minHeight: 0, height: '100%' }}>
@@ -583,164 +494,14 @@ export default function ServerConfigEditor({
                 }}
               />
             ) : (
-              /* Visueller Formular-Editor */
-              <div style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
-                <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: '4px' }}>
-                  Hier kannst du alle Einstellungen per Schalter und Eingabefeld direkt ändern. Die Datei wird im Hintergrund formatiert.
-                </div>
-
-                {visualConfigItems.map((item, i) => {
-                  if (item.type === 'section_header') {
-                    return (
-                      <div
-                        key={i}
-                        style={{
-                          marginTop: '16px',
-                          paddingBottom: '6px',
-                          borderBottom: '2px solid rgba(234, 88, 12, 0.2)',
-                          display: 'flex',
-                          alignItems: 'baseline',
-                          gap: '10px'
-                        }}
-                      >
-                        <span style={{ fontSize: '15px', fontWeight: 800, color: 'var(--color-primary)' }}>
-                          {item.title}
-                        </span>
-                        {item.description && (
-                          <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                            {item.description}
-                          </span>
-                        )}
-                      </div>
-                    );
-                  }
-
-                  if (item.type === 'setting') {
-                    return (
-                      <div
-                        key={i}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          padding: '10px 14px',
-                          background: item.key === 'enabled' ? 'var(--color-primary-soft)' : 'var(--bg-well)',
-                          border: `1px solid ${item.key === 'enabled' ? 'var(--color-primary-border)' : 'var(--border-card)'}`,
-                          borderRadius: '12px',
-                          transition: 'all 0.15s ease'
-                        }}
-                      >
-                        {/* Label & Beschreibung */}
-                        <div style={{ maxWidth: '65%' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                            <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-main)', fontFamily: 'monospace' }}>
-                              {item.key}
-                            </span>
-                            {item.key === 'enabled' && (
-                              <span style={{ fontSize: '10.5px', background: 'var(--color-primary)', color: '#ffffff', padding: '1px 6px', borderRadius: '6px', fontWeight: 700 }}>
-                                Hauptschalter
-                              </span>
-                            )}
-                          </div>
-                          {item.description && (
-                            <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginTop: '2px', lineHeight: 1.4 }}>
-                              {item.description}
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Interaktives Steuerelement */}
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                          {item.valType === 'boolean' ? (
-                            /* Toggle-Switch */
-                            <label
-                              style={{
-                                position: 'relative',
-                                display: 'inline-block',
-                                width: '48px',
-                                height: '26px',
-                                cursor: 'pointer'
-                              }}
-                            >
-                              <input
-                                type="checkbox"
-                                checked={item.value.toLowerCase() === 'true'}
-                                onChange={(e) => handleVisualChange(item, e.target.checked ? 'true' : 'false')}
-                                style={{ opacity: 0, width: 0, height: 0 }}
-                              />
-                              <span
-                                style={{
-                                  position: 'absolute',
-                                  top: 0,
-                                  left: 0,
-                                  right: 0,
-                                  bottom: 0,
-                                  background: item.value.toLowerCase() === 'true' ? '#10b981' : '#cbd5e1',
-                                  borderRadius: '999px',
-                                  transition: '0.2s ease',
-                                  boxShadow: 'inset 0 1px 3px rgba(0,0,0,0.1)'
-                                }}
-                              >
-                                <span
-                                  style={{
-                                    position: 'absolute',
-                                    content: '""',
-                                    height: '20px',
-                                    width: '20px',
-                                    left: item.value.toLowerCase() === 'true' ? '25px' : '3px',
-                                    bottom: '3px',
-                                    background: '#ffffff',
-                                    borderRadius: '50%',
-                                    transition: '0.2s ease',
-                                    boxShadow: '0 2px 4px rgba(0,0,0,0.2)'
-                                  }}
-                                />
-                              </span>
-                            </label>
-                          ) : item.valType === 'number' ? (
-                            /* Number-Input */
-                            <input
-                              type="number"
-                              value={item.value}
-                              onChange={(e) => handleVisualChange(item, e.target.value)}
-                              style={{
-                                width: '110px',
-                                padding: '6px 10px',
-                                borderRadius: '8px',
-                                border: '1px solid var(--border-card)',
-                                fontSize: '13px',
-                                fontFamily: 'monospace',
-                                textAlign: 'right',
-                                background: 'var(--bg-input)',
-                                color: 'var(--text-main)'
-                              }}
-                            />
-                          ) : (
-                            /* Text-Input */
-                            <input
-                              type="text"
-                              value={item.value}
-                              onChange={(e) => handleVisualChange(item, e.target.value)}
-                              style={{
-                                width: '220px',
-                                padding: '6px 10px',
-                                borderRadius: '8px',
-                                border: '1px solid var(--border-card)',
-                                fontSize: '13px',
-                                fontFamily: 'monospace',
-                                background: 'var(--bg-input)',
-                                color: 'var(--text-main)'
-                              }}
-                            />
-                          )}
-                        </div>
-                      </div>
-                    );
-                  }
-
-                  return null;
-                })}
-              </div>
+              <ConfigVisualEditor
+                fileName={selectedFile.name}
+                content={fileContent}
+                onChange={setFileContent}
+                focus={aiFocus && aiFocus.file === selectedFile.path ? aiFocus : null}
+                onDismissFocus={() => setAiFocus(null)}
+                onSwitchToCode={() => setEditorMode('code')}
+              />
             )}
           </div>
         </div>

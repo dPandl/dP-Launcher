@@ -8,7 +8,7 @@ const MODRINTH_CDN = 'https://cdn.modrinth.com/';
 
 // Einstellungen, die das Handy nie ändern darf (Anmeldung, Schlüssel, Serverliste, die Anbindung selbst)
 // Auch den Admin-Modus schaltet nur der PC ein, sonst könnte sich ein Handy die Admin-Rechte selbst geben.
-const LOCKED_SETTINGS = ['account', 'bisectConfig', 'githubConfig', 'companion', 'servers', 'instances', 'activeServerId', 'adminServer', 'skinHistory', 'customSkins', 'enableAdminMode'];
+const LOCKED_SETTINGS = ['account', 'bisectConfig', 'githubConfig', 'companion', 'aiConfig', 'servers', 'instances', 'activeServerId', 'adminServer', 'skinHistory', 'customSkins', 'enableAdminMode'];
 
 function safeName(name) {
   const text = String(name ?? '');
@@ -35,7 +35,7 @@ export const STORED_SECRET = '••••••••';
 
 export function phoneSettings(settings) {
   if (!settings) return settings;
-  const { account, bisectConfig, githubConfig, companion, ...rest } = settings;
+  const { account, bisectConfig, githubConfig, companion, aiConfig, ...rest } = settings;
   return {
     ...rest,
     account: publicAccount(account),
@@ -210,10 +210,25 @@ export function createCompanionBridge(deps) {
     'minecraft-versions': {},
 
     // Config-Editor (die Pfade prüft der Launcher selbst, siehe safeResolveLocalConfigPath)
-    'local-config-list': { admin: true, pass: true },
-    'local-config-read': { admin: true, pass: true },
-    'local-config-write': { admin: true, pass: true },
-    'local-config-delete': { admin: true, pass: true },
+    // Eigene Configs darf jeder bearbeiten, die der Testinstanz (target 'test', das Modpack) nur der Admin
+    'local-config-list': { admin: ([target]) => target === 'test', pass: true },
+    'local-config-read': { admin: ([, target]) => target === 'test', pass: true },
+    'local-config-write': { admin: ([options]) => options?.target === 'test', pass: true },
+    'local-config-delete': { admin: ([, target]) => target === 'test', pass: true },
+
+    // KI-Assistent: nur Fragen stellen. Den Key trägt man am PC ein, er geht nie ans Handy.
+    'ai-get-config': { admin: true },
+    'ai-list-models': { admin: true },
+    'ai-config-assist': {
+      admin: true,
+      args: ([payload]) => [{
+        target: ['test', 'player'].includes(payload?.target) ? payload.target : 'test',
+        messages: (Array.isArray(payload?.messages) ? payload.messages : []).slice(-12).map(m => ({
+          role: m?.role === 'assistant' ? 'assistant' : 'user',
+          text: String(m?.text ?? '').slice(0, 4000)
+        }))
+      }]
+    },
     'server-console-disconnect': { admin: true },
     'server-console-send': {
       admin: true,
@@ -234,7 +249,8 @@ export function createCompanionBridge(deps) {
     async invoke(channel, ...args) {
       const rule = Object.prototype.hasOwnProperty.call(CHANNELS, channel) ? CHANNELS[channel] : null;
       if (!rule) throw new Error(`Diese Funktion ist am Handy nicht freigegeben: ${channel}`);
-      if (rule.admin && !getSettings().enableAdminMode) throw new Error('Dafür muss im Launcher am PC der Admin-Modus eingeschaltet sein.');
+      const needsAdmin = typeof rule.admin === 'function' ? rule.admin(args) : rule.admin;
+      if (needsAdmin && !getSettings().enableAdminMode) throw new Error('Dafür muss im Launcher am PC der Admin-Modus eingeschaltet sein.');
       // pass: Argumente unverändert wie aus der Oberfläche; args: geprüft und bereinigt; sonst ohne Argumente
       const cleanArgs = rule.args ? rule.args(args) : (rule.pass ? args : []);
       if (rule.background) {

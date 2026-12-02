@@ -20,6 +20,7 @@ import { ProjectIcon } from '../modrinth/modrinthUi';
 import Dropdown from '../common/Dropdown';
 import { appAlert } from '../../utils/appDialog';
 import LocalConfigEditor from '../LocalConfigEditor';
+import { useConfigFocus } from '../../utils/configFocus';
 import ConfigSyncCard from './ConfigSyncCard';
 
 const SIDE_OPTIONS = [
@@ -67,6 +68,7 @@ function formatBytes(bytes) {
 
 export default function ModpackEditor({ draft, published, warnings, onDraftChange, onWarnings, onResetDraft, onOpenProject }) {
   const [activeTab, setActiveTab] = useState('mods'); // 'mods' | 'resourcepacks' | 'shaderpacks' | 'configs'
+  useConfigFocus(() => setActiveTab('configs'), (focus) => focus.target === 'test');
   const [busyKey, setBusyKey] = useState(null);
   const [iconMap, setIconMap] = useState({});
   const [searchQuery, setSearchQuery] = useState('');

@@ -299,7 +299,7 @@ export const BisectService = {
   // Config-Dateien des Servers. Mit onPartial erscheinen die ersten Dateien sofort,
   // die Unterordner von /config werden danach (drei gleichzeitig) nachgeladen.
   async listConfigFiles(serverId, configOverride = null, onPartial = null) {
-    const CONFIG_FILE = /\.(ya?ml|json|toml|properties|txt|cfg|conf)$/i;
+    const CONFIG_FILE = /\.(ya?ml|json5?|jsonc|toml|properties|txt|cfg|conf)$/i;
     const isDirectory = (item) => Boolean(item.mode && item.mode.startsWith('d'));
     const byCategory = (a, b) => (a.category || '').localeCompare(b.category || '', 'de') || a.name.localeCompare(b.name, 'de');
     const configFiles = [];

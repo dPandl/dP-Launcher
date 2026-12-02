@@ -47,6 +47,8 @@
       "public/**/*",
       "main.js",
       "modpackUtils.js",
+      "aiAssistant.js",
+      "src/utils/configParser.js",
       "modResolver.js",
       "clientDefaults.js",
       "serverStore.js",

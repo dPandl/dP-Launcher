@@ -300,3 +300,16 @@ svg { flex-shrink: 0; }
 .admin-embed .mr-detail-tabs { overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; }
 .admin-embed .mr-detail-tab { flex-shrink: 0; }
 .admin-embed .mr-markdown img, .admin-embed .mr-markdown iframe, .admin-embed .mr-markdown video { max-width: 100%; height: auto; }
+
+/* KI-Assistent auf dem Handy: Knopf über der Navigation, Chat fast bildschirmfüllend */
+.ai-fab { right: 16px; bottom: calc(84px + env(safe-area-inset-bottom, 0px)); width: 52px; height: 52px; }
+.ai-panel { left: 10px; right: 10px; width: auto; max-width: none; top: calc(12px + env(safe-area-inset-top, 0px)); bottom: calc(146px + env(safe-area-inset-bottom, 0px)); height: auto; border-radius: 22px; }
+.ai-input textarea { font-size: 16px; } /* sonst zoomt iOS beim Tippen */
+
+/* Config-Editor auf der Mods-Seite: Liste oder Editor, eigene Höhe zum Scrollen */
+.phone-config-editor { margin-top: 10px; height: calc(100dvh - 330px); min-height: 420px; }
+.phone-config-editor .lce-wrap, .phone-config-editor .lce-grid { height: 100%; }
+
+/* Tastatur offen: Knopf und Navigation ausblenden, die Seite dahinter bleibt stehen */
+html.ai-keyboard-open .ai-fab, html.ai-keyboard-open nav.tabs { visibility: hidden; }
+html.ai-keyboard-open, html.ai-keyboard-open body { overflow: hidden; overscroll-behavior: none; }

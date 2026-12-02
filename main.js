@@ -86,6 +86,7 @@ import {
 } from './modpackUtils.js';
 import { createModrinthIo, resolveModInstall, inspectJar, findInstalledConflicts, repairModConflicts } from './modResolver.js';
 import { applyClientDefaults } from './clientDefaults.js';
+import { configAssist, listModels as listAiModels, pickDefaultModel, pickFallbackModels, pickQuickModel } from './aiAssistant.js';
 import { createCompanionServer, createCompanionBridge, phoneSettings, DEFAULT_PORT as COMPANION_DEFAULT_PORT, generateToken, lanAddresses } from './companion/index.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -156,7 +157,7 @@ const defaultSettings = {
 
 // Geheimnisse (Tokens, API-Keys) werden mit dem Betriebssystem-Schlüsselbund (safeStorage) verschlüsselt.
 // Alte Klartext-Dateien bleiben lesbar und werden beim nächsten Speichern verschlüsselt.
-const SECRET_PATHS = [['account', 'token'], ['bisectConfig', 'apiKey'], ['githubConfig', 'token'], ['companion', 'token']];
+const SECRET_PATHS = [['account', 'token'], ['bisectConfig', 'apiKey'], ['githubConfig', 'token'], ['companion', 'token'], ['aiConfig', 'apiKey']];
 
 function canEncrypt() {
   try {
@@ -1312,8 +1313,8 @@ function safeResolveLocalConfigPath(relPath, target) {
   return resolved;
 }
 
-ipcMain.handle('local-config-list', async (event, target) => {
-  try {
+function listLocalConfigFiles(target) {
+  {
     const baseDir = getConfigBaseDir(target);
     const configDir = path.join(baseDir, 'config');
     const result = [];
@@ -1362,10 +1363,104 @@ ipcMain.handle('local-config-list', async (event, target) => {
       scanDir(configDir);
     }
 
-    return { success: true, files: result };
+    return result;
+  }
+}
+
+ipcMain.handle('local-config-list', async (event, target) => {
+  try {
+    return { success: true, files: listLocalConfigFiles(target) };
   } catch (err) {
     console.error('Fehler bei local-config-list:', err);
     return { success: false, error: err.message, files: [] };
+  }
+});
+
+// ─── KI-Assistent (nur Server-Admin, eigener Google-AI-Studio-Key) ──────────
+// Der Key bleibt im Hauptprozess (verschlüsselt, siehe SECRET_PATHS). Die Oberfläche erfährt nur, ob einer da ist.
+// Modellliste pro Key nur einmal abrufen (für die Ausweichmodelle)
+let aiModelCache = { key: '', models: null };
+async function cachedAiModels(apiKey) {
+  if (aiModelCache.key === apiKey && aiModelCache.models) return aiModelCache.models;
+  try {
+    const models = await listAiModels(apiKey);
+    aiModelCache = { key: apiKey, models };
+    return models;
+  } catch (_e) {
+    return [];
+  }
+}
+
+function getAiConfig() {
+  const ai = getSettings().aiConfig || {};
+  return { apiKey: typeof ai.apiKey === 'string' ? ai.apiKey : '', model: ai.model || '' };
+}
+
+ipcMain.handle('ai-get-config', () => {
+  const { apiKey, model } = getAiConfig();
+  return { hasKey: Boolean(apiKey), model };
+});
+
+// Key prüfen (Modelle abrufen) und speichern. Ohne apiKey bleibt der gespeicherte Key, apiKey '' löscht ihn.
+ipcMain.handle('ai-save-config', async (event, { apiKey, model } = {}) => {
+  try {
+    const current = getAiConfig();
+    const key = apiKey === undefined ? current.apiKey : String(apiKey).trim();
+    if (!key) {
+      saveSettings({ aiConfig: { apiKey: '', model: '' } });
+      return { success: true, hasKey: false, models: [] };
+    }
+    const models = await listAiModels(key);
+    const chosen = model && models.some(m => m.id === model) ? model : (current.model && models.some(m => m.id === current.model) && apiKey === undefined ? current.model : pickDefaultModel(models));
+    saveSettings({ aiConfig: { apiKey: key, model: chosen } });
+    return { success: true, hasKey: true, model: chosen, models };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
+ipcMain.handle('ai-list-models', async () => {
+  try {
+    const { apiKey, model } = getAiConfig();
+    if (!apiKey) return { success: false, error: 'Es ist noch kein API-Key eingetragen.' };
+    return { success: true, model, models: await listAiModels(apiKey) };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
+// target 'test': Configs der Testinstanz (Modpack), sonst die Configs des Spielers
+ipcMain.handle('ai-config-assist', async (event, { messages, target } = {}) => {
+  try {
+    const { apiKey, model } = getAiConfig();
+    const fromPhone = Boolean(phoneContext.getStore());
+    const cfgTarget = target === 'test' ? 'test' : undefined;
+    const files = listLocalConfigFiles(cfgTarget).map(f => ({ path: f.path, name: f.name }));
+    const settings = getSettings();
+    const secrets = [settings.account?.token?.access_token, settings.account?.token?.refresh_token, settings.account?.token?.meta?.refresh, settings.bisectConfig?.apiKey, settings.githubConfig?.token, settings.companion?.token, apiKey]
+      .filter(s => typeof s === 'string');
+    const models = await cachedAiModels(apiKey);
+    const primary = model || pickDefaultModel(models);
+    const result = await configAssist({
+      apiKey,
+      model: primary,
+      quickModel: pickQuickModel(models, primary),
+      fallbackModels: pickFallbackModels(models, primary),
+      // Fortschritt ans Fenster (welcher Schritt gerade läuft)
+      onProgress: (stage, files) => {
+        const data = { stage, files: files || [] };
+        if (fromPhone) companionBroadcast('ai-progress', data);
+        else try { event.sender.send('ai-progress', data); } catch (_e) { /* Fenster zu */ }
+      },
+      messages: Array.isArray(messages) ? messages.map(m => ({ role: m?.role === 'assistant' ? 'assistant' : 'user', text: String(m?.text || '') })) : [],
+      files,
+      readFile: async (rel) => fs.promises.readFile(safeResolveLocalConfigPath(rel, cfgTarget), 'utf8'),
+      secrets
+    });
+    return { success: true, ...result };
+  } catch (err) {
+    console.error('KI-Assistent:', err.message);
+    return { success: false, error: err.message };
   }
 });
 
@@ -1728,7 +1823,8 @@ ipcMain.handle('toggle-mod', async (event, filename) => {
 // Das GitHub-Token bleibt im Main-Prozess und erreicht den Renderer nie
 function toRendererSettings(settings) {
   if (!settings) return settings;
-  const { githubConfig, companion, ...rendererSettings } = settings;
+  // Tokens und Keys, die nur der Launcher selbst braucht, sieht die Oberfläche nie
+  const { githubConfig, companion, aiConfig, ...rendererSettings } = settings;
   return rendererSettings;
 }
 
@@ -1751,7 +1847,7 @@ ipcMain.handle('get-settings', () => toRendererSettings(getSettings()));
 
 ipcMain.handle('save-settings', (event, newSettings) => {
   // Die Handy-Anbindung (mit ihrem Token) ändert nur der Launcher selbst, nie die Oberfläche über die Einstellungen
-  const { githubConfig, servers, activeServerId, adminServer, instances, companion, ...allowedSettings } = newSettings || {};
+  const { githubConfig, servers, activeServerId, adminServer, instances, companion, aiConfig, ...allowedSettings } = newSettings || {};
   const saved = saveSettings(allowedSettings);
   if (saved) companionBroadcastSettings();
   return toRendererSettings(saved);

@@ -213,6 +213,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
   readLocalConfigFile: (filePath, target) => ipcRenderer.invoke('local-config-read', filePath, target),
   saveLocalConfigFile: (filePath, content, target) => ipcRenderer.invoke('local-config-write', { path: filePath, content, target }),
   deleteLocalConfigFile: (filePath, target) => ipcRenderer.invoke('local-config-delete', filePath, target),
+  aiGetConfig: () => ipcRenderer.invoke('ai-get-config'),
+  aiSaveConfig: (config) => ipcRenderer.invoke('ai-save-config', config),
+  aiListModels: () => ipcRenderer.invoke('ai-list-models'),
+  aiConfigAssist: (payload) => ipcRenderer.invoke('ai-config-assist', payload),
+  onAiProgress: (callback) => {
+    const listener = (_event, data) => callback(data);
+    ipcRenderer.on('ai-progress', listener);
+    return () => ipcRenderer.removeListener('ai-progress', listener);
+  },
 
   // Handy-Anbindung
   companionState: () => ipcRenderer.invoke('companion-state'),

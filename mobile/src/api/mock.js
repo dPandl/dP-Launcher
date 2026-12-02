@@ -229,6 +229,19 @@ export function createMockApi() {
     onServerConsoleStatus: on('server-console-status'),
     onAdminServerChanged: on('admin-server-changed'),
     onModpackDraftUpdated: on('modpack-draft-updated'),
+    // KI-Assistent (Demo): feste Antwort mit einem Vorschlag
+    aiGetConfig: async () => ({ hasKey: true, model: 'gemini-demo-flash' }),
+    aiListModels: async () => ({ success: true, model: 'gemini-demo-flash', models: [{ id: 'gemini-demo-flash', name: 'Gemini Demo Flash' }] }),
+    async aiConfigAssist({ target }) {
+      bus('ai-progress').emit({ stage: 'files', files: [] });
+      await wait(700);
+      bus('ai-progress').emit({ stage: 'settings', files: ['config/sodium-options.json'] });
+      await wait(700);
+      return { success: true, model: 'gemini-demo-flash', reply: 'Sodium filtert Texturen gerade mit „NEAREST“. Für weichere Texturen stell die Filterung auf „LINEAR“.', suggestions: [
+        { side: 'client', file: 'config/sodium-options.json', id: 'quality / pixel_filtering_mode', key: 'pixel_filtering_mode', valType: 'string', current: 'NEAREST', value: 'LINEAR', reason: 'Glättet Texturen beim Verkleinern' }
+      ] };
+    },
+    onAiProgress: on('ai-progress'),
     // Config-Editor: Liste, Lesen, Speichern, Löschen wie local-config-*
     getLocalConfigFiles: async () => ({ success: true, files: Object.keys(configStore).map(p => ({ name: p.split('/').pop(), path: p, size: configStore[p].length, modified: Date.now(), category: 'Allgemeine Mod-Configs' })) }),
     readLocalConfigFile: async (p) => (p in configStore ? { success: true, content: configStore[p], path: p } : { success: false, error: 'Datei nicht gefunden' }),

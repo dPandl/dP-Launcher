@@ -4,6 +4,7 @@ import { appConfirm, appAlert } from '../utils/appDialog';
 import ModrinthStoreView from './ModrinthStoreView';
 import LocalConfigEditor from './LocalConfigEditor';
 import Dropdown from './common/Dropdown';
+import { useConfigFocus } from '../utils/configFocus';
 
 const STORAGE_KEY_SORT = 'dp_launcher_installed_sort';
 
@@ -72,6 +73,8 @@ export default function ModsManagerView({ manifest, settings, initialInstanceId 
   ), [manifest, targetInstance]);
   const [mainTab, setMainTab] = useState(initialTab); // 'installed' | 'store'
   const [category, setCategory] = useState('mods'); // 'mods' | 'shaderpacks' | 'resourcepacks' | 'configs'
+  // KI-Assistent zeigt eine eigene Config: Installiert > Configs
+  useConfigFocus(() => { setMainTab('installed'); setCategory('configs'); }, (focus) => focus.target === 'player');
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(false);
   const [updates, setUpdates] = useState({}); // filename -> { currentVersion, latestVersion, latestVersionId }

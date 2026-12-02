@@ -3,11 +3,13 @@ import { ChevronRight, MessageSquare, ServerCog, Settings } from 'lucide-react';
 import ChatScreen from './ChatScreen.jsx';
 import SettingsScreen from './SettingsScreen.jsx';
 import AdminScreen from './AdminScreen.jsx';
+import { useConfigFocus } from '../../../src/utils/configFocus.js';
 import { TopBar } from '../components/Common.jsx';
 
 // Die übrigen Bereiche der Launcher-Seitenleiste. Server-Admin erscheint wie im Launcher nur im Admin-Modus.
 export default function MoreScreen(props) {
   const [sub, setSub] = useState(null);
+  useConfigFocus(() => setSub('admin'), (focus) => focus.target === 'test' || focus.target === 'server');
   const back = () => setSub(null);
   const isAdmin = Boolean(props.settings?.enableAdminMode);
 

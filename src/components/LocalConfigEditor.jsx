@@ -1,11 +1,11 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   FileText, Folder, RefreshCw, Save, Search, Check, AlertCircle,
-  Sliders, Code, ChevronRight, ChevronDown, FileCode, SlidersHorizontal, ArrowLeft, Trash2, Plus, X
+  Sliders, Code, ChevronRight, ChevronDown, FileCode, SlidersHorizontal, ArrowLeft, Trash2, Plus, X, Sparkles
 } from 'lucide-react';
+import { useConfigFocus } from '../utils/configFocus';
 import { appConfirm, appAlert } from '../utils/appDialog';
-import { parseConfig, applyConfigEdit, prettifyConfigKey } from '../utils/configParser';
-import Dropdown from './common/Dropdown';
+import ConfigVisualEditor from './common/ConfigVisualEditor';
 
 // target 'test': Configs der Testinstanz (Server-Admin). Ohne Angabe: Configs des Spielers.
 export default function LocalConfigEditor({ target } = {}) {
@@ -24,6 +24,9 @@ export default function LocalConfigEditor({ target } = {}) {
   const [expandedCategories, setExpandedCategories] = useState({});
   // Bei schmalem Fenster wird entweder die Dateiliste oder der Editor gezeigt
   const [mobileView, setMobileView] = useState('list');
+  // Vom KI-Assistenten gezeigte Einstellung: { file, id, value, reason }
+  const [aiFocus, setAiFocus] = useState(null);
+  const focusOpened = useRef(false);
 
   const toggleCategory = (category) => {
     setExpandedCategories(prev => ({
@@ -46,7 +49,11 @@ export default function LocalConfigEditor({ target } = {}) {
       // Kategorien bleiben eingeklappt, der Nutzer öffnet sie selbst (Aufklappen bleibt beim Neuladen erhalten)
 
       // Falls noch keine Datei ausgewählt ist, bevorzugt iris.properties oder options.txt wählen
-      if ((!selectedFile || !keepSelection) && files.length > 0) {
+      if (files.length > 0 && focusOpened.current) {
+        // Der KI-Assistent hat schon eine Datei geöffnet, nichts anderes vorauswählen
+        const shown = files.find(f => f.path === focusOpened.current);
+        if (shown?.category) setExpandedCategories(prev => ({ ...prev, [shown.category]: true }));
+      } else if ((!selectedFile || !keepSelection) && files.length > 0) {
         const preferred = files.find(f => f.name === 'iris.properties') ||
                           files.find(f => f.name === 'options.txt') ||
                           files[0];
@@ -70,6 +77,20 @@ export default function LocalConfigEditor({ target } = {}) {
   useEffect(() => {
     loadFileList(false);
   }, []);
+
+  // KI-Assistent: Datei im grafischen Editor öffnen und das Feld hervorheben (geändert wird nichts)
+  useConfigFocus(async (focus) => {
+    focusOpened.current = focus.file;
+    setEditorMode('visual');
+    setMobileView('editor');
+    const known = configFiles.find(f => f.path === focus.file);
+    if (known?.category) setExpandedCategories(prev => ({ ...prev, [known.category]: true }));
+    setAiFocus({ file: focus.file, id: focus.id, value: focus.value, reason: focus.reason, seq: focus.seq });
+    if (selectedFile?.path !== focus.file) {
+      await loadFile(known || { name: focus.file.split('/').pop(), path: focus.file }, { keepFocus: true });
+    }
+  }, (focus) => (focus.target === 'test') === (target === 'test'));
+
 
   // Tastenkombination Strg+S / Cmd+S zum Speichern
   useEffect(() => {
@@ -102,6 +123,7 @@ export default function LocalConfigEditor({ target } = {}) {
       setExpandedCategories(prev => ({ ...prev, [file.category]: true }));
     }
 
+    if (!options.keepFocus && !options.auto) setAiFocus(null);
     setSelectedFile(file);
     setIsLoadingFile(true);
     setSaveSuccess(false);
@@ -188,16 +210,6 @@ export default function LocalConfigEditor({ target } = {}) {
     return groups;
   }, [filteredFiles]);
 
-  // Grafischer Editor: die Datei als Ganzes lesen (Gruppen, Listen, Kommentare), siehe configParser.js
-  const parsedConfig = useMemo(() => (selectedFile ? parseConfig(selectedFile.name, fileContent) : { items: [] }), [fileContent, selectedFile]);
-  const visualConfigItems = parsedConfig.items;
-
-  // Ändert genau den Wert an seiner Stelle in der Datei, der Rest bleibt unverändert
-  const handleVisualChange = (item, newValue) => {
-    setFileContent(prev => applyConfigEdit(prev, { ...item, format: parsedConfig.format }, newValue));
-  };
-
-  const hasSettingsInVisual = visualConfigItems.some(i => i.type === 'setting');
 
   return (
     <div className="lce-wrap">
@@ -523,203 +535,18 @@ export default function LocalConfigEditor({ target } = {}) {
               }}
             />
           ) : (
-            /* Visueller Formular-Editor */
-            <div style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
-              <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: '4px' }}>
-                Hier kannst du alle Einstellungen per Schalter und Eingabefeld direkt ändern. Die Datei wird im Hintergrund formatiert.
-              </div>
-
-              {!hasSettingsInVisual && (
-                <div
-                  style={{
-                    padding: '16px',
-                    borderRadius: '12px',
-                    background: 'var(--bg-well)',
-                    border: '1px dashed var(--border-card)',
-                    textAlign: 'center',
-                    color: 'var(--text-muted)',
-                    fontSize: '13px'
-                  }}
-                >
-                  <p style={{ margin: '0 0 8px 0', fontWeight: 600 }}>
-                    {parsedConfig.error ? 'Die Datei hat einen Fehler und lässt sich nur im Quelltext bearbeiten.' : 'In dieser Datei gibt es keine Einstellungen zum Anklicken.'}
-                  </p>
-                  {parsedConfig.error && <p style={{ margin: '0 0 8px 0', fontSize: '12px', fontFamily: 'monospace' }}>{parsedConfig.error}</p>}
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    onClick={() => setEditorMode('code')}
-                    style={{ fontSize: '12px', padding: '6px 14px' }}
-                  >
-                    <Code size={13} />
-                    <span>In den Quelltext-Modus wechseln</span>
-                  </button>
-                </div>
-              )}
-
-              {visualConfigItems.map((item, i) => {
-                // Untergruppen leicht einrücken (z. B. "quality" in sodium-options.json)
-                const indent = Math.min(item.depth || 0, 4) * 14;
-                if (item.type === 'section') {
-                  return (
-                    <div
-                      key={i}
-                      className="lce-section"
-                      style={{
-                        marginTop: item.depth > 0 ? '8px' : '16px',
-                        marginLeft: `${indent}px`,
-                        paddingBottom: '6px',
-                        borderBottom: `${item.depth > 0 ? 1 : 2}px solid var(--color-primary-border, rgba(234, 88, 12, 0.2))`
-                      }}
-                    >
-                      <span style={{ fontSize: item.depth > 0 ? '13.5px' : '15px', fontWeight: 800, color: 'var(--color-primary)', wordBreak: 'break-word' }}>
-                        {item.title.split(' › ').map(prettifyConfigKey).join(' › ')}
-                      </span>
-                      {item.description && (
-                        <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px', whiteSpace: 'pre-line' }}>
-                          {item.description}
-                        </div>
-                      )}
-                    </div>
-                  );
-                }
-
-                const isOn = String(item.value).toLowerCase() === 'true';
-                return (
-                  <div
-                    key={i}
-                    className="lce-setting"
-                    style={{
-                      display: 'flex',
-                      alignItems: item.valType === 'list' ? 'flex-start' : 'center',
-                      justifyContent: 'space-between',
-                      flexWrap: 'wrap',
-                      gap: '10px',
-                      marginLeft: `${indent}px`,
-                      padding: '10px 14px',
-                      background: item.key === 'enabled' ? 'var(--color-primary-soft)' : 'var(--bg-well)',
-                      border: `1px solid ${item.key === 'enabled' ? 'var(--color-primary-border)' : 'var(--border-card)'}`,
-                      borderRadius: '12px'
-                    }}
-                  >
-                    <div className="lce-setting-label">
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                        <span style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--text-main)', wordBreak: 'break-word' }}>
-                          {prettifyConfigKey(item.key)}
-                        </span>
-                        {item.key === 'enabled' && (
-                          <span style={{ fontSize: '10.5px', background: 'var(--color-primary)', color: '#ffffff', padding: '1px 6px', borderRadius: '6px', fontWeight: 700 }}>
-                            Hauptschalter
-                          </span>
-                        )}
-                      </div>
-                      {/* Der echte Name in der Datei, klein darunter (zum Wiederfinden im Quelltext) */}
-                      <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontFamily: 'monospace', opacity: 0.75, wordBreak: 'break-all' }}>{item.key}</div>
-                      {item.description && (
-                        <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginTop: '2px', lineHeight: 1.4, whiteSpace: 'pre-line' }}>
-                          {item.description}
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="lce-setting-control" style={{ display: 'flex', alignItems: 'center', gap: '8px', maxWidth: '100%' }}>
-                      {item.valType === 'boolean' ? (
-                        <label style={{ position: 'relative', display: 'inline-block', width: '48px', height: '26px', cursor: 'pointer' }}>
-                          <input
-                            type="checkbox"
-                            checked={isOn}
-                            onChange={(e) => handleVisualChange(item, e.target.checked ? 'true' : 'false')}
-                            aria-label={item.key}
-                            style={{ opacity: 0, width: 0, height: 0 }}
-                          />
-                          <span style={{ position: 'absolute', inset: 0, background: isOn ? '#10b981' : '#cbd5e1', borderRadius: '999px', transition: '0.2s ease', boxShadow: 'inset 0 1px 3px rgba(0,0,0,0.1)' }}>
-                            <span style={{ position: 'absolute', height: '20px', width: '20px', left: isOn ? '25px' : '3px', bottom: '3px', background: '#ffffff', borderRadius: '50%', transition: '0.2s ease', boxShadow: '0 2px 4px rgba(0,0,0,0.2)' }} />
-                          </span>
-                        </label>
-                      ) : item.valType === 'list' ? (
-                        <ConfigListEditor values={item.list.map(l => String(l.value))} onChange={(next) => handleVisualChange(item, next)} label={item.key} />
-                      ) : item.options ? (
-                        <Dropdown value={item.value} onChange={(e) => handleVisualChange(item, e.target.value)} aria-label={item.key} style={{ minWidth: '160px', height: '32px', fontSize: '12.5px' }}>
-                          {(item.options.includes(item.value) ? item.options : [item.value, ...item.options]).map(opt => (
-                            <option key={opt} value={opt}>{opt}</option>
-                          ))}
-                        </Dropdown>
-                      ) : item.valType === 'number' ? (
-                        <input
-                          type="text"
-                          inputMode="decimal"
-                          value={item.value}
-                          onChange={(e) => handleVisualChange(item, e.target.value.replace(',', '.'))}
-                          aria-label={item.key}
-                          style={{ width: '120px', padding: '6px 10px', borderRadius: '8px', border: '1px solid var(--border-card)', fontSize: '13px', fontFamily: 'monospace', textAlign: 'right', background: 'var(--bg-input)', color: 'var(--text-main)' }}
-                        />
-                      ) : (
-                        <input
-                          type="text"
-                          value={item.value}
-                          onChange={(e) => handleVisualChange(item, e.target.value)}
-                          aria-label={item.key}
-                          style={{ width: '240px', maxWidth: '100%', padding: '6px 10px', borderRadius: '8px', border: '1px solid var(--border-card)', fontSize: '13px', fontFamily: 'monospace', background: 'var(--bg-input)', color: 'var(--text-main)' }}
-                        />
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+            <ConfigVisualEditor
+              fileName={selectedFile.name}
+              content={fileContent}
+              onChange={setFileContent}
+              focus={aiFocus && aiFocus.file === selectedFile.path ? aiFocus : null}
+              onDismissFocus={() => setAiFocus(null)}
+              onSwitchToCode={() => setEditorMode('code')}
+            />
           )}
         </div>
       </div>
     </div>
-    </div>
-  );
-}
-
-// Liste aus einfachen Werten (z. B. gesperrte Blöcke): Einträge entfernen oder neue hinzufügen
-function ConfigListEditor({ values, onChange, label }) {
-  const [draft, setDraft] = useState('');
-  const add = () => {
-    const v = draft.trim();
-    if (!v) return;
-    onChange([...values, v]);
-    setDraft('');
-  };
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', width: '320px', maxWidth: '100%' }}>
-      {values.length > 0 ? (
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-          {values.map((v, k) => (
-            <span key={`${k}-${v}`} className="lce-chip" style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', maxWidth: '100%', padding: '3px 4px 3px 9px', borderRadius: '999px', background: 'var(--bg-card)', border: '1px solid var(--border-card)', fontSize: '12px', fontFamily: 'monospace' }}>
-              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={v}>{v}</span>
-              <button
-                type="button"
-                onClick={() => onChange(values.filter((_, j) => j !== k))}
-                aria-label={`${v} entfernen`}
-                title="Entfernen"
-                style={{ display: 'flex', border: 'none', background: 'transparent', color: 'var(--text-muted)', cursor: 'pointer', padding: '2px', borderRadius: '999px' }}
-              >
-                <X size={12} />
-              </button>
-            </span>
-          ))}
-        </div>
-      ) : (
-        <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Leer</span>
-      )}
-      <div style={{ display: 'flex', gap: '6px' }}>
-        <input
-          type="text"
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } }}
-          placeholder="Neuer Eintrag"
-          aria-label={`Eintrag zu ${label} hinzufügen`}
-          style={{ flex: 1, minWidth: 0, padding: '6px 10px', borderRadius: '8px', border: '1px solid var(--border-card)', fontSize: '12.5px', fontFamily: 'monospace', background: 'var(--bg-input)', color: 'var(--text-main)' }}
-        />
-        <button type="button" className="btn-secondary" onClick={add} disabled={!draft.trim()} title="Hinzufügen" aria-label="Hinzufügen" style={{ padding: '6px 10px' }}>
-          <Plus size={13} />
-        </button>
-      </div>
     </div>
   );
 }

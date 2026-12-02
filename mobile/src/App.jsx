@@ -11,6 +11,7 @@ import ServerScreen from './screens/ServerScreen.jsx';
 import LibraryScreen from './screens/LibraryScreen.jsx';
 import GuidesScreen from './screens/GuidesScreen.jsx';
 import MoreScreen from './screens/MoreScreen.jsx';
+import AiAssistant from '../../src/components/common/AiAssistant.jsx';
 
 // Gleiche Bereiche wie die Seitenleiste des Launchers (Chat & Karte und Einstellungen liegen unter "Mehr")
 const TABS = [
@@ -181,6 +182,11 @@ export default function App() {
       {tab === 'mods' && <LibraryScreen {...shared} />}
       {tab === 'guides' && <GuidesScreen {...shared} />}
       {tab === 'more' && <MoreScreen {...shared} />}
+
+      {/* KI-Assistent für Server-Admins: fragt über den Launcher am PC, der Key bleibt dort */}
+      {settings.enableAdminMode && (
+        <AiAssistant canSetup={false} closeOnShow autoShow={false} fitKeyboard onNavigate={(target) => setTab(target === 'player' ? 'mods' : 'more')} />
+      )}
 
       {toast.message && <div className="toast" role="status">{toast.message}</div>}
 

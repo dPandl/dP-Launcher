@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Box, ChevronDown, Compass, Download, Globe, Image, Package, Sun } from 'lucide-react';
+import { Box, ChevronDown, Compass, Download, Globe, Image, Package, SlidersHorizontal, Sun } from 'lucide-react';
+import LocalConfigEditor from '../../../src/components/LocalConfigEditor.jsx';
+import { useConfigFocus } from '../../../src/utils/configFocus.js';
 import { api } from '../api/index.js';
 import { getServers } from '../../../src/utils/serverAddress.js';
 import { Empty, Segmented, Skeletons } from '../components/Common.jsx';
@@ -11,7 +13,8 @@ import ProjectDetail from './library/ProjectDetail.jsx';
 const CATEGORIES = [
   { id: 'mods', label: 'Mods', Icon: Package },
   { id: 'resourcepacks', label: 'Packs', Icon: Image },
-  { id: 'shaderpacks', label: 'Shader', Icon: Sun }
+  { id: 'shaderpacks', label: 'Shader', Icon: Sun },
+  { id: 'configs', label: 'Configs', Icon: SlidersHorizontal }
 ];
 
 // Wie die Mods-Seite im Launcher: bearbeitet wird ein Server ("server:<id>") oder eine Instanz ("instance:<id>")
@@ -25,6 +28,8 @@ export default function LibraryScreen({ settings, manifest, toast }) {
   const [picking, setPicking] = useState(false);
   const [project, setProject] = useState(null);
   const [version, setVersion] = useState(0);
+  // KI-Assistent zeigt eine eigene Config: Installiert > Configs
+  useConfigFocus(() => { setView('installed'); setCategory('configs'); }, (focus) => focus.target === 'player');
 
   const targetInstance = targetKey.startsWith('instance:') ? instances.find(i => i.id === targetKey.slice(9)) : null;
   const targetServer = targetKey.startsWith('server:') ? servers.find(s => s.id === targetKey.slice(7)) : null;
@@ -105,13 +110,17 @@ export default function LibraryScreen({ settings, manifest, toast }) {
             onChange={setView}
             options={[{ id: 'installed', label: 'Installiert', Icon: Download }, { id: 'discover', label: 'Entdecken', Icon: Compass }]}
           />
-          <Segmented value={category} onChange={setCategory} options={CATEGORIES} />
+          {/* Configs gibt es nur unter "Installiert" (wie im Launcher) */}
+          <Segmented value={view === 'discover' && category === 'configs' ? 'mods' : category} onChange={setCategory} options={view === 'discover' ? CATEGORIES.filter(c => c.id !== 'configs') : CATEGORIES} />
           {!ready && <Skeletons count={4} />}
-          {ready && view === 'installed' && (
+          {ready && view === 'installed' && category === 'configs' && (
+            <div className="phone-config-editor"><LocalConfigEditor key={targetKey} /></div>
+          )}
+          {ready && view === 'installed' && category !== 'configs' && (
             <InstalledList key={`${targetKey}-${category}-${version}`} category={category} storeManifest={storeManifest} toast={toast} onOpenProject={setProject} />
           )}
           {ready && view === 'discover' && (
-            <DiscoverList key={`${targetKey}-${category}`} storeManifest={storeManifest} category={category} onOpen={setProject} toast={toast} onInstalled={bump} />
+            <DiscoverList key={`${targetKey}-${category === 'configs' ? 'mods' : category}`} storeManifest={storeManifest} category={category === 'configs' ? 'mods' : category} onOpen={setProject} toast={toast} onInstalled={bump} />
           )}
         </>
       )}

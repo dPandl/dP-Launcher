@@ -28,6 +28,7 @@ import TvHints from './components/common/TvHints';
 import TvCursor from './components/common/TvCursor';
 import SteamModal from './components/common/SteamModal';
 import CompanionModal from './components/common/CompanionModal';
+import AiAssistant from './components/common/AiAssistant';
 import TvKeyboard from './components/common/TvKeyboard';
 import { startTvNavigation, startTvToggleWatcher, setTvZoom } from './utils/tvNavigation';
 import ServerImportModal from './components/ServerImportModal';
@@ -627,6 +628,11 @@ export default function App() {
 
       {showSteamModal && <SteamModal onClose={closeSteamModal} />}
       {showCompanion && <CompanionModal onClose={() => setShowCompanion(false)} />}
+
+      {/* KI-Assistent für Server-Admins (eigener Key, zeigt Configs, ändert nichts) */}
+      {isAdmin && window.electronAPI?.aiConfigAssist && (
+        <AiAssistant onNavigate={(target) => { const tab = target === 'player' ? 'mods' : 'admin'; if (currentTab !== tab) handleTabChange(tab); }} />
+      )}
 
       {/* Auto-Update Modal */}
       {showUpdateModal && updateInfo && (

@@ -12,6 +12,7 @@ import ModpackEditor from './admin/ModpackEditor';
 import ModpackDiscover from './admin/ModpackDiscover';
 import ModpackPipeline from './admin/ModpackPipeline';
 import GithubSettingsCard from './admin/GithubSettingsCard';
+import { useConfigFocus } from '../utils/configFocus';
 import ServerPresentationCard from './admin/ServerPresentationCard';
 import ServerChangelog from './ServerChangelog';
 import ServerConfigEditor from './admin/ServerConfigEditor';
@@ -37,6 +38,10 @@ export default function AdminPanelView({
   const [section, setSection] = useState('modpack');
   // Modpack-Unterbereich: 'draft' | 'discover' | 'pipeline' | 'github'
   const [modpackView, setModpackView] = useState('draft');
+  // KI-Assistent zeigt eine Config des Modpacks: Modpack > Entwurf > Configs
+  useConfigFocus(() => { setSection('modpack'); setModpackView('draft'); }, (focus) => focus.target === 'test');
+  // ... oder eine Server-Einstellung: Server > Configs (Dateien auf BisectHosting)
+  useConfigFocus(() => { setSection('server'); setServerSubView('configs'); }, (focus) => focus.target === 'server');
   // Server-Unterbereich: 'overview' | 'configs'
   const [serverSubView, setServerSubView] = useState('overview');
   const [discoverRequest, setDiscoverRequest] = useState(null);

@@ -96,7 +96,7 @@ export function createRemoteApi() {
     });
     ['game-status', 'game-log', 'sync-progress', 'servers-changed', 'instances-changed', 'settings-changed', 'companion-notice',
       'server-console-line', 'server-console-status', 'admin-server-changed',
-      'modpack-server-log', 'modpack-server-progress', 'modpack-draft-updated'].forEach(forward);
+      'modpack-server-log', 'modpack-server-progress', 'modpack-draft-updated', 'ai-progress'].forEach(forward);
     es.onerror = () => {
       if (es.readyState === EventSource.CLOSED) {
         // Ein 401 schließt den Stream endgültig. Ein Aufruf zeigt, ob das Token nicht mehr gilt.
@@ -251,6 +251,10 @@ export function createRemoteApi() {
     readLocalConfigFile: (filePath, target) => invoke('local-config-read', filePath, target),
     saveLocalConfigFile: (filePath, content, target) => invoke('local-config-write', { path: filePath, content, target }),
     deleteLocalConfigFile: (filePath, target) => invoke('local-config-delete', filePath, target),
+    aiGetConfig: () => invoke('ai-get-config'),
+    aiListModels: () => invoke('ai-list-models'),
+    aiConfigAssist: (payload) => invoke('ai-config-assist', payload),
+    onAiProgress: on('ai-progress'),
 
     // Dateiauswahl und Ordner öffnen gibt es nur am PC (der Dialog würde dort aufgehen, nicht am Handy)
     selectModFile: pcOnly,

@@ -1,5 +1,23 @@
 export const releaseNotes = [
   {
+    version: '0.1.22',
+    date: '02.12.2026',
+    title: 'KI-Assistent für Configs und Configs auf dem Handy',
+    whatsNew: [
+      'KI-Assistent für Server-Admins: Über den runden Knopf unten rechts beschreibst du, was du einstellen willst (z. B. „Schnee soll im Winter nicht liegen bleiben“). Der Assistent sucht die passende Einstellung, öffnet die Datei und hebt das Feld mit einem Vorschlag hervor. Ändern tust du selbst. Er nutzt die Gemini-API mit deinem eigenen, kostenlosen Key aus Google AI Studio, der verschlüsselt nur auf deinem PC liegt',
+      'Der Assistent sagt bei jedem Vorschlag, ob er auf dem Server oder bei den Spielern wirkt, und bringt dich zur richtigen Datei: Server-Einstellungen öffnet er direkt in den Server-Configs auf BisectHosting',
+      'Den Assistenten gibt es auch auf dem Handy (im Admin-Modus). Der Chat bleibt offen, ein Tippen auf einen Vorschlag bringt dich zum Feld',
+      'Auf dem Handy gibt es unter Mods jetzt „Configs“: Jeder Spieler kann seine eigenen Configs dort ansehen, ändern und löschen'
+    ],
+    bugFixes: [
+      'Die Server-Configs zeigen jetzt dieselbe übersichtliche Ansicht wie die anderen Config-Editoren (Gruppen, Listen, lesbare Namen), und .json5- und .jsonc-Dateien vom Server fehlen nicht mehr in der Liste',
+      'Bei schmalem Fenster erschienen im Config-Editor Dateiliste und Editor untereinander statt abwechselnd'
+    ],
+    adjustments: [
+      'Ist ein KI-Modell überlastet, versucht es der Assistent noch einmal und weicht dann auf ein anderes Modell aus. Für die Dateisuche nimmt er das schnellere Flash-Lite und zeigt an, woran er gerade arbeitet'
+    ]
+  },
+  {
     version: '0.1.21',
     date: '01.12.2026',
     title: 'Launcher vom Handy steuern, Pflicht-Mods und besserer Config-Editor',
