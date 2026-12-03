@@ -5279,3 +5279,29 @@ html.tv-osk-open .tv-hints {
 .ctl-mod img { width: 14px; height: 14px; border-radius: 4px; object-fit: cover; image-rendering: auto; }
 .ctl-action { contain-intrinsic-size: auto 52px; }
 .ctl-name small.calm { white-space: normal; line-height: 1.35; margin-top: 1px; }
+.ai-log-source { margin: 8px 12px 0; }
+.ai-culprits { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+.ai-culprits code { font-size: 11.5px; padding: 2px 8px; border-radius: 999px; background: var(--color-primary-soft); border: 1px solid var(--border-card); overflow-wrap: anywhere; }
+.ai-steps { margin: 8px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.5; }
+.ai-steps li { margin-bottom: 4px; }
+.ai-evidence { margin-top: 8px; font-size: 12px; color: var(--text-muted); }
+.ai-evidence summary { cursor: pointer; }
+.ai-evidence pre { margin: 6px 0 0; padding: 7px 9px; border-radius: 10px; background: var(--bg-card); border: 1px solid var(--border-card); font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.ai-guide-open { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 5px 12px; font-size: 12px; }
+.ai-guide-overlay { position: fixed; inset: 0; z-index: 10000; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(0, 0, 0, 0.55); }
+.ai-guide-dialog { width: min(720px, 100%); max-height: 100%; display: flex; flex-direction: column; overflow: hidden; border-radius: 20px; border: 1px solid var(--border-card); background: var(--bg-card); backdrop-filter: blur(30px); color: var(--text-main); box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35); }
+.ai-guide-body { flex: 1; min-height: 0; overflow: auto; padding: 12px 16px; display: flex; flex-direction: column; gap: 10px; }
+.ai-guide-preview { padding: 4px 14px; border-radius: 14px; background: var(--bg-well); border: 1px solid var(--border-card); user-select: text; }
+.ai-guide-note { display: flex; gap: 8px; padding: 9px 12px; border-radius: 12px; background: var(--color-primary-soft); font-size: 12.5px; line-height: 1.45; }
+.ai-guide-note svg { flex-shrink: 0; margin-top: 2px; }
+.ai-guide-foot { padding: 10px 16px 14px; border-top: 1px solid var(--border-card); display: flex; flex-direction: column; gap: 8px; }
+.ai-guide-foot textarea { width: 100%; box-sizing: border-box; resize: none; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border-card); background: var(--bg-well); color: var(--text-main); font: inherit; font-size: 13px; }
+.ai-guide-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.ai-guide-actions button { display: inline-flex; align-items: center; gap: 6px; }
+.ai-target .segmented-control-btn { white-space: nowrap; gap: 6px; }
+@media (max-width: 560px) {
+  .ai-guide-overlay { padding: 8px; }
+  .ai-guide-dialog { height: 100%; }
+  .ai-guide-foot textarea { height: 62px; }
+  .ai-guide-actions button { flex: 1 1 40%; justify-content: center; min-height: 38px; padding: 6px 10px; font-size: 12.5px; }
+}

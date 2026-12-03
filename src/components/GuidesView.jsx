@@ -13,6 +13,7 @@ import { getActiveServer, getServers } from '../utils/serverAddress';
 import { filterAndSortGuides } from '../utils/guideFilter.js';
 import { renderMarkdownContent } from '../utils/guideMarkdown.jsx';
 import GuideRichEditor from './common/GuideRichEditor';
+import GuideAiButton from './common/GuideAiDialog';
 
 const KNOWN_ICON_MAP = {
   'splinecart': 'https://cdn.modrinth.com/data/8k5WFoGm/3b2d8e3bf6bef7c2f42d34324e61f9469e2065af_96.webp',
@@ -195,6 +196,7 @@ export default function GuidesView({ isAdmin = false, manifest = null, settings 
   // Edit-Modus
   const [isEditing, setIsEditing] = useState(false);
   const [editedGuide, setEditedGuide] = useState(null);
+  const [aiRevision, setAiRevision] = useState(0); // Editor neu einlesen, wenn die KI den Text ersetzt
 
   // Lightbox
   const [lightboxImage, setLightboxImage] = useState(null);
@@ -1157,9 +1159,25 @@ export default function GuidesView({ isAdmin = false, manifest = null, settings 
 
                         {/* Direkt in der fertigen Ansicht schreiben (derselbe Editor wie auf der Handy-Seite) */}
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                          <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)' }}>Inhalt:</label>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                            <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)' }}>Inhalt:</label>
+                            {isAdmin && (() => {
+                              const chap = editedGuide?.chapters?.find(c => c.id === activeChapterId);
+                              return chap && (
+                                <GuideAiButton
+                                  guideTitle={editedGuide.title}
+                                  chapter={chap}
+                                  modSlug={chap.modSlug || editedGuide.modSlug}
+                                  onApply={(content) => {
+                                    setEditedGuide(prev => ({ ...prev, chapters: prev.chapters.map(c => (c.id === chap.id ? { ...c, content } : c)) }));
+                                    setAiRevision(n => n + 1);
+                                  }}
+                                />
+                              );
+                            })()}
+                          </div>
                           <GuideRichEditor
-                            key={activeChapterId}
+                            key={`${activeChapterId}:${aiRevision}`}
                             value={editedGuide?.chapters?.find(c => c.id === activeChapterId)?.content || ''}
                             onChange={(content) => {
                               setEditedGuide(prev => {

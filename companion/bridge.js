@@ -239,6 +239,18 @@ export function createCompanionBridge(deps) {
     // KI-Assistent: nur Fragen stellen. Den Key trägt man am PC ein, er geht nie ans Handy.
     'ai-get-config': { admin: true },
     'ai-list-models': { admin: true },
+    'ai-log-sources': { admin: true },
+    'ai-log-assist': {
+      admin: true,
+      args: ([payload]) => [{
+        ownerKey: String(payload?.ownerKey || '').slice(0, 100),
+        messages: (Array.isArray(payload?.messages) ? payload.messages : []).slice(-12).map(m => ({
+          role: m?.role === 'assistant' ? 'assistant' : 'user',
+          text: String(m?.text ?? '').slice(0, 4000)
+        }))
+      }]
+    },
+    'ai-guide-write': { admin: true, pass: true },
     'ai-config-assist': {
       admin: true,
       args: ([payload]) => [{

@@ -283,6 +283,9 @@ export function createRemoteApi() {
     scanServerOrphanConfigs: (payload) => invoke('config-orphans-server', payload),
     aiGetConfig: () => invoke('ai-get-config'),
     aiListModels: () => invoke('ai-list-models'),
+    aiLogSources: () => invoke('ai-log-sources'),
+    aiLogAssist: (payload) => invoke('ai-log-assist', payload),
+    aiGuideWrite: (payload) => invoke('ai-guide-write', payload),
     aiConfigAssist: (payload) => invoke('ai-config-assist', payload),
     onAiProgress: on('ai-progress'),
 

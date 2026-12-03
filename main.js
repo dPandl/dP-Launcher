@@ -92,6 +92,8 @@ import { writeControllerBindings } from './controllerBinds.js';
 import { applyControlPresets } from './controlPresets.js';
 import { createScreenshotStore, contentTypeFor } from './screenshots.js';
 import { configAssist, listModels as listAiModels, pickDefaultModel, pickFallbackModels, pickQuickModel } from './aiAssistant.js';
+import { listLogSources, logAssist } from './logAssistant.js';
+import { guideWrite } from './guideAssistant.js';
 import { createCompanionServer, createCompanionBridge, phoneSettings, DEFAULT_PORT as COMPANION_DEFAULT_PORT, generateToken, lanAddresses } from './companion/index.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -1643,6 +1645,70 @@ ipcMain.handle('ai-list-models', async () => {
     if (!apiKey) return { success: false, error: 'Es ist noch kein API-Key eingetragen.' };
     return { success: true, model, models: await listAiModels(apiKey) };
   } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
+// Key, Modellreihenfolge und alles, was nie mitgeschickt werden darf
+async function aiRequestContext() {
+  const { apiKey, model } = getAiConfig();
+  const settings = getSettings();
+  const secrets = [settings.account?.token?.access_token, settings.account?.token?.refresh_token, settings.account?.token?.meta?.refresh, settings.bisectConfig?.apiKey, settings.githubConfig?.token, settings.companion?.token, apiKey]
+    .filter(s => typeof s === 'string');
+  const available = apiKey ? await cachedAiModels(apiKey) : [];
+  const primary = model || pickDefaultModel(available);
+  const names = [settings.account?.name, settings.account?.token?.name, settings.username].filter(n => typeof n === 'string');
+  return { apiKey, secrets, names, models: [primary, ...pickFallbackModels(available, primary)] };
+}
+
+// Spielordner, deren Logs die KI lesen darf (auch die Testinstanz des Modpacks)
+const logOwners = () => [...screenshotOwners(), { key: 'test', name: 'Modpack (Lokal testen)', dir: path.join(gameDir, testInstanceSubDir) }];
+
+ipcMain.handle('ai-log-sources', () => {
+  try {
+    return { success: true, sources: listLogSources(logOwners()) };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
+ipcMain.handle('ai-log-assist', async (event, { messages, ownerKey } = {}) => {
+  try {
+    const owner = logOwners().find(o => o.key === ownerKey);
+    if (!owner) throw new Error('Wähle zuerst, welches Log ich lesen soll.');
+    const fromPhone = Boolean(phoneContext.getStore());
+    const result = await logAssist({
+      ...(await aiRequestContext()),
+      owner,
+      messages: Array.isArray(messages) ? messages.map(m => ({ role: m?.role === 'assistant' ? 'assistant' : 'user', text: String(m?.text || '') })) : [],
+      onProgress: (stage, files) => {
+        const data = { stage, files: files || [] };
+        if (fromPhone) companionBroadcast('ai-progress', data);
+        else try { event.sender.send('ai-progress', data); } catch (_e) { /* Fenster zu */ }
+      }
+    });
+    return { success: true, ...result };
+  } catch (err) {
+    console.error('KI-Log-Analyse:', err.message);
+    return { success: false, error: err.message };
+  }
+});
+
+ipcMain.handle('ai-guide-write', async (event, payload = {}) => {
+  try {
+    const context = await aiRequestContext();
+    const text = (v, n) => String(v || '').slice(0, n);
+    const result = await guideWrite({
+      ...context,
+      wish: text(payload.wish, 4000),
+      guideTitle: text(payload.guideTitle, 200),
+      chapterTitle: text(payload.chapterTitle, 200),
+      modSlug: text(payload.modSlug, 80),
+      content: String(payload.content || '')
+    });
+    return { success: true, ...result };
+  } catch (err) {
+    console.error('KI-Anleitung:', err.message);
     return { success: false, error: err.message };
   }
 });

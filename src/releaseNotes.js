@@ -1,5 +1,19 @@
 export const releaseNotes = [
   {
+    version: '0.1.26',
+    date: '03.12.2026',
+    title: 'KI-Hilfe bei Abstürzen und Anleitungen',
+    whatsNew: [
+      'Der KI-Assistent hat einen neuen Modus „Absturz“: Frag zum Beispiel „Warum ist mein Spiel abgestürzt?“. Er liest latest.log und den Crash-Report, nennt verdächtige Mods, Lösungsschritte und die passenden Zeilen aus dem Log',
+      'Im Anleitungs-Editor gibt es „Mit KI schreiben“: aus Stichpunkten einen Text erstellen oder einen vorhandenen überarbeiten. Erst siehst du eine Vorschau, dann ersetzt du den Text oder hängst ihn an. Bilder bleiben beim Ersetzen erhalten',
+      'Beides geht auch vom Handy und ist nur für Server-Admins mit eigenem KI-Key sichtbar'
+    ],
+    bugFixes: [],
+    adjustments: [
+      'Vor dem Senden an die KI werden Tokens, Windows- und Spielername, E-Mail-Adressen, UUIDs und IP-Adressen aus den Logs entfernt'
+    ]
+  },
+  {
     version: '0.1.25',
     date: '03.12.2026',
     title: 'Steuerung für Tastatur und Controller',

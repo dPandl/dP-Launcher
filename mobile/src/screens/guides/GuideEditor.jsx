@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ArrowDown, ArrowUp, Check, Plus, Trash2 } from 'lucide-react';
 import { TopBar } from '../../components/Common.jsx';
 import GuideRichEditor from '../../../../src/components/common/GuideRichEditor.jsx';
+import GuideAiButton from '../../../../src/components/common/GuideAiDialog.jsx';
 import { imageFileToDataUrl } from '../../utils/imageFile.js';
 import Sheet from '../../components/Sheet.jsx';
 
@@ -40,6 +41,7 @@ export default function GuideEditor({ guide, isNew, allGuides, onSave, onCancel,
   const [editingChapter, setEditingChapter] = useState(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [aiRevision, setAiRevision] = useState(0);
 
   const set = (patch) => setDraft(d => ({ ...d, ...patch }));
   const chapters = draft.chapters || [];
@@ -105,8 +107,14 @@ export default function GuideEditor({ guide, isNew, allGuides, onSave, onCancel,
         <TopBar title="Kapitel" onBack={() => setEditingChapter(null)} />
         <input type="text" className="editor-title" value={chapter.title} onChange={(e) => updateChapter(chapter.id, { title: e.target.value })} placeholder="Kapitel-Titel" aria-label="Kapitel-Titel" />
         {/* Direkt in der fertigen Ansicht schreiben, derselbe Editor wie im Launcher */}
+        <GuideAiButton
+          guideTitle={draft.title}
+          chapter={chapter}
+          modSlug={chapter.modSlug || draft.modSlug}
+          onApply={(content) => { updateChapter(chapter.id, { content }); setAiRevision(n => n + 1); }}
+        />
         <GuideRichEditor
-          key={chapter.id}
+          key={`${chapter.id}:${aiRevision}`}
           value={chapter.content}
           onChange={(content) => updateChapter(chapter.id, { content })}
           onPickImage={pickImage}

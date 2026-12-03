@@ -278,6 +278,15 @@ export function createMockApi() {
         { side: 'client', file: 'config/sodium-options.json', id: 'quality / pixel_filtering_mode', key: 'pixel_filtering_mode', valType: 'string', current: 'NEAREST', value: 'LINEAR', reason: 'Glättet Texturen beim Verkleinern' }
       ] };
     },
+    aiLogSources: async () => ({ success: true, sources: [{ key: 'server:demo', name: 'Demo-Server', modified: Date.now() - 600000 }, { key: 'instance:demo', name: 'Kindergarten', modified: Date.now() - 86400000 }] }),
+    async aiLogAssist() {
+      await wait(900);
+      return { success: true, files: ['latest.log'], reply: 'Das Spiel ist beim Laden abgestürzt, weil eine Mod eine Bibliothek braucht, die fehlt.', culprits: ['beispielmod-1.0.jar'], steps: ['Installiere die fehlende Bibliothek.', 'Starte das Spiel neu.'], evidence: ['[main/ERROR]: Mod beispielmod requires examplelib, which is missing!'] };
+    },
+    async aiGuideWrite() {
+      await wait(900);
+      return { success: true, usedModrinth: false, note: 'Ergänze noch, welche Taste das Menü öffnet.', markdown: '## Erste Schritte\n\nSo fängst du an:\n\n1. Baue eine Werkbank.\n2. Öffne das Menü.\n\n> Tipp: Sichere deine Sachen in einer Kiste.' };
+    },
     onAiProgress: on('ai-progress'),
     // Config-Editor: Liste, Lesen, Speichern, Löschen wie local-config-*
     getLocalConfigFiles: async () => ({ success: true, files: Object.keys(configStore).map(p => ({ name: p.split('/').pop(), path: p, size: configStore[p].length, modified: Date.now(), category: 'Allgemeine Mod-Configs' })) }),

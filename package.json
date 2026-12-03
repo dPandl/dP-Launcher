@@ -48,6 +48,8 @@
       "main.js",
       "modpackUtils.js",
       "aiAssistant.js",
+      "logAssistant.js",
+      "guideAssistant.js",
       "screenshots.js",
       "configCleanup.js",
       "configScanWorker.js",

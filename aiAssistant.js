@@ -107,7 +107,7 @@ export function pickFallbackModels(models, primary) {
 }
 
 // Probiert die Modelle der Reihe nach. Gewechselt wird nur bei Überlastung, Limit oder fehlendem Modell.
-async function generateWithFallback(apiKey, models, args) {
+export async function generateWithFallback(apiKey, models, args) {
   let lastError;
   for (const model of models) {
     try {
@@ -160,7 +160,7 @@ async function generateJson(apiKey, model, { system, contents, schema }) {
 }
 
 // Geheimnisse (Tokens, Keys) nie mitschicken
-function redactor(secrets) {
+export function redactor(secrets) {
   const list = (secrets || []).map(s => String(s || '')).filter(s => s.length >= 6);
   return (text) => list.reduce((out, s) => out.split(s).join('[entfernt]'), String(text ?? ''));
 }
@@ -277,7 +277,7 @@ Gib bei jedem Vorschlag an, wo er im Mehrspieler wirkt (side):
 - both: muss auf Server und Spieler gleich sein (z. B. Inhalte, die beide Seiten kennen müssen).
 Ist eine Datei nur für den Server (Name enthält "server" oder "common" und es geht um Spielregeln), ist es server.`;
 
-function historyContents(messages, redact) {
+export function historyContents(messages, redact) {
   return (messages || []).slice(-10).map(m => ({
     role: m.role === 'assistant' ? 'model' : 'user',
     parts: [{ text: redact(clip(m.text, 4000)) }]

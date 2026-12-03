@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Sparkles, X, Send, Settings2, KeyRound, ExternalLink, RefreshCw, LocateFixed, ArrowRight, Trash2, AlertCircle, Eye, EyeOff, Server, Package, User
+  Sparkles, X, Send, FileWarning, SlidersHorizontal, Settings2, KeyRound, ExternalLink, RefreshCw, LocateFixed, ArrowRight, Trash2, AlertCircle, Eye, EyeOff, Server, Package, User
 } from 'lucide-react';
 import Dropdown from './Dropdown';
 import { prettifyConfigKey } from '../../utils/configParser';
@@ -11,6 +11,17 @@ const KEY_URL = 'https://aistudio.google.com/apikey';
 const TARGETS = [
   { id: 'test', label: 'Modpack' },
   { id: 'player', label: 'Meine Configs' }
+];
+
+const MODES = [
+  { id: 'config', label: 'Configs', Icon: SlidersHorizontal },
+  { id: 'log', label: 'Absturz', Icon: FileWarning }
+];
+
+const LOG_EXAMPLES = [
+  'Warum ist mein Spiel abgestürzt?',
+  'Gibt es Fehler im letzten Log?',
+  'Welche Mod macht Probleme?'
 ];
 
 // Wo ein Vorschlag geändert werden muss: Server-Einstellungen auf dem Server (BisectHosting), sonst in den Configs
@@ -43,6 +54,10 @@ export default function AiAssistant({ onNavigate, defaultTarget = 'test', target
   const [config, setConfig] = useState(null); // { hasKey, model }
   const [showSetup, setShowSetup] = useState(false);
   const [target, setTarget] = useState(defaultTarget);
+  const [mode, setMode] = useState('config');
+  const [sources, setSources] = useState(null); // Spielordner mit Log
+  const [logKey, setLogKey] = useState('');
+  const logAvailable = Boolean(window.electronAPI?.aiLogAssist);
   const [messages, setMessages] = useState([]); // { role, text, suggestions?, error? }
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
@@ -88,6 +103,16 @@ export default function AiAssistant({ onNavigate, defaultTarget = 'test', target
     window.electronAPI?.aiGetConfig?.().then(setConfig).catch(() => setConfig({ hasKey: false }));
   }, [open, config]);
 
+  // Beim Öffnen des Log-Bereichs neu lesen, das zuletzt benutzte Spiel ist vorgewählt
+  useEffect(() => {
+    if (!open || mode !== 'log') return;
+    window.electronAPI.aiLogSources().then(res => {
+      const list = res?.success ? res.sources : [];
+      setSources(list);
+      setLogKey(prev => (list.some(s => s.key === prev) ? prev : list[0]?.key || ''));
+    }).catch(() => setSources([]));
+  }, [open, mode]);
+
   useEffect(() => {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' });
   }, [messages, busy, progress]);
@@ -115,23 +140,30 @@ export default function AiAssistant({ onNavigate, defaultTarget = 'test', target
   const send = async (text = input) => {
     const question = String(text || '').trim();
     if (!question || busy) return;
+    if (mode === 'log' && !logKey) return;
     const askTarget = target;
-    const history = [...messages.filter(m => !m.error), { role: 'user', text: question }];
-    setMessages(prev => [...prev, { role: 'user', text: question }]);
+    const askMode = mode;
+    const history = [...messages.filter(m => !m.error && m.mode === askMode && (askMode !== 'log' || m.logKey === logKey)), { role: 'user', text: question }];
+    const tag = { mode: askMode, logKey };
+    setMessages(prev => [...prev, { role: 'user', text: question, ...tag }]);
     setInput('');
     setProgress(null);
     setBusy(true);
     try {
-      const res = await window.electronAPI.aiConfigAssist({
-        target: askTarget,
-        messages: history.map(m => ({ role: m.role, text: m.role === 'assistant' ? assistantText(m) : m.text }))
-      });
+      const payload = history.map(m => ({ role: m.role, text: m.role === 'assistant' ? assistantText(m) : m.text }));
+      if (askMode === 'log') {
+        const res = await window.electronAPI.aiLogAssist({ ownerKey: logKey, messages: payload });
+        if (!res?.success) throw new Error(res?.error || 'Die KI hat nicht geantwortet.');
+        setMessages(prev => [...prev, { role: 'assistant', text: res.reply, culprits: res.culprits, steps: res.steps, evidence: res.evidence, note: `Gelesen: ${res.files.join(', ')}${res.fallback ? `. Das gewählte Modell war überlastet, geantwortet hat ${res.model}.` : ''}`, ...tag }]);
+        return;
+      }
+      const res = await window.electronAPI.aiConfigAssist({ target: askTarget, messages: payload });
       if (!res?.success) throw new Error(res?.error || 'Die KI hat nicht geantwortet.');
-      setMessages(prev => [...prev, { role: 'assistant', text: res.reply, suggestions: res.suggestions || [], target: askTarget, note: res.fallback ? `Das gewählte Modell war überlastet, geantwortet hat ${res.model}.` : '' }]);
+      setMessages(prev => [...prev, { role: 'assistant', ...tag, text: res.reply, suggestions: res.suggestions || [], target: askTarget, note: res.fallback ? `Das gewählte Modell war überlastet, geantwortet hat ${res.model}.` : '' }]);
       // Den ersten Vorschlag gleich zeigen: Seite öffnen und Feld hervorheben
       if (autoShow && res.suggestions?.length) showSuggestion(res.suggestions[0], placesFor(res.suggestions[0], askTarget)[0].target);
     } catch (err) {
-      setMessages(prev => [...prev, { role: 'assistant', text: err.message, error: true }]);
+      setMessages(prev => [...prev, { role: 'assistant', text: err.message, error: true, ...tag }]);
     } finally {
       setBusy(false);
     }
@@ -139,6 +171,7 @@ export default function AiAssistant({ onNavigate, defaultTarget = 'test', target
 
   const needsSetup = config && (!config.hasKey || showSetup);
   const shownTargets = TARGETS.filter(t => targets.includes(t.id));
+  const shown = messages.filter(m => m.mode === mode);
 
   return (
     <>
@@ -176,7 +209,26 @@ export default function AiAssistant({ onNavigate, defaultTarget = 'test', target
             <AiSetup config={config} onSaved={(next, close) => { setConfig(next); if (close) setShowSetup(false); }} />
           ) : (
             <>
-              {shownTargets.length > 1 && <div className="ai-target segmented-control" role="tablist" aria-label="Welche Configs">
+              {logAvailable && (
+                <div className="ai-target segmented-control" role="tablist" aria-label="Wobei helfen">
+                  {MODES.map(m => (
+                    <button key={m.id} type="button" role="tab" aria-selected={mode === m.id} className={`segmented-control-btn ${mode === m.id ? 'active' : ''}`} onClick={() => setMode(m.id)} disabled={busy}>
+                      <m.Icon size={13} />
+                      <span>{m.label}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {mode === 'log' && sources?.length > 0 && (
+                <div className="ai-log-source">
+                  <Dropdown value={logKey} onChange={(e) => setLogKey(e.target.value)} aria-label="Welches Log" style={{ width: '100%', height: '34px', fontSize: '12.5px' }}>
+                    {sources.map(s => <option key={s.key} value={s.key}>{s.name} ({new Date(s.modified).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })})</option>)}
+                  </Dropdown>
+                </div>
+              )}
+
+              {mode === 'config' && shownTargets.length > 1 && <div className="ai-target segmented-control" role="tablist" aria-label="Welche Configs">
                 {shownTargets.map(t => (
                   <button key={t.id} type="button" role="tab" aria-selected={target === t.id} className={`segmented-control-btn ${target === t.id ? 'active' : ''}`} onClick={() => setTarget(t.id)}>
                     {t.label}
@@ -185,7 +237,19 @@ export default function AiAssistant({ onNavigate, defaultTarget = 'test', target
               </div>}
 
               <div className="ai-panel-body" ref={listRef}>
-                {messages.length === 0 && (
+                {shown.length === 0 && (mode === 'log' ? (
+                  <div className="ai-intro">
+                    <p>{sources && !sources.length ? 'Es gibt noch kein Log. Starte das Spiel einmal.' : 'Ich lese das Log und den letzten Absturzbericht und erkläre, was los ist. Tokens, Namen und IP-Adressen entferne ich vorher.'}</p>
+                    {sources?.length > 0 && <div className="ai-examples">
+                      {LOG_EXAMPLES.map(ex => (
+                        <button key={ex} type="button" className="ai-example" onClick={() => send(ex)}>
+                          <ArrowRight size={13} />
+                          <span>{ex}</span>
+                        </button>
+                      ))}
+                    </div>}
+                  </div>
+                ) : (
                   <div className="ai-intro">
                     <p>Sag mir, was du erreichen willst. Ich suche die passende Config, öffne sie und zeige dir, welches Feld du wie einstellst. Ändern tust du selbst.</p>
                     <div className="ai-examples">
@@ -197,14 +261,26 @@ export default function AiAssistant({ onNavigate, defaultTarget = 'test', target
                       ))}
                     </div>
                   </div>
-                )}
+                ))}
 
-                {messages.map((m, k) => (
+                {shown.map((m, k) => (
                   <div key={k} className={`ai-msg ${m.role} ${m.error ? 'error' : ''}`}>
                     {m.error && <AlertCircle size={14} style={{ flexShrink: 0, marginTop: '2px' }} />}
                     <div style={{ minWidth: 0 }}>
                       {m.text && <div className="ai-msg-text">{m.text}</div>}
                       {m.note && <div className="ai-msg-note">{m.note}</div>}
+                      {m.culprits?.length > 0 && (
+                        <div className="ai-culprits">{m.culprits.map(c => <code key={c}>{c}</code>)}</div>
+                      )}
+                      {m.steps?.length > 0 && (
+                        <ol className="ai-steps">{m.steps.map((s, j) => <li key={j}>{s}</li>)}</ol>
+                      )}
+                      {m.evidence?.length > 0 && (
+                        <details className="ai-evidence">
+                          <summary>Stellen im Log</summary>
+                          {m.evidence.map((line, j) => <pre key={j}>{line}</pre>)}
+                        </details>
+                      )}
                       {m.suggestions?.length > 0 && (
                         <div className="ai-suggestions">
                           {m.suggestions.map((s, j) => {
@@ -247,7 +323,9 @@ export default function AiAssistant({ onNavigate, defaultTarget = 'test', target
                     <div className="ai-typing">
                       <span className="ai-dot" /><span className="ai-dot" /><span className="ai-dot" />
                       <span className="ai-typing-text">
-                        {progress?.stage === 'settings'
+                        {mode === 'log'
+                          ? (progress?.stage === 'analyse' ? 'Werte das Log aus …' : 'Lese das Log …')
+                          : progress?.stage === 'settings'
                           ? `Lese Einstellungen in ${progress.files.map(f => f.split('/').pop()).slice(0, 3).join(', ')}${progress.files.length > 3 ? ' …' : ''}`
                           : 'Suche passende Configs …'}
                         {elapsed >= 2 ? ` · ${elapsed} s` : ''}
@@ -264,7 +342,7 @@ export default function AiAssistant({ onNavigate, defaultTarget = 'test', target
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
                   onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }}
-                  placeholder="Was möchtest du einstellen?"
+                  placeholder={mode === 'log' ? 'Frag etwas zum Log' : 'Was möchtest du einstellen?'}
                   aria-label="Nachricht an den KI-Assistenten"
                   disabled={busy}
                 />
@@ -293,7 +371,7 @@ export default function AiAssistant({ onNavigate, defaultTarget = 'test', target
 
 // Für den Verlauf an die KI: Antwort plus die genannten Vorschläge
 function assistantText(m) {
-  const lines = (m.suggestions || []).map(s => `- ${s.file} ${s.id}: ${s.current} -> ${s.value}`);
+  const lines = [...(m.suggestions || []).map(s => `- ${s.file} ${s.id}: ${s.current} -> ${s.value}`), ...(m.steps || []).map(s => `- ${s}`)];
   return [m.text, ...lines].filter(Boolean).join('\n');
 }
 
@@ -379,8 +457,8 @@ function AiSetup({ config, onSaved }) {
         </button>
       )}
       <p className="ai-fineprint">
-        Der Key wird verschlüsselt auf diesem PC gespeichert und nur von hier aus an Google geschickt. Mitgeschickt werden die
-        Namen und Werte deiner Configs, aber keine Tokens oder Passwörter. In der Gratis-Stufe darf Google die Anfragen zur
+        Der Key wird verschlüsselt auf diesem PC gespeichert und nur von hier aus an Google geschickt. Mitgeschickt werden je
+        nach Frage Configs, Ausschnitte aus Logs oder Anleitungstexte, aber keine Tokens oder Passwörter. In der Gratis-Stufe darf Google die Anfragen zur
         Verbesserung seiner Dienste verwenden.
       </p>
     </div>

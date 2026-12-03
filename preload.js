@@ -235,6 +235,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   aiGetConfig: () => ipcRenderer.invoke('ai-get-config'),
   aiSaveConfig: (config) => ipcRenderer.invoke('ai-save-config', config),
   aiListModels: () => ipcRenderer.invoke('ai-list-models'),
+  aiLogSources: () => ipcRenderer.invoke('ai-log-sources'),
+  aiLogAssist: (payload) => ipcRenderer.invoke('ai-log-assist', payload),
+  aiGuideWrite: (payload) => ipcRenderer.invoke('ai-guide-write', payload),
   aiConfigAssist: (payload) => ipcRenderer.invoke('ai-config-assist', payload),
   onAiProgress: (callback) => {
     const listener = (_event, data) => callback(data);
