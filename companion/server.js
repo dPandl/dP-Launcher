@@ -10,7 +10,7 @@ import crypto from 'crypto';
 export const DEFAULT_PORT = 47800;
 const PORT_TRIES = 10;
 // Anleitungen werden mit allen Bildern (Data-URLs) auf einmal gespeichert, das sind schnell mehrere Megabyte
-const MAX_BODY = 50 * 1024 * 1024;
+const MAX_BODY = 125 * 1024 * 1024;
 const KEEPALIVE_MS = 20000;
 // Nach so vielen falschen Tokens von einer Adresse wird sie kurz gesperrt
 const MAX_FAILURES = 10;

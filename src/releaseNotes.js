@@ -1,5 +1,22 @@
 export const releaseNotes = [
   {
+    version: '0.1.24',
+    date: '03.12.2026',
+    title: 'Configs aufräumen und Teilen direkt in der Datei',
+    whatsNew: [
+      'Neuer Knopf „Aufräumen“ bei den Configs (eigene, Modpack und Server): Er listet Configs auf, die sich keiner Mod zuordnen lassen. Gelöscht wird nur, was du selbst anhakst. Eigene Configs kommen in den Papierkorb, auf dem Server werden sie nach config-entfernt verschoben',
+      'Im Server-Admin werden Configs jetzt von selbst mit den Spielern geteilt, auch neue. Private Einstellungen und Dateien mit Passwörtern oder Tokens bleiben aus, bis du sie anhakst',
+      'In der geöffneten Config stellst du direkt „Wird geteilt“ und „Immer überschreiben“ ein. In der Dateiliste zeigen Symbole bei Dateien und Ordnern, was geteilt wird'
+    ],
+    bugFixes: [
+      'Auf dem Handy funktionieren „Eigene Mod hinzufügen“ und der Mod-Upload auf den Server: Die .jar wählst du direkt am Handy aus',
+      'Die ausgewählte Config ist in der Theme-Farbe hinterlegt statt in Orange'
+    ],
+    adjustments: [
+      'Die Handy-Verbindung nimmt keine Dateipfade vom PC mehr für den Server-Upload an, nur die Datei vom Handy'
+    ]
+  },
+  {
     version: '0.1.23',
     date: '02.12.2026',
     title: 'Screenshots-Seite für Launcher und Handy',

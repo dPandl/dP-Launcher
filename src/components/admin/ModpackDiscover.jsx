@@ -389,7 +389,7 @@ export default function ModpackDiscover({
               justifyContent: 'center',
               borderColor: onServer ? '#10b981' : isConnected ? 'var(--color-primary)' : 'var(--border-card)',
               color: onServer ? '#059669' : isConnected ? 'var(--color-primary)' : 'var(--text-muted)',
-              background: onServer ? 'rgba(16, 185, 129, 0.12)' : isConnected ? 'rgba(234, 88, 12, 0.05)' : undefined
+              background: onServer ? 'rgba(16, 185, 129, 0.12)' : isConnected ? 'var(--color-primary-soft)' : undefined
             }}
           >
             {isServerBusy ? (

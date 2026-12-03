@@ -169,7 +169,9 @@ export function createCompanionBridge(deps) {
         return [options];
       }
     },
-    'bisect-upload-mod': { admin: true, args: withoutOverride },
+    // Mods vom Handy kommen als Dateiinhalt, Pfade auf dem PC nimmt die Verbindung nicht an
+    'custom-mod-upload': { admin: true, args: ([file]) => [{ fileName: String(file?.fileName || ''), data: String(file?.data || '') }] },
+    'bisect-upload-mod-data': { admin: true, args: ([file]) => [{ fileName: String(file?.fileName || ''), data: String(file?.data || ''), serverId: String(file?.serverId || '').replace(/[^\w-]/g, '') }] },
     'bisect-install-modrinth-mod': { admin: true, args: withoutOverride },
     'bisect-get-allocations': { admin: true, args: withoutOverride },
     'bisect-enable-kokoto-webchat': { admin: true, args: withoutOverride },
@@ -229,6 +231,10 @@ export function createCompanionBridge(deps) {
     'screenshots-delete': {
       args: ([ids]) => [(Array.isArray(ids) ? ids : []).map(id => String(id ?? '').slice(0, 600)).slice(0, 1000)]
     },
+
+    'config-orphans-scan': { admin: ([target]) => target === 'test', pass: true },
+    'config-orphans-delete': { admin: ([options]) => options?.target === 'test', pass: true },
+    'config-orphans-server': { admin: true, pass: true },
 
     // KI-Assistent: nur Fragen stellen. Den Key trägt man am PC ein, er geht nie ans Handy.
     'ai-get-config': { admin: true },

@@ -86,6 +86,7 @@ import {
 } from './modpackUtils.js';
 import { createModrinthIo, resolveModInstall, inspectJar, findInstalledConflicts, repairModConflicts } from './modResolver.js';
 import { applyClientDefaults } from './clientDefaults.js';
+import { Worker } from 'worker_threads';
 import { createScreenshotStore, contentTypeFor } from './screenshots.js';
 import { configAssist, listModels as listAiModels, pickDefaultModel, pickFallbackModels, pickQuickModel } from './aiAssistant.js';
 import { createCompanionServer, createCompanionBridge, phoneSettings, DEFAULT_PORT as COMPANION_DEFAULT_PORT, generateToken, lanAddresses } from './companion/index.js';
@@ -1607,6 +1608,64 @@ ipcMain.handle('local-config-delete', async (event, relPath, target) => {
   }
 });
 
+// ─── Configs aufräumen: erst anzeigen, was zu keiner Mod passt, dann löscht der Nutzer selbst ausgewählte ───
+function scanConfigsInThread(data) {
+  return new Promise((resolve) => {
+    const worker = new Worker(new URL('./configScanWorker.js', import.meta.url), { workerData: data });
+    worker.once('message', resolve);
+    worker.once('error', (err) => resolve({ orphans: [], error: err.message }));
+    worker.once('exit', (code) => { if (code !== 0) resolve({ orphans: [], error: 'Die Prüfung wurde abgebrochen.' }); });
+  });
+}
+
+const modNames = (manifest) => getManifestMods(manifest || {}).flatMap(mod => [mod.slug?.replace(/^custom-/, ''), mod.name, mod.filename]).filter(Boolean);
+// Die Testinstanz gehört zum Server-Admin: Modliste ist der Entwurf (auch reine Server-Mods zählen)
+const draftModNames = () => adminContext.run({}, () => modNames(readJsonFile(modpackDraftPath())));
+
+ipcMain.handle('config-orphans-scan', async (event, target) => {
+  try {
+    const baseDir = getConfigBaseDir(target);
+    const knownMods = target === 'test' ? draftModNames() : (currentEditTarget()?.kind === 'instance' ? [] : modNames(readJsonFile(manifestCachePath())));
+    const result = await scanConfigsInThread({ modsDir: path.join(baseDir, 'mods'), configDir: path.join(baseDir, 'config'), knownMods });
+    return result.error ? { success: false, error: result.error, orphans: [] } : { success: true, orphans: result.orphans };
+  } catch (err) {
+    return { success: false, error: err.message, orphans: [] };
+  }
+});
+
+ipcMain.handle('config-orphans-delete', async (event, { names, target } = {}) => {
+  try {
+    const configDir = path.resolve(getConfigBaseDir(target), 'config');
+    let deleted = 0;
+    for (const name of Array.isArray(names) ? names : []) {
+      const file = path.resolve(configDir, String(name));
+      if (path.dirname(file) !== configDir || !fs.existsSync(file)) continue;
+      await shell.trashItem(file);
+      deleted++;
+    }
+    return { success: true, deleted };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
+// Server: Namen kommen vom Panel. Geprüft wird mit der Modliste und den gleichnamigen Mod-Dateien der Testinstanz.
+handleAdmin('config-orphans-server', async (event, { entries, modFiles } = {}) => {
+  try {
+    const files = (Array.isArray(modFiles) ? modFiles : []).map(String);
+    if (!files.length) throw new Error('Auf dem Server wurden keine Mods gefunden, deshalb lässt sich nichts zuordnen.');
+    const result = await scanConfigsInThread({
+      modsDir: path.join(gameDir, testInstanceSubDir, 'mods'),
+      onlyJars: files,
+      units: (Array.isArray(entries) ? entries : []).map(e => ({ name: String(e?.name || ''), isDir: Boolean(e?.isDir) })).filter(e => e.name),
+      knownMods: [...files, ...modNames(readJsonFile(modpackDraftPath()))]
+    });
+    return result.error ? { success: false, error: result.error, orphans: [] } : { success: true, orphans: result.orphans };
+  } catch (err) {
+    return { success: false, error: err.message, orphans: [] };
+  }
+});
+
 ipcMain.handle('local-config-write', async (event, { path: relPath, content, target }) => {
   try {
     const targetPath = safeResolveLocalConfigPath(relPath, target);
@@ -2060,6 +2119,16 @@ function collectModpackConfigs(configDir) {
 
 // Configs werden nur geschrieben, wenn es die Datei noch nicht gibt (erster Start).
 // Dateien in forced werden bei jedem Start überschrieben.
+// Steht in der Datei ein Passwort, Token o. Ä.? Solche Configs werden nie von selbst geteilt (das Repository ist öffentlich lesbar).
+function containsSecret(file, size) {
+  if (size > 1024 * 1024) return false;
+  try {
+    return /^\s*["']?[\w.-]*(token|password|passwd|secret|api[_-]?key|webhook)[\w.-]*["']?\s*[:=]\s*(["'][^"'\n]{4,}["']|[A-Za-z0-9_\-./+]{8,})/im.test(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return false;
+  }
+}
+
 function applyModpackConfigs(configs, targetConfigDir, targetGameDir = null, forced = new Set()) {
   if (!configs || typeof configs !== 'object') return;
   try {
@@ -2870,6 +2939,7 @@ handleAdmin('modpack-get-available-configs', async () => {
               folder: relPath ? relPath.replace(/\\/g, '/') : 'config',
               size: stat.size,
               isPersonal,
+              hasSecret: containsSecret(full, stat.size),
               isRecommended,
               category: isShaderConfig ? 'shader' : 'config'
             });
@@ -3147,22 +3217,14 @@ handleAdmin('modpack-publish', async (event, { bumpType = 'patch', customVersion
 // ─── Eigene Mods (nicht von Modrinth) ─────────────────────────────────────
 const CUSTOM_MOD_MAX_BYTES = 90 * 1024 * 1024;
 
-handleAdmin('custom-mod-pick', async () => {
+// Prüft eine Mod-Datei, legt sie in den lokalen Ordner und liefert den Eintrag für den Entwurf
+function addCustomMod(filename, buffer) {
   const config = getGithubConfig();
-  const result = await dialog.showOpenDialog(mainWindow, {
-    title: 'Eigene Mod wählen',
-    properties: ['openFile'],
-    filters: [{ name: 'Fabric-Mod (.jar)', extensions: ['jar'] }]
-  });
-  if (result.canceled || !result.filePaths[0]) return { success: false, canceled: true };
   try {
     if (!config.owner || !config.repo) throw new Error('Es ist kein Modpack-Repository eingestellt.');
-    const filePath = result.filePaths[0];
-    const filename = path.basename(filePath);
     if (!isSafeModFilename(filename)) throw new Error('Der Dateiname ist nicht erlaubt.');
-    const size = fs.statSync(filePath).size;
+    const size = buffer.length;
     if (size > CUSTOM_MOD_MAX_BYTES) throw new Error('Die Datei ist größer als 90 MB und passt nicht ins GitHub-Repository.');
-    const buffer = fs.readFileSync(filePath);
     const unzipped = unzipSync(buffer, { filter: f => f.name === 'fabric.mod.json' });
     if (!unzipped['fabric.mod.json']) throw new Error('Das ist keine Fabric-Mod (fabric.mod.json fehlt).');
     const data = JSON.parse(strFromU8(unzipped['fabric.mod.json']).replace(/^\uFEFF/, '').replace(/[\r\n\t]+/g, ' '));
@@ -3171,7 +3233,7 @@ handleAdmin('custom-mod-pick', async () => {
     const environment = data.environment === 'client' ? 'client' : data.environment === 'server' ? 'server' : 'both';
 
     fs.mkdirSync(customModsDir(), { recursive: true });
-    fs.copyFileSync(filePath, path.join(customModsDir(), filename));
+    fs.writeFileSync(path.join(customModsDir(), filename), buffer);
 
     return {
       success: true,
@@ -3193,6 +3255,52 @@ handleAdmin('custom-mod-pick', async () => {
         addedAt: Date.now()
       }
     };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
+handleAdmin('custom-mod-pick', async () => {
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: 'Eigene Mod wählen',
+    properties: ['openFile'],
+    filters: [{ name: 'Fabric-Mod (.jar)', extensions: ['jar'] }]
+  });
+  if (result.canceled || !result.filePaths[0]) return { success: false, canceled: true };
+  const filePath = result.filePaths[0];
+  try {
+    if (fs.statSync(filePath).size > CUSTOM_MOD_MAX_BYTES) return { success: false, error: 'Die Datei ist größer als 90 MB und passt nicht ins GitHub-Repository.' };
+    return addCustomMod(path.basename(filePath), fs.readFileSync(filePath));
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
+// Vom Handy kommt statt eines Pfads der Dateiinhalt (base64)
+function jarFromUpload({ fileName, data } = {}) {
+  const name = String(fileName || '');
+  if (name !== path.basename(name) || !/\.jar$/i.test(name) || !isSafeModFilename(name)) throw new Error('Bitte wähle eine .jar-Datei mit einem normalen Dateinamen.');
+  const buffer = Buffer.from(String(data || ''), 'base64');
+  if (!buffer.length) throw new Error('Die Datei ist leer.');
+  if (buffer.length > CUSTOM_MOD_MAX_BYTES) throw new Error('Die Datei ist größer als 90 MB.');
+  return { name, buffer };
+}
+
+handleAdmin('custom-mod-upload', async (event, payload) => {
+  try {
+    const { name, buffer } = jarFromUpload(payload);
+    return addCustomMod(name, buffer);
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
+ipcMain.handle('bisect-upload-mod-data', async (event, payload) => {
+  try {
+    const { name, buffer } = jarFromUpload(payload);
+    const targetServerId = payload?.serverId || getSettings().bisectConfig?.serverId;
+    if (!targetServerId) return { success: false, error: 'Keine Server-ID ausgewählt' };
+    return await uploadBufferToBisect(buffer, name, targetServerId, 'mods');
   } catch (err) {
     return { success: false, error: err.message };
   }

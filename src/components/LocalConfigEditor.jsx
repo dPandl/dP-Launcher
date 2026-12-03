@@ -6,6 +6,10 @@ import {
 import { useConfigFocus } from '../utils/configFocus';
 import { appConfirm, appAlert } from '../utils/appDialog';
 import ConfigVisualEditor from './common/ConfigVisualEditor';
+import ConfigCleanupDialog from './common/ConfigCleanupDialog';
+import { ConfigShareToggles, useConfigShareStatus } from './admin/ConfigSyncCard';
+import { CircleCheck, CircleDashed, Circle, Share2, Repeat } from 'lucide-react';
+import { BrushCleaning } from 'lucide-react';
 
 // target 'test': Configs der Testinstanz (Server-Admin). Ohne Angabe: Configs des Spielers.
 export default function LocalConfigEditor({ target } = {}) {
@@ -24,6 +28,9 @@ export default function LocalConfigEditor({ target } = {}) {
   const [expandedCategories, setExpandedCategories] = useState({});
   // Bei schmalem Fenster wird entweder die Dateiliste oder der Editor gezeigt
   const [mobileView, setMobileView] = useState('list');
+  const [cleaning, setCleaning] = useState(false);
+  // Modpack: was geteilt wird, steht direkt in der Dateiliste
+  const shareStatus = useConfigShareStatus(target === 'test', configFiles.length);
   // Vom KI-Assistenten gezeigte Einstellung: { file, id, value, reason }
   const [aiFocus, setAiFocus] = useState(null);
   const focusOpened = useRef(false);
@@ -260,6 +267,24 @@ export default function LocalConfigEditor({ target } = {}) {
           </button>
         </div>
 
+        {window.electronAPI?.scanOrphanConfigs && (
+          <div style={{ padding: '8px 12px 0', flexShrink: 0 }}>
+            <button type="button" className="btn-secondary" onClick={() => setCleaning(true)} style={{ width: '100%', justifyContent: 'center', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', padding: '6px 10px' }}>
+              <BrushCleaning size={13} />
+              <span>Aufräumen</span>
+            </button>
+          </div>
+        )}
+        {cleaning && (
+          <ConfigCleanupDialog
+            scan={() => window.electronAPI.scanOrphanConfigs(target)}
+            remove={(items) => window.electronAPI.deleteOrphanConfigs(items.map(i => i.name), target)}
+            deleteHint="Gelöschtes kommt in den Papierkorb."
+            onClose={() => setCleaning(false)}
+            onDone={() => { setSelectedFile(null); setFileContent(''); setInitialContent(''); setMobileView('list'); loadFileList(false); }}
+          />
+        )}
+
         {/* Dateibaum (separat scrollbar) */}
         <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '8px' }}>
           {isLoadingList ? (
@@ -287,6 +312,7 @@ export default function LocalConfigEditor({ target } = {}) {
                       <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{category}</span>
                       <span style={{ fontSize: '10.5px', opacity: 0.6, fontWeight: 500, flexShrink: 0 }}>({files.length})</span>
                     </div>
+                    {shareStatus && <FolderShareMark states={files.map(f => shareStatus(f.path)).filter(Boolean)} />}
                     <ChevronDown
                       size={13}
                       style={{
@@ -324,6 +350,7 @@ export default function LocalConfigEditor({ target } = {}) {
                                 {file.name}
                               </span>
                             </div>
+                            {shareStatus && <FileShareMark state={shareStatus(file.path)} />}
                             {isSelected && <ChevronRight size={14} style={{ flexShrink: 0 }} />}
                           </button>
                         );
@@ -406,6 +433,9 @@ export default function LocalConfigEditor({ target } = {}) {
 
           {/* Modus-Umschalter & Speicher-Button */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            {/* Modpack: diese Datei teilen / immer überschreiben, während man sieht, was drinsteht */}
+            {target === 'test' && selectedFile && <ConfigShareToggles key={selectedFile.path} path={selectedFile.path} />}
+
             {/* Umschalter: Visuell / Quelltext */}
             <div
               style={{
@@ -548,5 +578,36 @@ export default function LocalConfigEditor({ target } = {}) {
       </div>
     </div>
     </div>
+  );
+}
+
+// Zeichen in der Dateiliste: grün = wird geteilt, orange = wird immer überschrieben, grauer Kreis = nicht geteilt
+function FileShareMark({ state }) {
+  if (!state) return null;
+  const [Icon, color, label] = state.forced
+    ? [Repeat, '#f59e0b', 'Wird geteilt und bei jedem Start überschrieben']
+    : state.shared ? [Share2, '#10b981', 'Wird geteilt'] : [Circle, 'var(--text-muted)', 'Wird nicht geteilt'];
+  return (
+    <span className="lce-share-mark" style={{ color, opacity: state.shared ? 1 : 0.45 }} title={label} aria-label={label}>
+      <Icon size={13} />
+    </span>
+  );
+}
+
+// Ordner: Haken = alles geteilt, gestrichelt mit Zahl = nur ein Teil, grauer Kreis = nichts
+function FolderShareMark({ states }) {
+  if (!states.length) return null;
+  const shared = states.filter(s => s.shared).length;
+  const forced = states.filter(s => s.forced).length;
+  const all = shared === states.length;
+  const [Icon, color, label] = all
+    ? [CircleCheck, '#10b981', `Alle ${states.length} werden geteilt`]
+    : shared ? [CircleDashed, '#f59e0b', `${shared} von ${states.length} werden geteilt`] : [Circle, 'var(--text-muted)', 'Nichts davon wird geteilt'];
+  return (
+    <span className="lce-share-mark folder" style={{ color, opacity: shared ? 1 : 0.5 }} title={forced ? `${label}, ${forced} davon immer überschrieben` : label} aria-label={label}>
+      {forced > 0 && <Repeat size={12} style={{ color: '#f59e0b' }} />}
+      {!all && shared > 0 && <span>{shared}/{states.length}</span>}
+      <Icon size={14} />
+    </span>
   );
 }

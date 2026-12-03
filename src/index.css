@@ -3429,13 +3429,15 @@ textarea:focus,
 }
 
 .config-file-item.selected {
-  background: rgba(234, 88, 12, 0.14) !important;
+  background: var(--color-primary-soft) !important;
+  box-shadow: inset 0 0 0 1px var(--color-primary-border, var(--color-primary));
   color: var(--color-primary) !important;
   font-weight: 700;
 }
 
 .config-file-item.selected:hover {
-  background: rgba(234, 88, 12, 0.2) !important;
+  background: var(--color-primary-soft) !important;
+  filter: brightness(1.15);
 }
 /* ==========================================================================
    WINTER SCHNEEKAPPEN & FROST-AKZENTE
@@ -5194,3 +5196,33 @@ html.tv-osk-open .tv-hints {
   .shots-meta { padding: 6px 8px 8px; }
   .shots-date { font-size: 11.5px; }
 }
+
+/* Configs aufräumen */
+.cleanup-overlay { position: fixed; inset: 0; z-index: 999000; background: rgba(4, 8, 16, 0.65); display: flex; align-items: center; justify-content: center; padding: 16px; }
+.cleanup-box { width: 480px; max-width: 100%; max-height: min(640px, 100%); display: flex; flex-direction: column; gap: 10px; padding: 16px; border-radius: 22px; background: var(--bg-card); border: 1px solid var(--border-card); box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45); color: var(--text-main); backdrop-filter: blur(18px); }
+.cleanup-head { display: flex; align-items: center; gap: 8px; }
+.cleanup-head h3 { margin: 0; font-size: 16px; flex: 1; }
+.cleanup-head > svg { color: var(--color-primary); }
+.cleanup-box p { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--text-muted); }
+.cleanup-state { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 28px 12px; text-align: center; font-size: 13px; color: var(--text-muted); }
+.cleanup-list { overflow-y: auto; min-height: 0; display: flex; flex-direction: column; gap: 4px; }
+.cleanup-item { display: flex; align-items: center; gap: 9px; padding: 8px 11px; border-radius: 12px; border: 1px solid var(--border-card); background: var(--bg-well); font-size: 13px; cursor: pointer; flex-shrink: 0; }
+.cleanup-item.all { border-style: dashed; font-weight: 700; }
+.cleanup-item.picked { border-color: rgba(239, 68, 68, 0.55); background: rgba(239, 68, 68, 0.1); }
+.cleanup-item span { min-width: 0; word-break: break-all; }
+.cleanup-item svg { flex-shrink: 0; color: var(--text-muted); }
+.cleanup-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.cleanup-delete { background: #dc2626 !important; box-shadow: none !important; }
+.cleanup-delete:disabled { opacity: 0.5; }
+.cleanup-actions button { white-space: nowrap; }
+
+.lce-share-mark { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; margin-left: auto; font-size: 10.5px; font-weight: 700; letter-spacing: 0; }
+.lce-share-mark.folder { margin-right: 6px; }
+
+/* Ordnerzeile: der Name kürzt sich, die Zeichen daneben bleiben frei */
+.config-category-header > div { flex: 1 1 0 !important; min-width: 0 !important; overflow: hidden !important; }
+.config-category-header { gap: 6px; }
+.config-file-item > div { flex: 1 1 0 !important; min-width: 0 !important; overflow: hidden !important; }
+.config-file-item { gap: 6px; }
+.lce-list .config-category-header > div span, .lce-list .config-file-item > div span { overflow: hidden !important; text-overflow: ellipsis; min-width: 0; }
+.lce-list .config-category-header > div span:last-child { overflow: visible !important; }

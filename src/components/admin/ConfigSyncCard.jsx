@@ -1,20 +1,50 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Sliders, Search, RefreshCw, FileText, AlertCircle, UploadCloud } from 'lucide-react';
+import { Sliders, Search, RefreshCw, FileText, AlertCircle, UploadCloud, Share2, Repeat } from 'lucide-react';
 import { appConfirm, appAlert } from '../../utils/appDialog';
 
-const STORAGE_KEY = 'dp_launcher_config_sync_selection';
-const DEFAULT_SELECTION = ['wover/client.json'];
+const STORAGE_KEY = 'dp_launcher_config_sync_selection'; // zuletzt gültige Auswahl
+const CHOICE_KEY = 'dp_launcher_config_sync_choices'; // vom Admin selbst an- oder ausgeschaltet: { Pfad: true/false }
 
-// Auswahl der Config-Dateien, die beim Veröffentlichen an alle Spieler gehen (bleibt zwischen Neustarts erhalten)
-export function getSyncedConfigFiles() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw === null) return DEFAULT_SELECTION;
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : DEFAULT_SELECTION;
-  } catch {
-    return DEFAULT_SELECTION;
+function readJson(key) {
+  try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
+}
+function writeJson(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch {}
+}
+
+// Karte und Schalter in der geöffneten Config zeigen denselben Stand
+const CHANGE_EVENT = 'dp-config-share-changed';
+const announce = () => queueMicrotask(() => window.dispatchEvent(new Event(CHANGE_EVENT)));
+
+// Jede Config wird geteilt, auch jede neue. Von selbst aus bleiben nur private Einstellungen
+// (Tasten, Grafik) und Dateien mit Zugangsdaten. Was der Admin umschaltet, bleibt so.
+const sharedByDefault = (cfg) => !cfg.isPersonal && !cfg.hasSecret;
+
+function selectionFor(configs) {
+  let choices = readJson(CHOICE_KEY);
+  if (!choices) {
+    // Übernahme der bisherigen Auswahl: was damals nicht angehakt war, bleibt aus
+    const old = readJson(STORAGE_KEY);
+    choices = {};
+    // Dateien mit Zugangsdaten müssen neu angehakt werden
+    if (Array.isArray(old)) configs.filter(c => !c.hasSecret).forEach(c => { choices[c.relPath] = old.includes(c.relPath); });
+    writeJson(CHOICE_KEY, choices);
   }
+  return configs.filter(c => choices[c.relPath] ?? sharedByDefault(c)).map(c => c.relPath);
+}
+
+// Aktuelle Auswahl für das Veröffentlichen: liest die Configs neu ein, damit neue dabei sind
+export async function resolveSyncedConfigFiles() {
+  const res = await window.electronAPI?.getAvailableModpackConfigs?.();
+  if (!res?.success || !Array.isArray(res.configs)) throw new Error(res?.error || 'Die Configs konnten nicht gelesen werden.');
+  const selected = selectionFor(res.configs);
+  writeJson(STORAGE_KEY, selected);
+  return selected;
+}
+
+export function getSyncedConfigFiles() {
+  const list = readJson(STORAGE_KEY);
+  return Array.isArray(list) ? list : [];
 }
 
 const FORCE_KEY = 'dp_launcher_config_force_selection';
@@ -30,15 +60,97 @@ export function getForcedConfigFiles() {
 }
 
 function saveForcedConfigFiles(list) {
-  try {
-    localStorage.setItem(FORCE_KEY, JSON.stringify(list));
-  } catch {}
+  writeJson(FORCE_KEY, list);
+  announce();
 }
 
-function saveSyncedConfigFiles(list) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
-  } catch {}
+const relOf = (path) => { const p = String(path || ''); return p.startsWith('config/') ? p.slice(7) : p; };
+
+// Teilbare Configs samt Stand, bleibt mit Karte und Schaltern gleich. enabled=false: nichts laden.
+function useShareList(enabled, reloadKey) {
+  const [configs, setConfigs] = useState(null);
+  const [, setTick] = useState(0);
+
+  useEffect(() => {
+    if (!enabled) return undefined;
+    let alive = true;
+    window.electronAPI?.getAvailableModpackConfigs?.().then(res => {
+      if (!alive || !res?.success) return;
+      writeJson(STORAGE_KEY, selectionFor(res.configs));
+      setConfigs(res.configs);
+      announce();
+    }).catch(() => {});
+    const refresh = () => setTick(t => t + 1);
+    window.addEventListener(CHANGE_EVENT, refresh);
+    return () => { alive = false; window.removeEventListener(CHANGE_EVENT, refresh); };
+  }, [enabled, reloadKey]);
+
+  return configs;
+}
+
+// Für die Dateiliste: Stand je Datei. null = lässt sich nicht teilen.
+export function useConfigShareStatus(enabled, reloadKey) {
+  const configs = useShareList(enabled, reloadKey);
+  if (!enabled || !configs) return null;
+  const shareable = new Set(configs.map(c => c.relPath));
+  const selected = new Set(getSyncedConfigFiles());
+  const forced = new Set(getForcedConfigFiles());
+  return (path) => {
+    const rel = relOf(path);
+    if (!shareable.has(rel)) return null;
+    return { shared: selected.has(rel), forced: selected.has(rel) && forced.has(rel) };
+  };
+}
+
+// Zwei Schalter für die gerade geöffnete Config der Testinstanz: teilen und immer überschreiben.
+// path: Pfad wie im Editor ("config/iris.properties", "options.txt")
+export function ConfigShareToggles({ path }) {
+  const rel = relOf(path);
+  const configs = useShareList(true, rel);
+  const cfg = configs?.find(c => c.relPath === rel);
+  if (!cfg) return null; // diese Datei lässt sich nicht teilen
+  const shared = getSyncedConfigFiles().includes(rel);
+  const forced = shared && getForcedConfigFiles().includes(rel);
+
+  const apply = (nextShared, nextForced) => {
+    const choices = readJson(CHOICE_KEY) || {};
+    choices[rel] = nextShared;
+    writeJson(CHOICE_KEY, choices);
+    const selected = getSyncedConfigFiles().filter(p => p !== rel);
+    writeJson(STORAGE_KEY, nextShared ? [...selected, rel] : selected);
+    const others = getForcedConfigFiles().filter(p => p !== rel);
+    saveForcedConfigFiles(nextShared && nextForced ? [...others, rel] : others);
+    announce();
+  };
+
+  const turnOn = async (alsoForce) => {
+    if (cfg.hasSecret && !shared) {
+      const ok = await appConfirm('In dieser Datei steht ein Passwort oder Token. Geteilte Configs liegen öffentlich lesbar im GitHub-Repository. Trotzdem teilen?', { title: 'Datei mit Zugangsdaten', confirmLabel: 'Trotzdem teilen', cancelLabel: 'Abbrechen', danger: true });
+      if (!ok) return;
+    }
+    apply(true, alsoForce);
+  };
+
+  const style = (on, color) => ({
+    display: 'inline-flex', alignItems: 'center', gap: '5px', padding: '6px 11px', borderRadius: '999px', fontSize: '12px', fontWeight: on ? 700 : 500,
+    fontFamily: 'inherit', cursor: 'pointer', border: `1px solid ${on ? color : 'var(--border-card)'}`,
+    background: on ? `color-mix(in srgb, ${color} 18%, transparent)` : 'transparent', color: on ? color : 'var(--text-muted)'
+  });
+
+  return (
+    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+      <button type="button" aria-pressed={shared} style={style(shared, '#10b981')} onClick={() => (shared ? apply(false, false) : turnOn(false))}
+        title={shared ? 'Wird beim Hochladen oder Veröffentlichen ins Modpack übernommen. Klicken zum Ausschalten.' : 'Wird nicht an Spieler geteilt. Klicken zum Teilen.'}>
+        <Share2 size={12} />
+        <span>{shared ? 'Wird geteilt' : 'Nicht geteilt'}</span>
+      </button>
+      <button type="button" aria-pressed={forced} style={style(forced, '#f59e0b')} onClick={() => (forced ? apply(true, false) : turnOn(true))}
+        title={forced ? 'Wird bei den Spielern bei jedem Start überschrieben. Klicken: nur beim ersten Start.' : 'Gilt bei den Spielern nur beim ersten Start. Klicken: bei jedem Start überschreiben.'}>
+        <Repeat size={12} />
+        <span>Immer überschreiben</span>
+      </button>
+    </div>
+  );
 }
 
 export default function ConfigSyncCard() {
@@ -50,13 +162,27 @@ export default function ConfigSyncCard() {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState(null);
 
+  // Nur was sich ändert, wird als eigene Wahl gemerkt, alles andere folgt weiter der Vorgabe
   const setSelectedConfigs = (updater) => {
     setSelectedConfigsState(prev => {
       const next = typeof updater === 'function' ? updater(prev) : updater;
-      saveSyncedConfigFiles(next);
+      const choices = readJson(CHOICE_KEY) || {};
+      availableConfigs.forEach(c => {
+        const on = next.includes(c.relPath);
+        if (on !== prev.includes(c.relPath)) choices[c.relPath] = on;
+      });
+      writeJson(CHOICE_KEY, choices);
+      writeJson(STORAGE_KEY, next);
+      announce();
       return next;
     });
   };
+
+  useEffect(() => {
+    const refresh = () => { setSelectedConfigsState(getSyncedConfigFiles()); setForcedConfigs(getForcedConfigFiles()); };
+    window.addEventListener(CHANGE_EVENT, refresh);
+    return () => window.removeEventListener(CHANGE_EVENT, refresh);
+  }, []);
 
   const [isUploading, setIsUploading] = useState(false);
   const handleUpload = async () => {
@@ -118,6 +244,9 @@ export default function ConfigSyncCard() {
         const res = await window.electronAPI.getAvailableModpackConfigs();
         if (res?.success && Array.isArray(res.configs)) {
           setAvailableConfigs(res.configs);
+          const selected = selectionFor(res.configs);
+          writeJson(STORAGE_KEY, selected);
+          setSelectedConfigsState(selected);
         } else if (res?.error) {
           setError(res.error);
         }
@@ -180,7 +309,7 @@ export default function ConfigSyncCard() {
       </div>
 
       <p style={{ fontSize: '12.5px', color: 'var(--text-muted)', margin: '6px 0 0 0', lineHeight: 1.4 }}>
-        Standardmäßig werden <b>keine</b> privaten Einstellungen oder Tastenbelegungen an Spieler übertragen. Beim Veröffentlichen werden nur die hier angehakten Mod-Configs geteilt. Sie gelten bei den Spielern <b>nur beim ersten Start</b>, danach gehören sie dem Spieler. Mit „Immer überschreiben“ wird eine einzelne Datei bei jedem Start wieder auf deinen Stand gesetzt.
+        Alle Mod-Configs werden geteilt, auch neue. Ausschalten kannst du sie unter „Auswahl anpassen“. Private Einstellungen (Tasten, Grafik) und Dateien mit Passwörtern oder Tokens bleiben aus, bis du sie selbst anhakst. Sie gelten bei den Spielern <b>nur beim ersten Start</b>, danach gehören sie dem Spieler. Mit „Immer überschreiben“ wird eine einzelne Datei bei jedem Start wieder auf deinen Stand gesetzt.
       </p>
 
       {expanded && (
@@ -293,6 +422,9 @@ export default function ConfigSyncCard() {
                       )}
                       {cfg.isRecommended && cfg.category !== 'shader' && (
                         <span className="badge badge-success" style={{ fontSize: '10px', padding: '1px 6px' }}>Empfohlen (BetterX Fix)</span>
+                      )}
+                      {cfg.hasSecret && (
+                        <span className="badge" style={{ fontSize: '10px', padding: '1px 6px', color: '#ef4444' }} title="Enthält ein Passwort, Token o. Ä. Nur teilen, wenn das öffentlich sein darf.">Zugangsdaten</span>
                       )}
                       {cfg.isPersonal && (
                         <span className="badge" style={{ fontSize: '10px', padding: '1px 6px', opacity: 0.7 }}>Privat</span>

@@ -111,6 +111,23 @@ export function createRemoteApi() {
   const on = (name) => (callback) => bus(name).on(callback);
   const pcOnly = async () => ({ success: false, canceled: true, error: 'Das geht nur am PC (Dateiauswahl).' });
 
+  // Dateiauswahl des Handys für .jar-Dateien (null = abgebrochen)
+  const pickJar = () => new Promise((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.jar,application/java-archive';
+    input.onchange = () => resolve(input.files?.[0] || null);
+    input.oncancel = () => resolve(null);
+    input.click();
+  });
+  const readJar = (file) => new Promise((resolve, reject) => {
+    if (file.size > 90 * 1024 * 1024) return reject(new Error('Die Datei ist größer als 90 MB.'));
+    const reader = new FileReader();
+    reader.onload = () => resolve({ fileName: file.name, data: String(reader.result).split(',')[1] || '' });
+    reader.onerror = () => reject(new Error('Die Datei konnte nicht gelesen werden.'));
+    reader.readAsDataURL(file);
+  });
+
   const companion = {
     get connection() { return connection; },
     get pcName() { return pcName; },
@@ -203,7 +220,10 @@ export function createRemoteApi() {
 
     // Server-Panel
     bisectApi: (options) => invoke('bisect-api', options),
-    bisectUploadMod: (options) => invoke('bisect-upload-mod', options),
+    async bisectUploadMod({ filePath, serverId } = {}) {
+      if (!filePath?.phoneFile) return { success: false, error: 'Bitte wähle die Datei erneut.' };
+      return invoke('bisect-upload-mod-data', { ...(await readJar(filePath.phoneFile)), serverId });
+    },
     bisectInstallModrinthMod: (options) => invoke('bisect-install-modrinth-mod', options),
     bisectGetAllocations: (options) => invoke('bisect-get-allocations', options),
     bisectEnableKokotoWebChat: (options) => invoke('bisect-enable-kokoto-webchat', options),
@@ -258,14 +278,29 @@ export function createRemoteApi() {
     },
     deleteScreenshots: (ids) => invoke('screenshots-delete', ids),
     onScreenshotsChanged: on('screenshots-changed'),
+    scanOrphanConfigs: (target) => invoke('config-orphans-scan', target),
+    deleteOrphanConfigs: (names, target) => invoke('config-orphans-delete', { names, target }),
+    scanServerOrphanConfigs: (payload) => invoke('config-orphans-server', payload),
     aiGetConfig: () => invoke('ai-get-config'),
     aiListModels: () => invoke('ai-list-models'),
     aiConfigAssist: (payload) => invoke('ai-config-assist', payload),
     onAiProgress: on('ai-progress'),
 
     // Dateiauswahl und Ordner öffnen gibt es nur am PC (der Dialog würde dort aufgehen, nicht am Handy)
-    selectModFile: pcOnly,
-    pickCustomMod: pcOnly,
+    // Mod-Dateien wählt man am Handy selbst aus, der Inhalt geht an den PC
+    async selectModFile() {
+      const file = await pickJar();
+      return file ? { phoneFile: file } : null;
+    },
+    async pickCustomMod() {
+      const file = await pickJar();
+      if (!file) return { success: false, canceled: true };
+      try {
+        return await invoke('custom-mod-upload', await readJar(file));
+      } catch (err) {
+        return { success: false, error: err.message };
+      }
+    },
     pickServerBanner: pcOnly,
     exportServer: pcOnly,
     openTestInstanceDir: pcOnly,

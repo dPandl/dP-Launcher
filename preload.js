@@ -223,6 +223,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('screenshots-changed', listener);
     return () => ipcRenderer.removeListener('screenshots-changed', listener);
   },
+  scanOrphanConfigs: (target) => ipcRenderer.invoke('config-orphans-scan', target),
+  deleteOrphanConfigs: (names, target) => ipcRenderer.invoke('config-orphans-delete', { names, target }),
+  scanServerOrphanConfigs: (payload) => ipcRenderer.invoke('config-orphans-server', payload),
   aiGetConfig: () => ipcRenderer.invoke('ai-get-config'),
   aiSaveConfig: (config) => ipcRenderer.invoke('ai-save-config', config),
   aiListModels: () => ipcRenderer.invoke('ai-list-models'),

@@ -245,6 +245,9 @@ export function createMockApi() {
     onServerConsoleStatus: on('server-console-status'),
     onAdminServerChanged: on('admin-server-changed'),
     onModpackDraftUpdated: on('modpack-draft-updated'),
+    getAvailableModpackConfigs: async () => ({ success: true, configs: Object.keys(configStore).map(p => ({ relPath: p.replace(/^config\//, ''), name: p.split('/').pop(), size: 1000, isPersonal: p.includes('sodium'), hasSecret: false, isRecommended: false, category: 'config' })) }),
+    scanOrphanConfigs: async () => { await wait(900); return { success: true, orphans: [{ name: 'litematica', isDir: true }, { name: 'malilib.json', isDir: false }, { name: 'smoothboot.json', isDir: false }] }; },
+    deleteOrphanConfigs: async (names) => ({ success: true, deleted: names.length }),
     // Screenshots (Demo): Farbverläufe als Bilder, verteilt auf Server und Instanz
     async listScreenshots() {
       await wait(150);

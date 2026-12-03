@@ -7,6 +7,8 @@ import {
 import { BisectService } from '../../services/bisectService';
 import { appConfirm, appAlert } from '../../utils/appDialog';
 import ConfigVisualEditor from '../common/ConfigVisualEditor';
+import ConfigCleanupDialog from '../common/ConfigCleanupDialog';
+import { BrushCleaning } from 'lucide-react';
 import { useConfigFocus } from '../../utils/configFocus';
 
 // Zuletzt geladene Dateilisten, damit beim erneuten Öffnen sofort etwas da ist
@@ -33,6 +35,29 @@ export default function ServerConfigEditor({
   const [editorMode, setEditorMode] = useState('visual'); // 'visual' | 'code'
   const [commandFeedback, setCommandFeedback] = useState(null);
   const [expandedCategories, setExpandedCategories] = useState({});
+  const [cleaning, setCleaning] = useState(false);
+
+  const scanServer = async () => {
+    const serverId = selectedServer.attributes.identifier;
+    const [configs, mods] = await Promise.all([
+      BisectService.listFiles(serverId, '/config', bisectConfig),
+      BisectService.listFiles(serverId, '/mods', bisectConfig)
+    ]);
+    return window.electronAPI.scanServerOrphanConfigs({
+      entries: configs.map(f => ({ name: f.name, isDir: Boolean(f.mode && f.mode.startsWith('d')) })),
+      modFiles: mods.map(f => f.name).filter(n => /\.jar(\.disabled)?$/i.test(n))
+    });
+  };
+
+  // Auf dem Server gibt es keinen Papierkorb: Ausgewähltes wird nach config-entfernt/ verschoben
+  const removeOnServer = async (items) => {
+    const serverId = selectedServer.attributes.identifier;
+    const call = (method, action, body) => window.electronAPI.bisectApi({ method, endpoint: `/api/client/servers/${serverId}/files/${action}`, body });
+    await call('POST', 'create-folder', { root: '/', name: 'config-entfernt' }); // gibt es ihn schon, ist das egal
+    const stamp = Date.now();
+    const res = await call('PUT', 'rename', { root: '/', files: items.map(i => ({ from: `config/${i.name}`, to: `config-entfernt/${stamp}-${i.name}` })) });
+    return res?.success ? { success: true, deleted: items.length } : { success: false, error: res?.error || 'Der Server hat das Verschieben abgelehnt.' };
+  };
   // Vom KI-Assistenten gezeigte Einstellung: { file, id, value, reason }
   const [aiFocus, setAiFocus] = useState(null);
   const focusOpened = useRef(false);
@@ -259,7 +284,25 @@ export default function ServerConfigEditor({
             </button>
           </div>
 
-          {/* Dateibaum (separat scrollbar) */}
+          {window.electronAPI?.scanServerOrphanConfigs && selectedServer && isConnected && (
+          <div style={{ padding: '8px 12px 0', flexShrink: 0 }}>
+            <button type="button" className="btn-secondary" onClick={() => setCleaning(true)} style={{ width: '100%', justifyContent: 'center', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', padding: '6px 10px' }}>
+              <BrushCleaning size={13} />
+              <span>Aufräumen</span>
+            </button>
+          </div>
+        )}
+        {cleaning && (
+          <ConfigCleanupDialog
+            scan={scanServer}
+            remove={removeOnServer}
+            deleteHint="Auf dem Server wird Ausgewähltes in den Ordner config-entfernt verschoben."
+            onClose={() => setCleaning(false)}
+            onDone={() => { configListCache.delete(selectedServer.attributes.identifier); setSelectedFile(null); setFileContent(''); setInitialContent(''); loadFileList(); }}
+          />
+        )}
+
+        {/* Dateibaum (separat scrollbar) */}
           <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '8px' }}>
             {isLoadingList ? (
               <div style={{ textAlign: 'center', padding: '30px', color: 'var(--text-muted)', fontSize: '13px' }}>

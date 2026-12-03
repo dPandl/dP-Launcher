@@ -7,7 +7,7 @@ import { diffManifests } from '../../services/modpackService';
 import { bumpVersion, getManifestMods, isValidCustomVersion } from '../../../modpackUtils.js';
 import { appConfirm, appAlert } from '../../utils/appDialog';
 import { getLogLineColor } from '../../utils/logFormatter';
-import { getSyncedConfigFiles, getForcedConfigFiles } from './ConfigSyncCard';
+import { getSyncedConfigFiles, getForcedConfigFiles, resolveSyncedConfigFiles } from './ConfigSyncCard';
 
 function Step({ icon: Icon, title, children }) {
   return (
@@ -83,7 +83,8 @@ export default function ModpackPipeline({ draft, published, settings, onPublishe
   const [configChanges, setConfigChanges] = useState([]);
   const refreshConfigChanges = async () => {
     try {
-      const res = await window.electronAPI?.getConfigChanges?.({ selected: getSyncedConfigFiles(), forced: getForcedConfigFiles() });
+      const selected = await resolveSyncedConfigFiles().catch(() => getSyncedConfigFiles());
+      const res = await window.electronAPI?.getConfigChanges?.({ selected, forced: getForcedConfigFiles() });
       setConfigChanges(res?.success ? res.changes : []);
     } catch {
       setConfigChanges([]);
@@ -296,12 +297,13 @@ export default function ModpackPipeline({ draft, published, settings, onPublishe
     if (!sure) return;
     setIsPublishing(true);
     setPublishResult(null);
+    const selectedConfigFiles = await resolveSyncedConfigFiles().catch(() => getSyncedConfigFiles());
     const res = await window.electronAPI.publishModpack({
       bumpType,
       customVersion: isCustom ? customVersion.trim() : '',
       changelog,
       title: changelogTitle,
-      selectedConfigFiles: getSyncedConfigFiles(),
+      selectedConfigFiles,
       forcedConfigFiles: getForcedConfigFiles()
     });
     setIsPublishing(false);
