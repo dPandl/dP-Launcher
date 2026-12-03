@@ -36,7 +36,9 @@ export default function ModsManagerView({ manifest, settings, initialInstanceId 
       ? `instance:${initialInstanceId}`
       : `server:${settings?.activeServerId || ''}`
   ));
-  const [targetReady, setTargetReady] = useState(!window.electronAPI);
+  // Bereit erst, wenn der Hauptprozess genau dieses Ziel bearbeitet
+  const [readyKey, setReadyKey] = useState(null);
+  const targetReady = !window.electronAPI || readyKey === targetKey;
   const targetInstance = targetKey.startsWith('instance:') ? instances.find(i => i.id === targetKey.slice(9)) : null;
 
   // Beim Verlassen der Seite wieder den aktiven Server bearbeiten, damit Abgleich und Start nicht verwechselt werden
@@ -45,7 +47,7 @@ export default function ModsManagerView({ manifest, settings, initialInstanceId 
   useEffect(() => {
     if (!window.electronAPI?.setModsTarget) return undefined;
     let cancelled = false;
-    setTargetReady(false);
+    setReadyKey(null);
     (async () => {
       if (targetKey.startsWith('instance:')) {
         await window.electronAPI.setModsTarget({ kind: 'instance', id: targetKey.slice(9) });
@@ -54,7 +56,7 @@ export default function ModsManagerView({ manifest, settings, initialInstanceId 
         const serverId = targetKey.slice(7);
         if (serverId && serverId !== settings?.activeServerId) await window.electronAPI.setActiveServer(serverId);
       }
-      if (!cancelled) setTargetReady(true);
+      if (!cancelled) setReadyKey(targetKey);
     })();
     return () => { cancelled = true; };
   }, [targetKey]);
@@ -77,7 +79,7 @@ export default function ModsManagerView({ manifest, settings, initialInstanceId 
   const [mainTab, setMainTab] = useState(initialTab); // 'installed' | 'store'
   const [category, setCategory] = useState('mods'); // 'mods' | 'shaderpacks' | 'resourcepacks' | 'configs'
   // KI-Assistent zeigt eine eigene Config: Installiert > Configs
-  useConfigFocus(() => { setMainTab('installed'); setCategory('configs'); }, (focus) => focus.target === 'player');
+  useConfigFocus((focus) => { if (focus.ownerKey) setTargetKey(focus.ownerKey); setMainTab('installed'); setCategory('configs'); }, (focus) => focus.target === 'player');
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(false);
   const [updates, setUpdates] = useState({}); // filename -> { currentVersion, latestVersion, latestVersionId }
@@ -343,7 +345,7 @@ export default function ModsManagerView({ manifest, settings, initialInstanceId 
             targetReady && <ControlsView key={targetKey} />
           ) : category === 'configs' ? (
             <div style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
-              <LocalConfigEditor />
+              {targetReady && <LocalConfigEditor key={targetKey} ownerKey={targetKey} />}
             </div>
           ) : (
             <>

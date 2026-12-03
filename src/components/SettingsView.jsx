@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { SEASONS, applySeasonTheme } from '../services/seasonManager';
 import ThemeStudio from './common/ThemeStudio';
+import AiSettingsCard from './common/AiSettingsCard';
 import Fab from './common/Fab';
 import WindowFields, { JvmArgsField } from './common/WindowFields';
 import useSystemMemory from './common/useSystemMemory';
@@ -781,6 +782,15 @@ export default function SettingsView({ settings, setSettings, onReloadManifest }
           </div>
         </div>
       )}
+
+      <AiSettingsCard
+        enabled={formData.aiButton !== false}
+        onToggle={async (aiButton) => {
+          setFormData(prev => ({ ...prev, aiButton }));
+          setSettings?.(prev => ({ ...prev, aiButton }));
+          await window.electronAPI?.saveSettings({ aiButton });
+        }}
+      />
 
       {/* Server-Administration & BisectHosting */}
       <div className="glass-card">

@@ -30,6 +30,7 @@ import TvCursor from './components/common/TvCursor';
 import SteamModal from './components/common/SteamModal';
 import CompanionModal from './components/common/CompanionModal';
 import AiAssistant from './components/common/AiAssistant';
+import { aiOwners, useHasAiKey } from './utils/aiOwners';
 import TvKeyboard from './components/common/TvKeyboard';
 import { startTvNavigation, startTvToggleWatcher, setTvZoom } from './utils/tvNavigation';
 import ServerImportModal from './components/ServerImportModal';
@@ -95,6 +96,7 @@ export default function App() {
   const contentAreaRef = useRef(null);
 
   const isAdmin = Boolean(settings?.enableAdminMode);
+  const hasAiKey = useHasAiKey();
   const manifest = publishedManifest;
 
   const handleTabChange = (nextTab) => {
@@ -632,9 +634,9 @@ export default function App() {
       {showSteamModal && <SteamModal onClose={closeSteamModal} />}
       {showCompanion && <CompanionModal onClose={() => setShowCompanion(false)} />}
 
-      {/* KI-Assistent für Server-Admins (eigener Key, zeigt Configs, ändert nichts) */}
-      {isAdmin && window.electronAPI?.aiConfigAssist && (
-        <AiAssistant onNavigate={(target) => { const tab = target === 'player' ? 'mods' : 'admin'; if (currentTab !== tab) handleTabChange(tab); }} />
+      {/* KI-Assistent (eigener Key, zeigt Configs, ändert nichts). Ohne Key nur im Admin-Modus sichtbar */}
+      {settings?.aiButton !== false && (isAdmin || hasAiKey) && window.electronAPI?.aiConfigAssist && (
+        <AiAssistant hidden={currentTab === 'settings'} onOpenSettings={() => handleTabChange('settings')} isAdmin={isAdmin} owners={aiOwners(settings)} defaultOwner={`server:${settings?.activeServerId || ''}`} onNavigate={(target) => { const tab = target === 'player' ? 'mods' : 'admin'; if (currentTab !== tab) handleTabChange(tab); }} />
       )}
 
       {/* Auto-Update Modal */}

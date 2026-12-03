@@ -277,6 +277,12 @@ Gib bei jedem Vorschlag an, wo er im Mehrspieler wirkt (side):
 - both: muss auf Server und Spieler gleich sein (z. B. Inhalte, die beide Seiten kennen müssen).
 Ist eine Datei nur für den Server (Name enthält "server" oder "common" und es geht um Spielregeln), ist es server.`;
 
+// Zusatz, wenn nicht der Server-Admin fragt
+const AUDIENCE = {
+  player: '\n\nEs fragt ein Spieler, nicht der Admin. Er kann nur seine eigenen Dateien ändern. Wirkt etwas nur auf dem Server, sag ihm das (side server).',
+  instance: '\n\nEs fragt ein Spieler zu seiner eigenen Instanz, nicht der Admin eines Servers. Im Einzelspieler wirken alle diese Dateien.'
+};
+
 export function historyContents(messages, redact) {
   return (messages || []).slice(-10).map(m => ({
     role: m.role === 'assistant' ? 'model' : 'user',
@@ -285,7 +291,8 @@ export function historyContents(messages, redact) {
 }
 
 // files: [{ path, name }], readFile(path) -> Text
-export async function configAssist({ apiKey, model, quickModel, fallbackModels = [], messages, files, readFile, secrets, onProgress = () => {} }) {
+export async function configAssist({ apiKey, model, quickModel, fallbackModels = [], messages, files, readFile, secrets, audience = 'admin', onProgress = () => {} }) {
+  const system = `${SYSTEM}${AUDIENCE[audience] || ''}`;
   if (!apiKey) throw new Error('Es ist noch kein API-Key eingetragen.');
   const redact = redactor(secrets);
   const question = messages?.[messages.length - 1]?.text || '';
@@ -311,7 +318,7 @@ export async function configAssist({ apiKey, model, quickModel, fallbackModels =
   // Schritt 1 mit dem schnellen Modell, bei Problemen weiter mit den anderen
   const quickModels = quickModel && quickModel !== model ? [quickModel, ...models] : models;
   const first = await generateWithFallback(apiKey, quickModels, {
-    system: SYSTEM,
+    system,
     schema: STEP1_SCHEMA,
     contents: [...history, {
       role: 'user',
@@ -333,7 +340,7 @@ export async function configAssist({ apiKey, model, quickModel, fallbackModels =
 
   onProgress('settings', chosen.map(f => f.path));
   const second = await generateWithFallback(apiKey, models, {
-    system: SYSTEM,
+    system,
     schema: STEP2_SCHEMA,
     contents: [...history, {
       role: 'user',

@@ -1,12 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Sparkles, X, Send, FileWarning, SlidersHorizontal, Settings2, KeyRound, ExternalLink, RefreshCw, LocateFixed, ArrowRight, Trash2, AlertCircle, Eye, EyeOff, Server, Package, User
+  Sparkles, X, Send, FileWarning, SlidersHorizontal, Settings2, KeyRound, RefreshCw, LocateFixed, ArrowRight, Trash2, AlertCircle, Server, Package, User
 } from 'lucide-react';
 import Dropdown from './Dropdown';
 import { prettifyConfigKey } from '../../utils/configParser';
 import { requestConfigFocus } from '../../utils/configFocus';
-
-const KEY_URL = 'https://aistudio.google.com/apikey';
 
 const TARGETS = [
   { id: 'test', label: 'Modpack' },
@@ -27,9 +25,10 @@ const LOG_EXAMPLES = [
 // Wo ein Vorschlag geändert werden muss: Server-Einstellungen auf dem Server (BisectHosting), sonst in den Configs
 // des Modpacks bzw. den eigenen. "both" bekommt beide Wege.
 const SIDE_LABEL = { server: 'Wirkt auf dem Server', client: 'Wirkt bei den Spielern', both: 'Server und Spieler' };
-const placesFor = (s, askTarget) => {
+const placesFor = (s, askTarget, isAdmin) => {
   const local = askTarget === 'player' ? { target: 'player', label: 'Meine Config', Icon: User } : { target: 'test', label: 'Modpack', Icon: Package };
   const server = { target: 'server', label: 'Server', Icon: Server };
+  if (!isAdmin) return [local];
   if (s.side === 'server') return [server];
   if (s.side === 'both') return [server, local];
   return [local];
@@ -41,19 +40,33 @@ const EXAMPLES = [
   'Weniger Partikel, damit es flüssiger läuft'
 ];
 
-// KI-Assistent für Server-Admins: schwebender Knopf unten rechts, kleines Chatfenster.
+// Was unter dem Vorschlag steht: Spieler können nichts am Server ändern, in eigenen Instanzen wirkt alles
+const sideText = (s, ownerKey, isAdmin) => {
+  if (isAdmin) return SIDE_LABEL[s.side] || SIDE_LABEL.client;
+  if (ownerKey?.startsWith('server:') && s.side === 'server') return 'Zählt auf dem Server, ändern kann das nur der Admin';
+  return '';
+};
+
+export const AI_CONFIG_EVENT = 'dp-ai-config';
+
+// KI-Assistent: schwebender Knopf unten rechts, kleines Chatfenster.
 // Er sucht die passende Config-Einstellung und zeigt sie, geändert wird nur von Hand im Config-Editor.
 // onNavigate(target) wechselt zur Config-Seite (Modpack-Entwurf oder Mods > Configs).
-// targets       welche Config-Ziele angeboten werden ('test', 'player')
-// canSetup      Key hier eintragen können (am Handy nicht, der Key bleibt am PC)
+// isAdmin       mit Modpack- und Server-Configs, sonst nur die eigenen
+// owners        eigene Server und Instanzen [{ key, name }], defaultOwner ist vorgewählt
+// onOpenSettings öffnet die App-Einstellungen mit dem Key (am Handy nicht, der Key bleibt am PC)
+// hidden        ausblenden, ohne den Chat zu verlieren
 // closeOnShow   beim Zeigen eines Vorschlags das Fenster schließen (am Handy deckt es sonst das Feld zu)
 // autoShow      den ersten Vorschlag nach der Antwort gleich zeigen (am PC; am Handy tippt man selbst auf die Karte)
 // fitKeyboard   am Handy: Fenster an den sichtbaren Bereich über der Tastatur anpassen
-export default function AiAssistant({ onNavigate, defaultTarget = 'test', targets = ['test', 'player'], canSetup = true, closeOnShow = false, autoShow = true, fitKeyboard = false }) {
+export default function AiAssistant({ onNavigate, isAdmin = false, owners = [], defaultOwner = '', onOpenSettings, hidden = false, closeOnShow = false, autoShow = true, fitKeyboard = false }) {
   const [open, setOpen] = useState(false);
   const [config, setConfig] = useState(null); // { hasKey, model }
-  const [showSetup, setShowSetup] = useState(false);
-  const [target, setTarget] = useState(defaultTarget);
+  const targets = isAdmin ? ['test', 'player'] : ['player'];
+  const [pickedTarget, setTarget] = useState(isAdmin ? 'test' : 'player');
+  const target = targets.includes(pickedTarget) ? pickedTarget : targets[0];
+  const [pickedOwner, setOwner] = useState('');
+  const ownerKey = [pickedOwner, defaultOwner, owners[0]?.key].find(k => owners.some(o => o.key === k)) || '';
   const [mode, setMode] = useState('config');
   const [sources, setSources] = useState(null); // Spielordner mit Log
   const [logKey, setLogKey] = useState('');
@@ -103,6 +116,13 @@ export default function AiAssistant({ onNavigate, defaultTarget = 'test', target
     window.electronAPI?.aiGetConfig?.().then(setConfig).catch(() => setConfig({ hasKey: false }));
   }, [open, config]);
 
+  // Key in den App-Einstellungen geändert
+  useEffect(() => {
+    const reload = (e) => setConfig(prev => (prev && prev.hasKey === e.detail?.hasKey ? prev : null));
+    window.addEventListener(AI_CONFIG_EVENT, reload);
+    return () => window.removeEventListener(AI_CONFIG_EVENT, reload);
+  }, []);
+
   // Beim Öffnen des Log-Bereichs neu lesen, das zuletzt benutzte Spiel ist vorgewählt
   useEffect(() => {
     if (!open || mode !== 'log') return;
@@ -128,13 +148,13 @@ export default function AiAssistant({ onNavigate, defaultTarget = 'test', target
   }, [busy]);
 
   useEffect(() => {
-    if (open && config?.hasKey && !showSetup) inputRef.current?.focus();
-  }, [open, config, showSetup]);
+    if (open && config?.hasKey) inputRef.current?.focus();
+  }, [open, config]);
 
   const showSuggestion = (s, forTarget) => {
     if (closeOnShow) setOpen(false);
     onNavigate?.(forTarget);
-    requestConfigFocus({ target: forTarget, file: s.file, id: s.id, value: s.value, reason: s.reason });
+    requestConfigFocus({ target: forTarget, ownerKey: forTarget === 'player' ? s.ownerKey : undefined, file: s.file, id: s.id, value: s.value, reason: s.reason });
   };
 
   const send = async (text = input) => {
@@ -143,8 +163,9 @@ export default function AiAssistant({ onNavigate, defaultTarget = 'test', target
     if (mode === 'log' && !logKey) return;
     const askTarget = target;
     const askMode = mode;
-    const history = [...messages.filter(m => !m.error && m.mode === askMode && (askMode !== 'log' || m.logKey === logKey)), { role: 'user', text: question }];
-    const tag = { mode: askMode, logKey };
+    const askOwner = askTarget === 'player' ? ownerKey : '';
+    const history = [...messages.filter(m => !m.error && m.mode === askMode && (askMode === 'log' ? m.logKey === logKey : (m.askOwner || '') === askOwner)), { role: 'user', text: question }];
+    const tag = { mode: askMode, logKey, askOwner };
     setMessages(prev => [...prev, { role: 'user', text: question, ...tag }]);
     setInput('');
     setProgress(null);
@@ -157,11 +178,12 @@ export default function AiAssistant({ onNavigate, defaultTarget = 'test', target
         setMessages(prev => [...prev, { role: 'assistant', text: res.reply, culprits: res.culprits, steps: res.steps, evidence: res.evidence, note: `Gelesen: ${res.files.join(', ')}${res.fallback ? `. Das gewählte Modell war überlastet, geantwortet hat ${res.model}.` : ''}`, ...tag }]);
         return;
       }
-      const res = await window.electronAPI.aiConfigAssist({ target: askTarget, messages: payload });
+      const res = await window.electronAPI.aiConfigAssist({ target: askTarget, ownerKey: askOwner, messages: payload });
       if (!res?.success) throw new Error(res?.error || 'Die KI hat nicht geantwortet.');
-      setMessages(prev => [...prev, { role: 'assistant', ...tag, text: res.reply, suggestions: res.suggestions || [], target: askTarget, note: res.fallback ? `Das gewählte Modell war überlastet, geantwortet hat ${res.model}.` : '' }]);
+      const suggestions = (res.suggestions || []).map(s => ({ ...s, ownerKey: askOwner }));
+      setMessages(prev => [...prev, { role: 'assistant', ...tag, text: res.reply, suggestions, target: askTarget, note: res.fallback ? `Das gewählte Modell war überlastet, geantwortet hat ${res.model}.` : '' }]);
       // Den ersten Vorschlag gleich zeigen: Seite öffnen und Feld hervorheben
-      if (autoShow && res.suggestions?.length) showSuggestion(res.suggestions[0], placesFor(res.suggestions[0], askTarget)[0].target);
+      if (autoShow && suggestions.length) showSuggestion(suggestions[0], placesFor(suggestions[0], askTarget, isAdmin)[0].target);
     } catch (err) {
       setMessages(prev => [...prev, { role: 'assistant', text: err.message, error: true, ...tag }]);
     } finally {
@@ -169,9 +191,10 @@ export default function AiAssistant({ onNavigate, defaultTarget = 'test', target
     }
   };
 
-  const needsSetup = config && (!config.hasKey || showSetup);
   const shownTargets = TARGETS.filter(t => targets.includes(t.id));
   const shown = messages.filter(m => m.mode === mode);
+
+  if (hidden) return null;
 
   return (
     <>
@@ -183,11 +206,8 @@ export default function AiAssistant({ onNavigate, defaultTarget = 'test', target
               <span>KI-Assistent</span>
             </div>
             <div style={{ display: 'flex', gap: '4px' }}>
-              {messages.length > 0 && !needsSetup && (
+              {messages.length > 0 && config?.hasKey && (
                 <button type="button" className="ai-icon-btn" onClick={() => setMessages([])} title="Neuer Chat" aria-label="Neuer Chat"><Trash2 size={15} /></button>
-              )}
-              {config?.hasKey && canSetup && (
-                <button type="button" className={`ai-icon-btn ${showSetup ? 'active' : ''}`} onClick={() => setShowSetup(v => !v)} title="KI-Einstellungen" aria-label="KI-Einstellungen"><Settings2 size={15} /></button>
               )}
               <button type="button" className="ai-icon-btn" onClick={() => setOpen(false)} title="Schließen" aria-label="Schließen"><X size={16} /></button>
             </div>
@@ -195,18 +215,23 @@ export default function AiAssistant({ onNavigate, defaultTarget = 'test', target
 
           {!config ? (
             <div className="ai-panel-body ai-center"><RefreshCw size={20} className="spin" /></div>
-          ) : needsSetup && !canSetup ? (
+          ) : !config.hasKey ? (
             <div className="ai-panel-body ai-setup">
               <div className="ai-setup-icon"><KeyRound size={22} /></div>
               <h4>Noch kein API-Key</h4>
-              <p>Trag den Key im Launcher am PC ein: KI-Knopf unten rechts öffnen und den Schritten folgen. Danach kannst du den Assistenten auch hier nutzen.</p>
-              <button type="button" className="btn-secondary ai-wide" onClick={() => setConfig(null)}>
-                <RefreshCw size={14} />
-                <span>Erneut prüfen</span>
-              </button>
+              <p>{onOpenSettings ? 'Trag deinen Key in den Einstellungen im Bereich „KI-Assistent“ ein.' : 'Trag den Key im Launcher am PC ein: Einstellungen, Bereich „KI-Assistent“. Danach kannst du den Assistenten auch hier nutzen.'}</p>
+              {onOpenSettings ? (
+                <button type="button" className="btn-primary ai-wide" onClick={() => { setOpen(false); onOpenSettings(); }}>
+                  <Settings2 size={14} />
+                  <span>Zu den Einstellungen</span>
+                </button>
+              ) : (
+                <button type="button" className="btn-secondary ai-wide" onClick={() => setConfig(null)}>
+                  <RefreshCw size={14} />
+                  <span>Erneut prüfen</span>
+                </button>
+              )}
             </div>
-          ) : needsSetup ? (
-            <AiSetup config={config} onSaved={(next, close) => { setConfig(next); if (close) setShowSetup(false); }} />
           ) : (
             <>
               {logAvailable && (
@@ -235,6 +260,14 @@ export default function AiAssistant({ onNavigate, defaultTarget = 'test', target
                   </button>
                 ))}
               </div>}
+
+              {mode === 'config' && target === 'player' && owners.length > 1 && (
+                <div className="ai-log-source">
+                  <Dropdown value={ownerKey} onChange={(e) => setOwner(e.target.value)} aria-label="Welche Instanz" style={{ width: '100%', height: '34px', fontSize: '12.5px' }}>
+                    {owners.map(o => <option key={o.key} value={o.key}>{o.name}</option>)}
+                  </Dropdown>
+                </div>
+              )}
 
               <div className="ai-panel-body" ref={listRef}>
                 {shown.length === 0 && (mode === 'log' ? (
@@ -284,14 +317,15 @@ export default function AiAssistant({ onNavigate, defaultTarget = 'test', target
                       {m.suggestions?.length > 0 && (
                         <div className="ai-suggestions">
                           {m.suggestions.map((s, j) => {
-                            const places = placesFor(s, m.target);
+                            const places = placesFor(s, m.target, isAdmin);
+                            const side = sideText(s, s.ownerKey, isAdmin);
                             return (
                             <div key={j} role="button" tabIndex={0} className="ai-suggestion" onClick={() => showSuggestion(s, places[0].target)} onKeyDown={(e) => { if (e.key === 'Enter') showSuggestion(s, places[0].target); }} title="In der Config zeigen">
                               <div className="ai-suggestion-head">
                                 <span className="ai-suggestion-name">{prettifyConfigKey(s.key)}</span>
                                 <LocateFixed size={14} />
                               </div>
-                              <div className={`ai-side ai-side-${s.side || 'client'}`}>{SIDE_LABEL[s.side] || SIDE_LABEL.client}</div>
+                              {side && <div className={`ai-side ai-side-${s.side || 'client'}`}>{side}</div>}
                               <div className="ai-suggestion-file">{s.file.replace(/^config\//, '')}</div>
                               <div className="ai-suggestion-value">
                                 <code>{s.current}</code>
@@ -373,94 +407,4 @@ export default function AiAssistant({ onNavigate, defaultTarget = 'test', target
 function assistantText(m) {
   const lines = [...(m.suggestions || []).map(s => `- ${s.file} ${s.id}: ${s.current} -> ${s.value}`), ...(m.steps || []).map(s => `- ${s}`)];
   return [m.text, ...lines].filter(Boolean).join('\n');
-}
-
-function AiSetup({ config, onSaved }) {
-  const [apiKey, setApiKey] = useState('');
-  const [showKey, setShowKey] = useState(false);
-  const [models, setModels] = useState([]);
-  const [model, setModel] = useState(config.model || '');
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState(null);
-
-  // Mit gespeichertem Key: Modelle laden, damit man wechseln kann
-  useEffect(() => {
-    if (!config.hasKey) return;
-    window.electronAPI.aiListModels().then(res => { if (res?.success) { setModels(res.models); setModel(res.model || ''); } });
-  }, [config.hasKey]);
-
-  const save = async (patch, { close = true } = {}) => {
-    setSaving(true);
-    setError(null);
-    try {
-      const res = await window.electronAPI.aiSaveConfig(patch);
-      if (!res?.success) throw new Error(res?.error || 'Speichern fehlgeschlagen');
-      if (res.models) setModels(res.models);
-      if (res.model) setModel(res.model);
-      setApiKey('');
-      onSaved({ hasKey: res.hasKey, model: res.model || '' }, close);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <div className="ai-panel-body ai-setup">
-      <div className="ai-setup-icon"><KeyRound size={22} /></div>
-      <h4>{config.hasKey ? 'KI-Einstellungen' : 'KI-Assistent einrichten'}</h4>
-      <p>
-        Der Assistent nutzt die Gemini-API von Google mit deinem eigenen Key. In Google AI Studio bekommst du einen kostenlos
-        (mit Google-Konto anmelden, "API-Schlüssel erstellen").
-      </p>
-      <button type="button" className="btn-secondary ai-wide" onClick={() => window.electronAPI?.openExternal?.(KEY_URL)}>
-        <ExternalLink size={14} />
-        <span>Google AI Studio öffnen</span>
-      </button>
-
-      <label className="ai-label" htmlFor="ai-key">{config.hasKey ? 'Neuer API-Key (leer lassen = behalten)' : 'API-Key'}</label>
-      <div className="ai-key-row">
-        <input
-          id="ai-key"
-          type={showKey ? 'text' : 'password'}
-          value={apiKey}
-          onChange={(e) => setApiKey(e.target.value)}
-          placeholder={config.hasKey ? '•••••••• gespeichert' : 'AIza...'}
-          autoComplete="off"
-          spellCheck={false}
-        />
-        <button type="button" className="ai-icon-btn" onClick={() => setShowKey(v => !v)} aria-label={showKey ? 'Key verbergen' : 'Key zeigen'}>
-          {showKey ? <EyeOff size={15} /> : <Eye size={15} />}
-        </button>
-      </div>
-
-      {config.hasKey && models.length > 0 && (
-        <>
-          <label className="ai-label">Modell</label>
-          <Dropdown value={model} onChange={(e) => { setModel(e.target.value); save({ model: e.target.value }, { close: false }); }} aria-label="Modell" style={{ width: '100%', height: '34px', fontSize: '12.5px' }}>
-            {models.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
-          </Dropdown>
-        </>
-      )}
-
-      {error && <div className="ai-error"><AlertCircle size={14} /><span>{error}</span></div>}
-
-      <button type="button" className="btn-primary ai-wide" disabled={saving || (!apiKey.trim() && !config.hasKey)} onClick={() => save(apiKey.trim() ? { apiKey: apiKey.trim() } : { model })}>
-        {saving ? <RefreshCw size={14} className="spin" /> : <KeyRound size={14} />}
-        <span>{saving ? 'Wird geprüft ...' : config.hasKey ? 'Speichern' : 'Key prüfen und speichern'}</span>
-      </button>
-      {config.hasKey && (
-        <button type="button" className="btn-secondary ai-wide" style={{ color: '#dc2626' }} disabled={saving} onClick={() => save({ apiKey: '' })}>
-          <Trash2 size={14} />
-          <span>Key entfernen</span>
-        </button>
-      )}
-      <p className="ai-fineprint">
-        Der Key wird verschlüsselt auf diesem PC gespeichert und nur von hier aus an Google geschickt. Mitgeschickt werden je
-        nach Frage Configs, Ausschnitte aus Logs oder Anleitungstexte, aber keine Tokens oder Passwörter. In der Gratis-Stufe darf Google die Anfragen zur
-        Verbesserung seiner Dienste verwenden.
-      </p>
-    </div>
-  );
 }

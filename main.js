@@ -1327,11 +1327,10 @@ function getConfigBaseDir(target) {
   return target === 'test' ? path.join(gameDir, testInstanceSubDir) : getEditInstanceDir();
 }
 
-function safeResolveLocalConfigPath(relPath, target) {
+function safeResolveLocalConfigPath(relPath, target, baseDir = getConfigBaseDir(target)) {
   if (!relPath || typeof relPath !== 'string') throw new Error('Ungültiger Pfad');
   const cleanRel = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
   if (cleanRel.includes('..')) throw new Error('Ungültiger Pfad (Traversal)');
-  const baseDir = getConfigBaseDir(target);
   const resolved = path.resolve(baseDir, cleanRel);
   if (!resolved.startsWith(path.resolve(baseDir))) {
     throw new Error('Zugriff verweigert: Pfad liegt außerhalb des Spielverzeichnisses');
@@ -1339,9 +1338,8 @@ function safeResolveLocalConfigPath(relPath, target) {
   return resolved;
 }
 
-function listLocalConfigFiles(target) {
+function listLocalConfigFiles(target, baseDir = getConfigBaseDir(target)) {
   {
-    const baseDir = getConfigBaseDir(target);
     const configDir = path.join(baseDir, 'config');
     const result = [];
 
@@ -1596,7 +1594,8 @@ ipcMain.handle('keybinds-set', (event, { ownerKey, id, key } = {}) => {
   }
 });
 
-// ─── KI-Assistent (nur Server-Admin, eigener Google-AI-Studio-Key) ──────────
+// ─── KI-Assistent (eigener Google-AI-Studio-Key) ────────────────────────────
+// Spieler: eigene Configs und Logs. Modpack-Configs, Testinstanz und Anleitungen nur im Admin-Modus.
 // Der Key bleibt im Hauptprozess (verschlüsselt, siehe SECRET_PATHS). Die Oberfläche erfährt nur, ob einer da ist.
 // Modellliste pro Key nur einmal abrufen (für die Ausweichmodelle)
 let aiModelCache = { key: '', models: null };
@@ -1628,11 +1627,13 @@ ipcMain.handle('ai-save-config', async (event, { apiKey, model } = {}) => {
     const key = apiKey === undefined ? current.apiKey : String(apiKey).trim();
     if (!key) {
       saveSettings({ aiConfig: { apiKey: '', model: '' } });
+      companionBroadcastSettings();
       return { success: true, hasKey: false, models: [] };
     }
     const models = await listAiModels(key);
     const chosen = model && models.some(m => m.id === model) ? model : (current.model && models.some(m => m.id === current.model) && apiKey === undefined ? current.model : pickDefaultModel(models));
     saveSettings({ aiConfig: { apiKey: key, model: chosen } });
+    companionBroadcastSettings();
     return { success: true, hasKey: true, model: chosen, models };
   } catch (err) {
     return { success: false, error: err.message };
@@ -1662,7 +1663,7 @@ async function aiRequestContext() {
 }
 
 // Spielordner, deren Logs die KI lesen darf (auch die Testinstanz des Modpacks)
-const logOwners = () => [...screenshotOwners(), { key: 'test', name: 'Modpack (Lokal testen)', dir: path.join(gameDir, testInstanceSubDir) }];
+const logOwners = () => [...screenshotOwners(), ...(getSettings().enableAdminMode ? [{ key: 'test', name: 'Modpack (Lokal testen)', dir: path.join(gameDir, testInstanceSubDir) }] : [])];
 
 ipcMain.handle('ai-log-sources', () => {
   try {
@@ -1696,6 +1697,7 @@ ipcMain.handle('ai-log-assist', async (event, { messages, ownerKey } = {}) => {
 
 ipcMain.handle('ai-guide-write', async (event, payload = {}) => {
   try {
+    if (!getSettings().enableAdminMode) throw new Error('Dafür muss der Admin-Modus eingeschaltet sein.');
     const context = await aiRequestContext();
     const text = (v, n) => String(v || '').slice(0, n);
     const result = await guideWrite({
@@ -1713,13 +1715,19 @@ ipcMain.handle('ai-guide-write', async (event, payload = {}) => {
   }
 });
 
-// target 'test': Configs der Testinstanz (Modpack), sonst die Configs des Spielers
-ipcMain.handle('ai-config-assist', async (event, { messages, target } = {}) => {
+// target 'test': Configs der Testinstanz (Modpack), sonst die Configs des Spielers.
+// ownerKey wählt dabei Server oder Instanz, ohne Angabe die auf der Mods-Seite gewählte.
+ipcMain.handle('ai-config-assist', async (event, { messages, target, ownerKey } = {}) => {
   try {
     const { apiKey, model } = getAiConfig();
     const fromPhone = Boolean(phoneContext.getStore());
     const cfgTarget = target === 'test' ? 'test' : undefined;
-    const files = listLocalConfigFiles(cfgTarget).map(f => ({ path: f.path, name: f.name }));
+    const isAdmin = Boolean(getSettings().enableAdminMode);
+    if (cfgTarget === 'test' && !isAdmin) throw new Error('Die Modpack-Configs gibt es nur im Admin-Modus.');
+    const owner = !cfgTarget && ownerKey ? screenshotOwners().find(o => o.key === ownerKey) : null;
+    if (!cfgTarget && ownerKey && !owner) throw new Error('Instanz nicht gefunden.');
+    const baseDir = owner ? owner.dir : getConfigBaseDir(cfgTarget);
+    const files = listLocalConfigFiles(cfgTarget, baseDir).map(f => ({ path: f.path, name: f.name }));
     const settings = getSettings();
     const secrets = [settings.account?.token?.access_token, settings.account?.token?.refresh_token, settings.account?.token?.meta?.refresh, settings.bisectConfig?.apiKey, settings.githubConfig?.token, settings.companion?.token, apiKey]
       .filter(s => typeof s === 'string');
@@ -1738,8 +1746,9 @@ ipcMain.handle('ai-config-assist', async (event, { messages, target } = {}) => {
       },
       messages: Array.isArray(messages) ? messages.map(m => ({ role: m?.role === 'assistant' ? 'assistant' : 'user', text: String(m?.text || '') })) : [],
       files,
-      readFile: async (rel) => fs.promises.readFile(safeResolveLocalConfigPath(rel, cfgTarget), 'utf8'),
-      secrets
+      readFile: async (rel) => fs.promises.readFile(safeResolveLocalConfigPath(rel, cfgTarget, baseDir), 'utf8'),
+      secrets,
+      audience: cfgTarget || isAdmin ? 'admin' : owner?.kind === 'instance' ? 'instance' : 'player'
     });
     return { success: true, ...result };
   } catch (err) {

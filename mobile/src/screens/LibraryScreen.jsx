@@ -22,14 +22,15 @@ export default function LibraryScreen({ settings, manifest, toast }) {
   const servers = getServers(settings);
   const instances = Array.isArray(settings.instances) ? settings.instances : [];
   const [targetKey, setTargetKey] = useState(() => `server:${settings.activeServerId || ''}`);
-  const [ready, setReady] = useState(false);
+  const [readyKey, setReadyKey] = useState(null);
+  const ready = readyKey === targetKey;
   const [view, setView] = useState('installed');
   const [category, setCategory] = useState('mods');
   const [picking, setPicking] = useState(false);
   const [project, setProject] = useState(null);
   const [version, setVersion] = useState(0);
   // KI-Assistent zeigt eine eigene Config: Installiert > Configs
-  useConfigFocus(() => { setView('installed'); setCategory('configs'); }, (focus) => focus.target === 'player');
+  useConfigFocus((focus) => { if (focus.ownerKey) setTargetKey(focus.ownerKey); setView('installed'); setCategory('configs'); }, (focus) => focus.target === 'player');
 
   const targetInstance = targetKey.startsWith('instance:') ? instances.find(i => i.id === targetKey.slice(9)) : null;
   const targetServer = targetKey.startsWith('server:') ? servers.find(s => s.id === targetKey.slice(7)) : null;
@@ -38,7 +39,7 @@ export default function LibraryScreen({ settings, manifest, toast }) {
   // Gleiche Schritte wie ModsManagerView: Ziel setzen, für einen Server ihn zum aktiven Server machen
   useEffect(() => {
     let cancelled = false;
-    setReady(false);
+    setReadyKey(null);
     (async () => {
       try {
         if (targetInstance) {
@@ -50,7 +51,7 @@ export default function LibraryScreen({ settings, manifest, toast }) {
       } catch (err) {
         toast(err.message);
       }
-      if (!cancelled) setReady(true);
+      if (!cancelled) setReadyKey(targetKey);
     })();
     return () => { cancelled = true; };
   }, [targetKey]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -114,7 +115,7 @@ export default function LibraryScreen({ settings, manifest, toast }) {
           <Segmented value={view === 'discover' && category === 'configs' ? 'mods' : category} onChange={setCategory} options={view === 'discover' ? CATEGORIES.filter(c => c.id !== 'configs') : CATEGORIES} />
           {!ready && <Skeletons count={4} />}
           {ready && view === 'installed' && category === 'configs' && (
-            <div className="phone-config-editor"><LocalConfigEditor key={targetKey} /></div>
+            <div className="phone-config-editor"><LocalConfigEditor key={targetKey} ownerKey={targetKey} /></div>
           )}
           {ready && view === 'installed' && category !== 'configs' && (
             <InstalledList key={`${targetKey}-${category}-${version}`} category={category} storeManifest={storeManifest} toast={toast} onOpenProject={setProject} />

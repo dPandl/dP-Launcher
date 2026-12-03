@@ -12,6 +12,7 @@ import LibraryScreen from './screens/LibraryScreen.jsx';
 import GuidesScreen from './screens/GuidesScreen.jsx';
 import MoreScreen from './screens/MoreScreen.jsx';
 import AiAssistant from '../../src/components/common/AiAssistant.jsx';
+import { aiOwners, useHasAiKey } from '../../src/utils/aiOwners.js';
 
 // Gleiche Bereiche wie die Seitenleiste des Launchers (Chat & Karte und Einstellungen liegen unter "Mehr")
 const TABS = [
@@ -53,6 +54,7 @@ export default function App() {
   const [activeSeason, setActiveSeason] = useState(null);
   // Abgleich der Server-Mods. Läuft weiter, auch wenn man den Reiter wechselt.
   const [sync, setSync] = useState({ running: false, current: 0, total: 0, modName: '' });
+  const hasAiKey = useHasAiKey(settings);
   const toast = useToast();
 
   // Wie im Launcher: Server und Instanzen stehen in den Einstellungen und werden bei Änderungen neu geholt
@@ -183,9 +185,9 @@ export default function App() {
       {tab === 'guides' && <GuidesScreen {...shared} />}
       {tab === 'more' && <MoreScreen {...shared} />}
 
-      {/* KI-Assistent für Server-Admins: fragt über den Launcher am PC, der Key bleibt dort */}
-      {settings.enableAdminMode && (
-        <AiAssistant canSetup={false} closeOnShow autoShow={false} fitKeyboard onNavigate={(target) => setTab(target === 'player' ? 'mods' : 'more')} />
+      {/* KI-Assistent: fragt über den Launcher am PC, der Key bleibt dort */}
+      {settings.aiButton !== false && (settings.enableAdminMode || hasAiKey) && (
+        <AiAssistant isAdmin={Boolean(settings.enableAdminMode)} owners={aiOwners(settings)} defaultOwner={`server:${settings.activeServerId || ''}`} closeOnShow autoShow={false} fitKeyboard onNavigate={(target) => setTab(target === 'player' ? 'mods' : 'more')} />
       )}
 
       {toast.message && <div className="toast" role="status">{toast.message}</div>}

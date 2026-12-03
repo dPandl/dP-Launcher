@@ -1,5 +1,21 @@
 export const releaseNotes = [
   {
+    version: '0.1.27',
+    date: '03.12.2026',
+    title: 'KI-Assistent für alle Spieler',
+    whatsNew: [
+      'Den KI-Assistenten kann jetzt jeder mit eigenem Key nutzen: für Configs der eigenen Instanzen und Server und zum Erklären von Abstürzen. Modpack-Configs und „Mit KI schreiben“ bleiben im Admin-Modus',
+      'Neuer Bereich „KI-Assistent“ in den Einstellungen: API-Key und Modell eintragen und den KI-Knopf ein- oder ausblenden',
+      'In der Config-Hilfe wählst du, um welche Instanz oder welchen Server es geht. Ein Vorschlag öffnet dort die passende Datei'
+    ],
+    bugFixes: [
+      'Beim Wechseln der Instanz auf der Mods-Seite lädt der Config-Editor erst, wenn das neue Ziel gesetzt ist'
+    ],
+    adjustments: [
+      'Die KI-Einstellungen sind aus dem Chatfenster in die App-Einstellungen gewandert, auf der Einstellungsseite ist der KI-Knopf ausgeblendet'
+    ]
+  },
+  {
     version: '0.1.26',
     date: '03.12.2026',
     title: 'KI-Hilfe bei Abstürzen und Anleitungen',

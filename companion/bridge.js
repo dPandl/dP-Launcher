@@ -237,11 +237,11 @@ export function createCompanionBridge(deps) {
     'config-orphans-server': { admin: true, pass: true },
 
     // KI-Assistent: nur Fragen stellen. Den Key trägt man am PC ein, er geht nie ans Handy.
-    'ai-get-config': { admin: true },
-    'ai-list-models': { admin: true },
-    'ai-log-sources': { admin: true },
+    // Testinstanz (Modpack) und Anleitungen bleiben dem Admin vorbehalten.
+    'ai-get-config': {},
+    'ai-list-models': {},
+    'ai-log-sources': {},
     'ai-log-assist': {
-      admin: true,
       args: ([payload]) => [{
         ownerKey: String(payload?.ownerKey || '').slice(0, 100),
         messages: (Array.isArray(payload?.messages) ? payload.messages : []).slice(-12).map(m => ({
@@ -252,9 +252,10 @@ export function createCompanionBridge(deps) {
     },
     'ai-guide-write': { admin: true, pass: true },
     'ai-config-assist': {
-      admin: true,
+      admin: ([payload]) => payload?.target !== 'player',
       args: ([payload]) => [{
         target: ['test', 'player'].includes(payload?.target) ? payload.target : 'test',
+        ownerKey: String(payload?.ownerKey || '').slice(0, 100),
         messages: (Array.isArray(payload?.messages) ? payload.messages : []).slice(-12).map(m => ({
           role: m?.role === 'assistant' ? 'assistant' : 'user',
           text: String(m?.text ?? '').slice(0, 4000)

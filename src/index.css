@@ -5305,3 +5305,27 @@ html.tv-osk-open .tv-hints {
   .ai-guide-foot textarea { height: 62px; }
   .ai-guide-actions button { flex: 1 1 40%; justify-content: center; min-height: 38px; padding: 6px 10px; font-size: 12.5px; }
 }
+
+/* KI-Bereich in den Einstellungen */
+.ai-settings-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 14px; }
+.ai-settings-title { display: flex; align-items: center; gap: 10px; }
+.ai-settings-title > svg { color: var(--color-primary); flex-shrink: 0; }
+.ai-settings-title h2 { font-size: 17px; font-weight: 700; color: var(--text-main); margin: 0; }
+.ai-settings-title p { font-size: 12.5px; color: var(--text-muted); margin: 2px 0 0; }
+.ai-settings-toggle { display: inline-flex; align-items: center; gap: 10px; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--border-card); background: var(--bg-well); font-size: 13px; font-weight: 700; color: var(--text-main); cursor: pointer; user-select: none; }
+.ai-settings-toggle.on { border-color: var(--color-primary); background: var(--color-primary-soft); color: var(--color-primary-text); }
+.ai-settings-toggle input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.ai-settings-toggle:focus-within { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+.ai-settings-box { width: 16px; height: 16px; border-radius: 4px; border: 1.5px solid var(--text-muted); display: flex; align-items: center; justify-content: center; color: #fff; }
+.ai-settings-toggle.on .ai-settings-box { border-color: var(--color-primary); background: var(--color-primary); }
+.ai-settings-text { font-size: 13px; color: var(--text-muted); line-height: 1.5; margin: 0 0 16px; }
+.ai-settings-grid { display: flex; flex-wrap: wrap; gap: 14px; margin-bottom: 14px; }
+.ai-settings-field { flex: 1 1 340px; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.ai-settings-field > label { font-size: 12px; font-weight: 600; color: var(--text-muted); }
+.ai-settings-row { display: flex; align-items: center; gap: 8px; }
+.ai-settings-row .app-input { flex: 1; min-width: 0; height: 40px; }
+.ai-settings-row .btn-primary { height: 40px; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; }
+.ai-settings-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.ai-settings-actions button { display: inline-flex; align-items: center; gap: 6px; }
+.ai-settings-remove { color: #dc2626; }
+.ai-settings-fineprint { font-size: 11.5px; line-height: 1.5; color: var(--text-muted); margin: 14px 0 0; }

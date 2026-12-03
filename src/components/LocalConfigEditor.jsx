@@ -12,7 +12,7 @@ import { CircleCheck, CircleDashed, Circle, Share2, Repeat } from 'lucide-react'
 import { BrushCleaning } from 'lucide-react';
 
 // target 'test': Configs der Testinstanz (Server-Admin). Ohne Angabe: Configs des Spielers.
-export default function LocalConfigEditor({ target } = {}) {
+export default function LocalConfigEditor({ target, ownerKey } = {}) {
   const [configFiles, setConfigFiles] = useState([]);
   const [isLoadingList, setIsLoadingList] = useState(false);
   const [filterQuery, setFilterQuery] = useState('');
@@ -96,7 +96,7 @@ export default function LocalConfigEditor({ target } = {}) {
     if (selectedFile?.path !== focus.file) {
       await loadFile(known || { name: focus.file.split('/').pop(), path: focus.file }, { keepFocus: true });
     }
-  }, (focus) => (focus.target === 'test') === (target === 'test'));
+  }, (focus) => (focus.target === 'test') === (target === 'test') && (!focus.ownerKey || !ownerKey || focus.ownerKey === ownerKey));
 
 
   // Tastenkombination Strg+S / Cmd+S zum Speichern
