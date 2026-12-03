@@ -7384,17 +7384,23 @@ ipcMain.handle('check-for-update', async (event, currentVersion) => {
 
           let downloadUrl = null;
           if (hasUpdate && osKey && release.assets) {
+            // Nur fertig hochgeladene Dateien zählen
+            const assets = release.assets.filter(a => a.state === 'uploaded');
+            const installed = osKey === 'win' && isInstalledNsis();
             // Installierte Windows-Version: NSIS-Setup (.exe) bevorzugen
-            if (osKey === 'win' && isInstalledNsis()) {
-              const installer = release.assets.find(a => a.name.toLowerCase().endsWith('.exe') && !a.name.includes('blockmap'));
+            if (installed) {
+              const installer = assets.find(a => a.name.toLowerCase().endsWith('.exe') && !a.name.includes('blockmap'));
               if (installer) downloadUrl = installer.browser_download_url;
             }
-            // Portable / Linux / Fallback: ZIP
-            if (!downloadUrl) {
-              const asset = release.assets.find(a => a.name.includes(osKey) && a.name.endsWith('.zip'));
+            // Portable / Linux: ZIP
+            if (!installed) {
+              const asset = assets.find(a => a.name.includes(osKey) && a.name.endsWith('.zip'));
               if (asset) downloadUrl = asset.browser_download_url;
             }
           }
+
+          // Ohne passende Datei gibt es (noch) kein Update
+          if (!downloadUrl) hasUpdate = false;
 
           resolve({ hasUpdate, latestVersion, downloadUrl, releaseNotes: release.body || '' });
         } catch (e) {

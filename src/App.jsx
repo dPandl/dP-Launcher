@@ -500,6 +500,7 @@ export default function App() {
           account={account}
           isAdmin={isAdmin}
           tvMode={tvMode}
+          onOpenCompanion={window.electronAPI?.companionState ? () => setShowCompanion(true) : undefined}
         />
 
         <div

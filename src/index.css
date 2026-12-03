@@ -5329,3 +5329,9 @@ html.tv-osk-open .tv-hints {
 .ai-settings-actions button { display: inline-flex; align-items: center; gap: 6px; }
 .ai-settings-remove { color: #dc2626; }
 .ai-settings-fineprint { font-size: 11.5px; line-height: 1.5; color: var(--text-muted); margin: 14px 0 0; }
+
+/* Konto-Knopf, im TV-Modus mit der Handy-Anbindung daneben */
+.sidebar-account-row { display: flex; align-items: stretch; gap: 8px; margin-bottom: 6px; }
+.sidebar-account-row .sidebar-account-btn { flex: 1; min-width: 0; margin-bottom: 0; }
+.sidebar-phone-btn { flex-shrink: 0; width: 46px; display: flex; align-items: center; justify-content: center; border-radius: 16px; border: 1px solid var(--border-card); background: var(--bg-well); color: var(--text-main); cursor: pointer; }
+.sidebar-phone-btn:hover { border-color: var(--color-primary); color: var(--color-primary); }

@@ -2,6 +2,7 @@ import { execSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { finalizeRelease } from './finalizeRelease.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -100,6 +101,13 @@ try {
   // GitHub Pages Web-Build & Deployment falls konfiguriert
   log("Baue Web-Version für GitHub Pages...");
   execSync('npm run build', { stdio: 'inherit', cwd: rootDir });
+
+  // Erst jetzt, mit allen Dateien oben, sehen die Launcher das Update
+  if (hasToken) {
+    log("Prüfe die hochgeladenen Dateien und gebe das Release frei...");
+    const { owner, repo } = packageJson.build.publish;
+    await finalizeRelease({ owner, repo, version, token: process.env.GH_TOKEN });
+  }
 
   log(`Erfolgreich abgeschlossen für v${version}!`);
 } catch (error) {

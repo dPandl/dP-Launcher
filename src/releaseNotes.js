@@ -1,5 +1,18 @@
 export const releaseNotes = [
   {
+    version: '0.2.0',
+    date: '03.12.2026',
+    title: 'Handy-Verbindung im TV-Modus und zuverlässigere Updates',
+    whatsNew: [
+      'Im TV-Modus gibt es unten in der Seitenleiste neben deinem Konto einen Handy-Knopf. Er öffnet die Handy-Anbindung mit dem QR-Code'
+    ],
+    bugFixes: [
+      'Der Launcher meldet ein Update erst, wenn die Datei dafür fertig hochgeladen ist',
+      'Installierte Windows-Versionen laden für Updates nur noch das Setup'
+    ],
+    adjustments: []
+  },
+  {
     version: '0.1.27',
     date: '03.12.2026',
     title: 'KI-Assistent für alle Spieler',

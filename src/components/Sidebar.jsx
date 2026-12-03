@@ -1,8 +1,8 @@
 import React from 'react';
 import TvSidebarHints from './common/TvSidebarHints';
-import { Play, BookOpen, MessageSquare, Package, Settings, FileText, User, Shirt, ServerCog, Globe, Images } from 'lucide-react';
+import { Play, BookOpen, MessageSquare, Package, Settings, FileText, User, Shirt, ServerCog, Globe, Images, Smartphone } from 'lucide-react';
 
-export default function Sidebar({ currentTab, setCurrentTab, activeSeason, account, isAdmin, tvMode = false }) {
+export default function Sidebar({ currentTab, setCurrentTab, activeSeason, account, isAdmin, tvMode = false, onOpenCompanion }) {
 
   const navItems = [
     { id: 'play', label: 'Spielen', icon: Play },
@@ -52,7 +52,9 @@ export default function Sidebar({ currentTab, setCurrentTab, activeSeason, accou
 
       <div className="sidebar-spacer" />
 
-      {/* Account Button / Avatar (führt direkt zur Profil-Seite) */}
+      {/* Account Button / Avatar (führt direkt zur Profil-Seite). Im TV-Modus fehlt die Titelleiste,
+          deshalb sitzt die Handy-Anbindung hier daneben */}
+      <div className="sidebar-account-row">
       <button
         type="button"
         onClick={() => setCurrentTab('profile')}
@@ -87,6 +89,13 @@ export default function Sidebar({ currentTab, setCurrentTab, activeSeason, accou
           </>
         )}
       </button>
+
+      {tvMode && onOpenCompanion && (
+        <button type="button" className="sidebar-phone-btn" onClick={onOpenCompanion} title="Handy verbinden" aria-label="Handy verbinden">
+          <Smartphone size={18} />
+        </button>
+      )}
+      </div>
 
       {/* Im TV-Modus zeigt der Kasten die Tastenhinweise, sonst das aktive Design */}
       {tvMode ? <TvSidebarHints /> : (
