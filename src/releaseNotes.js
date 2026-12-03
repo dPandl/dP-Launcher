@@ -1,5 +1,19 @@
 export const releaseNotes = [
   {
+    version: '0.2.1',
+    date: '04.12.2026',
+    title: 'Server auf Standard zurücksetzen',
+    whatsNew: [
+      'Neuer Knopf „Auf Standard zurücksetzen“ auf der Server-Seite: Einstellungen und Configs, Mods sowie Resourcepacks und Shader lassen sich einzeln zurücksetzen, ohne den Server zu löschen. Welten, Screenshots und Serverliste bleiben, Entferntes landet im Papierkorb'
+    ],
+    bugFixes: [
+      'Tasten, die der Admin in der Modpack-Steuerung ändert, werden jetzt auch hochgeladen. Sie gelten beim ersten Start, danach gehören sie dem Spieler'
+    ],
+    adjustments: [
+      'Ohne Vorgaben zeigt „Jetzt hochladen“ einen Hinweis, statt 0 Vorgaben hochzuladen'
+    ]
+  },
+  {
     version: '0.2.0',
     date: '03.12.2026',
     title: 'Handy-Verbindung im TV-Modus und zuverlässigere Updates',

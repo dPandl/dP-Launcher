@@ -7,7 +7,7 @@ import { getServers, getActiveServer } from '../utils/serverAddress';
 import Dropdown from './common/Dropdown';import PlayView from './PlayView';
 import ServerChangelog from './ServerChangelog';
 import { ControlsDialog } from './ControlsView';
-import { Keyboard } from 'lucide-react';
+import { Keyboard, RotateCcw } from 'lucide-react';
 
 const labelStyle = { display: 'block', fontSize: '12.5px', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '6px' };
 
@@ -42,6 +42,7 @@ export default function ServersView({ settings, isAdmin = false, onImportFile, p
   const [form, setForm] = useState(null); // { mode: 'add' | 'edit', id?, values }
   const [exportFor, setExportFor] = useState(null); // { server, name }
   const [removeFor, setRemoveFor] = useState(null); // { server, deleteFiles }
+  const [resetFor, setResetFor] = useState(null); // { server, parts }
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState(null);
   const [showChangelog, setShowChangelog] = useState(false);
@@ -124,6 +125,23 @@ export default function ServersView({ settings, isAdmin = false, onImportFile, p
     }
   };
 
+  const submitReset = async () => {
+    if (!hasApp) return showNotice('Das geht nur in der App.');
+    setBusy(true);
+    try {
+      const res = await window.electronAPI.resetServer(resetFor.server.id, resetFor.parts);
+      if (!res?.success) {
+        failed(res);
+        return;
+      }
+      setResetFor(null);
+      if (res.warning) appAlert(res.warning, { warning: true });
+      else showNotice('Zurückgesetzt. Beim nächsten Start lädt der Launcher alles neu.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const submitRemove = async () => {
     if (!hasApp) return showNotice('Das geht nur in der App.');
     setBusy(true);
@@ -185,6 +203,11 @@ export default function ServersView({ settings, isAdmin = false, onImportFile, p
               <button type="button" className="btn-secondary" title="Ordner öffnen" onClick={() => hasApp && window.electronAPI.openServerFolder(activeServer.id)} style={{ padding: '8px 10px' }}>
                 <FolderOpen size={15} />
               </button>
+              {window.electronAPI?.resetServer && (
+                <button type="button" className="btn-secondary" title="Auf Standard zurücksetzen" aria-label="Auf Standard zurücksetzen" onClick={() => setResetFor({ server: activeServer, parts: { settings: true, mods: true, packs: false } })} style={{ padding: '8px 10px' }}>
+                  <RotateCcw size={15} />
+                </button>
+              )}
               <button type="button" className="btn-secondary" title="Server entfernen" onClick={() => setRemoveFor({ server: activeServer, deleteFiles: false })} style={{ padding: '8px 10px', color: '#ef4444' }}>
                 <Trash2 size={15} />
               </button>
@@ -315,6 +338,32 @@ export default function ServersView({ settings, isAdmin = false, onImportFile, p
             <button type="button" className="btn-primary" onClick={submitExport} disabled={busy || !exportFor.name.trim()}>
               <FileDown size={16} />
               <span>Datei speichern</span>
+            </button>
+          </div>
+        </Dialog>
+      )}
+
+      {/* Auf Standard zurücksetzen */}
+      {resetFor && (
+        <Dialog title="Auf Standard zurücksetzen?" icon={RotateCcw} onClose={() => setResetFor(null)} busy={busy}>
+          <p style={{ fontSize: '14px', lineHeight: 1.6, margin: '0 0 14px' }}>
+            <strong>{resetFor.server.name}</strong> bekommt beim nächsten Start wieder den Stand des Modpacks. Welten, Screenshots und Serverliste bleiben. Was du entfernst, landet im Papierkorb.
+          </p>
+          {[
+            ['settings', 'Einstellungen und Configs', 'Grafik, Tasten, Mod-Einstellungen. Die Vorgaben des Modpacks gelten danach wieder.'],
+            ['mods', 'Mods', 'Alle Mods werden neu geladen, eigene Mods fallen weg.'],
+            ['packs', 'Resourcepacks und Shader', 'Auch selbst hinzugefügte Packs und Shader fallen weg.']
+          ].map(([key, label, hint]) => (
+            <label key={key} style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', fontSize: '13.5px', cursor: 'pointer', lineHeight: 1.5, marginBottom: '10px' }}>
+              <input type="checkbox" checked={resetFor.parts[key]} onChange={(e) => setResetFor(prev => ({ ...prev, parts: { ...prev.parts, [key]: e.target.checked } }))} style={{ marginTop: '3px' }} />
+              <span><strong>{label}</strong><br /><span style={{ color: 'var(--text-muted)', fontSize: '12.5px' }}>{hint}</span></span>
+            </label>
+          ))}
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '20px' }}>
+            <button type="button" className="btn-secondary" onClick={() => setResetFor(null)} disabled={busy}>Abbrechen</button>
+            <button type="button" className="btn-primary" onClick={submitReset} disabled={busy || !Object.values(resetFor.parts).some(Boolean)} style={{ background: '#dc2626' }}>
+              <RotateCcw size={16} />
+              <span>Zurücksetzen</span>
             </button>
           </div>
         </Dialog>

@@ -4947,6 +4947,43 @@ ipcMain.handle('servers-remove', async (event, { id, deleteFiles = false }) => {
   return { success: true };
 });
 
+// Server-Instanz auf den Stand des Modpacks zurücksetzen. Welten, Screenshots und die Serverliste bleiben.
+// Alles landet im Papierkorb, der nächste Start holt Mods, Configs und Vorgaben neu.
+const RESET_PARTS = {
+  settings: ['config', 'options.txt', 'optionsof.txt', 'optionsshaders.txt', '.dp-controls.json'],
+  mods: ['mods', '.dp-mod-sync.json'],
+  packs: ['resourcepacks', 'shaderpacks']
+};
+
+ipcMain.handle('servers-reset', async (event, { id, parts } = {}) => {
+  const server = getServers().find(item => item.id === id);
+  if (!server) return { success: false, error: 'Server nicht gefunden.' };
+  const busy = serverBusyError();
+  if (busy) return { success: false, error: busy };
+  const chosen = Object.keys(RESET_PARTS).filter(part => parts?.[part]);
+  if (!chosen.length) return { success: false, error: 'Wähle aus, was zurückgesetzt werden soll.' };
+  const dir = getInstanceDir(server);
+  const failed = [];
+  for (const name of chosen.flatMap(part => RESET_PARTS[part])) {
+    const target = path.join(dir, name);
+    if (!fs.existsSync(target)) continue;
+    try {
+      await shell.trashItem(target);
+    } catch (_e) {
+      try { fs.rmSync(target, { recursive: true, force: true }); } catch (err) { failed.push(name); }
+    }
+  }
+  // Eigene Mods gehören zu dieser Server-Instanz und gehen mit
+  if (parts.mods) {
+    try { fs.rmSync(path.join(serverDataDir(server), 'user-mods.json'), { force: true }); } catch (_e) { /* ohne eigene Mods */ }
+  }
+  ensureInstanceFolders(dir);
+  notifyServersChanged();
+  return failed.length
+    ? { success: true, warning: `Nicht alles ließ sich entfernen (${failed.join(', ')}). Ist der Ordner noch geöffnet?` }
+    : { success: true };
+});
+
 ipcMain.handle('servers-open-folder', async (event, id) => {
   const server = getServers().find(item => item.id === id);
   if (!server) return { success: false, error: 'Server nicht gefunden.' };

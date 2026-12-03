@@ -63,6 +63,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   updateServer: (id, data) => ipcRenderer.invoke('servers-update', { id, data }),
   setActiveServer: (id) => ipcRenderer.invoke('servers-set-active', id),
   removeServer: (id, deleteFiles) => ipcRenderer.invoke('servers-remove', { id, deleteFiles }),
+  resetServer: (id, parts) => ipcRenderer.invoke('servers-reset', { id, parts }),
   saveAdminServer: (data) => ipcRenderer.invoke('admin-server-save', data),
   saveAdminPresentation: (data) => ipcRenderer.invoke('admin-presentation-save', data),
   onAdminServerChanged: (callback) => {

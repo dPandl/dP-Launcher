@@ -149,9 +149,8 @@ export default function ControlsView({ ownerKey, presets = false }) {
       const res = await window.electronAPI.setKeybind(ownerKey, id, next);
       if (!res?.success) throw new Error(res?.error || 'Speichern fehlgeschlagen.');
       setBindings(list => list.map(b => (b.id === id ? { ...b, key: next } : b)));
-      // Eine Vorgabe folgt der geänderten Taste
-      const preset = presets && controls.keys?.[id];
-      if (preset) savePresets('keys', { [id]: { value: next, force: preset.force } });
+      // Im Modpack wird eine geänderte Taste zur Vorgabe (beim ersten Start), eine bestehende folgt ihr
+      if (presets) savePresets('keys', { [id]: { value: next, force: Boolean(controls.keys?.[id]?.force) } });
     } catch (err) {
       setNotice(err.message);
     }
@@ -168,11 +167,15 @@ export default function ControlsView({ ownerKey, presets = false }) {
     const res = await window.electronAPI.setControllerBind(ownerKey, id, input);
     if (!res?.success) { setNotice(res?.error || 'Speichern fehlgeschlagen.'); return; }
     setController(c => ({ ...c, actions: c.actions.map(a => (a.id === id ? { ...a, input, changed: true } : a)) }));
-    const preset = presets && controls.controller?.[id];
-    if (preset) savePresets('controller', { [id]: { value: input, force: preset.force } });
+    if (presets) savePresets('controller', { [id]: { value: input, force: Boolean(controls.controller?.[id]?.force) } });
   };
 
   const upload = async () => {
+    const count = Object.keys(controls.keys || {}).length + Object.keys(controls.controller || {}).length;
+    if (!count) {
+      appAlert('Es gibt noch keine Vorgaben. Ändere eine Taste oder markiere Aktionen mit dem Knopf daneben, dann kannst du sie hochladen.', { warning: true });
+      return;
+    }
     if (!(await appConfirm('Die Vorgaben für Tastatur und Controller direkt ins Modpack hochladen, ohne neue Modpack-Version?', { title: 'Steuerung hochladen?', confirmLabel: 'Hochladen', cancelLabel: 'Abbrechen' }))) return;
     setUploading(true);
     const res = await window.electronAPI.uploadControlPresets();
