@@ -218,7 +218,8 @@ function createEmptyDraft(manifest) {
     resourcepacks: Array.isArray(manifest?.resourcepacks) ? [...manifest.resourcepacks] : [],
     shaderpacks: Array.isArray(manifest?.shaderpacks) ? [...manifest.shaderpacks] : [],
     defaultShader: manifest?.defaultShader || null,
-    configs: manifest?.configs || {}
+    configs: manifest?.configs || {},
+    controls: manifest?.controls || {}
   };
 }
 
@@ -365,7 +366,8 @@ export async function createDraftFromManifest(manifest) {
         resourcepacks: Array.isArray(manifest?.resourcepacks) ? [...manifest.resourcepacks] : [],
         shaderpacks: Array.isArray(manifest?.shaderpacks) ? [...manifest.shaderpacks] : [],
         defaultShader: manifest?.defaultShader || null,
-        configs: manifest?.configs || {}
+        configs: manifest?.configs || {},
+        controls: manifest?.controls || {}
       },
       warnings: []
     };

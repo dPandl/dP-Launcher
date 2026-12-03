@@ -159,7 +159,8 @@ export default function PlayView({ manifest, activeSeason, settings, account, on
         shaderpacks: target?.shaderpacks || [],
         defaultShader: target?.defaultShader || null,
         configs: target?.configs || {},
-        configForce: target?.configForce || []
+        configForce: target?.configForce || [],
+        controls: target?.controls || null
       });
 
       if (result.userModNotices?.length > 0) {

@@ -6,6 +6,8 @@ import { appAlert } from '../utils/appDialog';
 import { getServers, getActiveServer } from '../utils/serverAddress';
 import Dropdown from './common/Dropdown';import PlayView from './PlayView';
 import ServerChangelog from './ServerChangelog';
+import { ControlsDialog } from './ControlsView';
+import { Keyboard } from 'lucide-react';
 
 const labelStyle = { display: 'block', fontSize: '12.5px', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '6px' };
 
@@ -43,6 +45,7 @@ export default function ServersView({ settings, isAdmin = false, onImportFile, p
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState(null);
   const [showChangelog, setShowChangelog] = useState(false);
+  const [controlsFor, setControlsFor] = useState(null); // { key, name }
 
   const showNotice = (text) => {
     setNotice(text);
@@ -170,6 +173,12 @@ export default function ServersView({ settings, isAdmin = false, onImportFile, p
               }} style={{ padding: '8px 10px' }}>
                 <Share2 size={15} />
               </button>
+              {window.electronAPI?.getKeybinds && (
+                <button type="button" className="btn-secondary" title="Steuerung" aria-label="Steuerung" onClick={() => setControlsFor({ key: `server:${activeServer.id}`, name: activeServer.name })} style={{ padding: '8px 10px' }}>
+                  <Keyboard size={15} />
+                </button>
+              )}
+              {controlsFor && <ControlsDialog ownerKey={controlsFor.key} name={controlsFor.name} onClose={() => setControlsFor(null)} />}
               <button type="button" className="btn-secondary" title="Server bearbeiten" onClick={() => openEdit(activeServer)} style={{ padding: '8px 10px' }}>
                 <Pencil size={15} />
               </button>

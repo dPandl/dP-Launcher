@@ -58,6 +58,23 @@ const PAD_GLYPHS = {
   switch: { x: 'switch_north', y: 'switch_west', confirm: 'switch_east', back: 'switch_south', prev: 'switch_l', next: 'switch_r', click: 'switch_zr', scrollTrigger: 'switch_zl', menu: 'switch_plus' }
 };
 
+// Symbol zu einer Controlify-Eingabe ("controlify:button/south") für die Controller-Familie. null = kein Symbol vorhanden
+const INPUT_GLYPHS = {
+  xbox: { south: 'xbox_a_color', east: 'xbox_b_color', west: 'xbox_x_color', north: 'xbox_y_color', left_shoulder: 'xbox_lb', right_shoulder: 'xbox_rb', left_trigger: 'xbox_lt', right_trigger: 'xbox_rt', start: 'xbox_menu', back: 'xbox_view' },
+  steamdeck: { south: 'xbox_a_color', east: 'xbox_b_color', west: 'xbox_x_color', north: 'xbox_y_color', left_shoulder: 'steamdeck_l1', right_shoulder: 'steamdeck_r1', left_trigger: 'steamdeck_l2', right_trigger: 'steamdeck_r2', start: 'steamdeck_menu' },
+  ps: { south: 'ps5_cross_color', east: 'ps5_circle_color', west: 'ps5_square_color', north: 'ps5_triangle_color', left_shoulder: 'ps5_l2', right_shoulder: 'ps5_r2', left_trigger: 'ps5_l1', right_trigger: 'ps5_r1', start: 'ps5_options', back: 'ps5_create' },
+  switch: { south: 'switch_south', east: 'switch_east', west: 'switch_west', north: 'switch_north', left_shoulder: 'switch_l', right_shoulder: 'switch_r', left_trigger: 'switch_zl', right_trigger: 'switch_zr', start: 'switch_plus', back: 'switch_minus' }
+};
+export function getInputGlyph(platform, input) {
+  const name = String(input || '').split('/').pop();
+  const set = INPUT_GLYPHS[platform] || INPUT_GLYPHS.xbox;
+  if (set[name]) return glyph(set[name]);
+  if (/^dpad/.test(name)) return glyph('dpad');
+  if (/^left_stick/.test(name)) return glyph('leftstick');
+  if (/^right_stick/.test(name)) return glyph('rightstick');
+  return null;
+}
+
 const isDarkTheme = () => document.documentElement.getAttribute('data-theme') === 'dark';
 
 function glyph(name) {

@@ -87,6 +87,9 @@ import {
 import { createModrinthIo, resolveModInstall, inspectJar, findInstalledConflicts, repairModConflicts } from './modResolver.js';
 import { applyClientDefaults } from './clientDefaults.js';
 import { Worker } from 'worker_threads';
+import { writeBindings, writeMomentumKey, momentumFile } from './keybinds.js';
+import { writeControllerBindings } from './controllerBinds.js';
+import { applyControlPresets } from './controlPresets.js';
 import { createScreenshotStore, contentTypeFor } from './screenshots.js';
 import { configAssist, listModels as listAiModels, pickDefaultModel, pickFallbackModels, pickQuickModel } from './aiAssistant.js';
 import { createCompanionServer, createCompanionBridge, phoneSettings, DEFAULT_PORT as COMPANION_DEFAULT_PORT, generateToken, lanAddresses } from './companion/index.js';
@@ -1487,6 +1490,108 @@ ipcMain.handle('screenshots-open-folder', async (event, ownerKey) => {
   await fs.promises.mkdir(dir, { recursive: true });
   const err = await shell.openPath(dir);
   return err ? { success: false, error: err } : { success: true };
+});
+
+// ─── Steuerung (Tastatur und Maus aus options.txt) ──────────────────────────
+// ownerKey "server:<id>" oder "instance:<id>", ohne Angabe das Ziel der Mods-Seite
+function controlsDir(ownerKey) {
+  if (!ownerKey) return getEditInstanceDir();
+  if (ownerKey === 'test') return path.join(gameDir, testInstanceSubDir);
+  const owner = screenshotOwners().find(o => o.key === ownerKey);
+  if (!owner) throw new Error('Instanz nicht gefunden.');
+  return owner.dir;
+}
+
+ipcMain.handle('keybinds-get', async (event, ownerKey) => {
+  try {
+    const dir = controlsDir(ownerKey);
+    const result = await new Promise((resolve, reject) => {
+      const worker = new Worker(new URL('./keybindsWorker.js', import.meta.url), { workerData: { optionsFile: path.join(dir, 'options.txt'), modsDir: path.join(dir, 'mods'), gameDir } });
+      worker.once('message', resolve);
+      worker.once('error', reject);
+      worker.once('exit', (code) => { if (code !== 0) reject(new Error('Das Lesen wurde abgebrochen.')); });
+    });
+    return result.error ? { success: false, error: result.error } : { success: true, bindings: result.bindings, controller: result.controller, icons: result.icons };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
+const gameBusyForControls = () => ['preparing', 'downloading', 'launching', 'running'].includes(currentGameStatus.status);
+const BUSY_TEXT = 'Beende zuerst Minecraft, sonst überschreibt das Spiel deine Änderung.';
+
+ipcMain.handle('controller-set', (event, { ownerKey, id, input } = {}) => {
+  try {
+    if (gameBusyForControls()) throw new Error(BUSY_TEXT);
+    if (!writeControllerBindings(controlsDir(ownerKey), { [String(id)]: String(input) })) throw new Error('Controlify hat hier noch kein Profil. Starte das Spiel einmal mit angeschlossenem Controller.');
+    return { success: true };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
+// Vorgaben des Modpacks: stehen im Entwurf (draft.controls) und gehen beim Veröffentlichen mit
+handleAdmin('controls-presets-get', () => ({ success: true, controls: readJsonFile(modpackDraftPath())?.controls || {} }));
+
+handleAdmin('controls-presets-set', (event, { area, changes } = {}) => {
+  try {
+    if (!['keys', 'controller'].includes(area)) throw new Error('Unbekannter Bereich.');
+    const draft = readJsonFile(modpackDraftPath());
+    if (!draft) throw new Error('Es gibt noch keinen Entwurf.');
+    const controls = { ...(draft.controls || {}) };
+    const list = { ...(controls[area] || {}) };
+    for (const [id, preset] of Object.entries(changes || {})) {
+      if (!preset) delete list[id];
+      else list[id] = { value: String(preset.value), force: Boolean(preset.force) };
+    }
+    controls[area] = list;
+    try {
+      const version = fs.readFileSync(path.join(gameDir, testInstanceSubDir, 'options.txt'), 'utf8').match(/^version:(\d+)/m)?.[1];
+      if (version) controls.optionsVersion = version;
+    } catch { /* noch keine options.txt */ }
+    const next = { ...draft, controls };
+    writeJsonFile(modpackDraftPath(), next);
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('modpack-draft-updated', next);
+    return { success: true, controls };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
+// Nur die Vorgaben hochladen, ohne neue Modpack-Version
+handleAdmin('controls-presets-upload', async () => {
+  const config = getGithubConfig();
+  try {
+    if (!config.token) throw new Error('Es ist noch kein GitHub-Token hinterlegt.');
+    const controls = readJsonFile(modpackDraftPath())?.controls || {};
+    const endpoint = `/repos/${config.owner}/${config.repo}/contents/${MANIFEST_FILE}`;
+    const current = await githubRequest(`${endpoint}?ref=${encodeURIComponent(config.branch)}`);
+    if (current.status === 404) throw new Error('Im Repository gibt es noch kein Manifest. Veröffentliche zuerst das Modpack.');
+    if (!current.ok) throw new Error(describeGithubError(current, config));
+    const manifest = { ...JSON.parse(Buffer.from(current.data.content, 'base64').toString('utf8')), controls };
+    const put = await githubRequest(endpoint, { method: 'PUT', body: { message: 'server: Steuerung', content: Buffer.from(JSON.stringify(manifest, null, 2) + '\n', 'utf8').toString('base64'), branch: config.branch, sha: current.data.sha } });
+    if (!put.ok) throw new Error(describeGithubError(put, config));
+    try { writeJsonFile(manifestCachePath(), manifest); } catch (_e) { /* Cache ist nur eine Zugabe */ }
+    return { success: true, count: Object.keys(controls.keys || {}).length + Object.keys(controls.controller || {}).length };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
+ipcMain.handle('keybinds-set', (event, { ownerKey, id, key } = {}) => {
+  try {
+    // Läuft das Spiel, überschreibt es options.txt beim Beenden wieder
+    if (gameBusyForControls()) throw new Error(BUSY_TEXT);
+    const momentum = String(id).startsWith('momentum:');
+    const file = momentum ? momentumFile(controlsDir(ownerKey)) : path.join(controlsDir(ownerKey), 'options.txt');
+    const text = fs.readFileSync(file, 'utf8');
+    const backup = `${file}.dp-backup`;
+    if (!fs.existsSync(backup)) fs.writeFileSync(backup, text);
+    fs.writeFileSync(file, momentum ? writeMomentumKey(text, id, String(key)) : writeBindings(text, { [String(id)]: String(key) }));
+    return { success: true };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
 });
 
 // ─── KI-Assistent (nur Server-Admin, eigener Google-AI-Studio-Key) ──────────
@@ -3170,6 +3275,7 @@ handleAdmin('modpack-publish', async (event, { bumpType = 'patch', customVersion
       cleanOldMods: draft.cleanOldMods !== false,
       configs: collectedConfigs,
       ...(configForce.length > 0 ? { configForce } : {}),
+      ...(draft.controls ? { controls: draft.controls } : {}),
       mods: activeMods,
       resourcepacks: (draft.resourcepacks || []).filter(r => !r.disabled),
       shaderpacks: (draft.shaderpacks || []).filter(s => !s.disabled),
@@ -6055,6 +6161,9 @@ async function syncModsToDir(manifest, modsDir, keepFiles = new Set()) {
     if (manifest.defaultShader && !fs.existsSync(path.join(gameBaseDir, 'config', 'iris.properties'))) {
       applyDefaultShader(gameBaseDir, manifest.defaultShader);
     }
+
+    // Tasten-Vorgaben des Modpacks (nach den Configs, damit sie nicht wieder überschrieben werden)
+    try { applyControlPresets(manifest.controls, gameBaseDir); } catch (err) { console.warn('[Controls]', err.message); }
 
     setGameStatus('preparing', 'Spieldateien vorbereitet...', 95);
 

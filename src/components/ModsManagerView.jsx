@@ -3,6 +3,8 @@ import { FolderOpen, Trash2, ToggleLeft, ToggleRight, RefreshCw, Package, Sparkl
 import { appConfirm, appAlert } from '../utils/appDialog';
 import ModrinthStoreView from './ModrinthStoreView';
 import LocalConfigEditor from './LocalConfigEditor';
+import ControlsView from './ControlsView';
+import { Keyboard } from 'lucide-react';
 import Dropdown from './common/Dropdown';
 import { useConfigFocus } from '../utils/configFocus';
 
@@ -20,7 +22,8 @@ const FILE_TABS = [
   { id: 'mods', label: 'Mods', icon: Box },
   { id: 'resourcepacks', label: 'Resourcepacks', icon: Layers },
   { id: 'shaderpacks', label: 'Shaderpacks', icon: Sparkles },
-  { id: 'configs', label: 'Configs', icon: Sliders }
+  { id: 'configs', label: 'Configs', icon: Sliders },
+  { id: 'controls', label: 'Steuerung', icon: Keyboard }
 ];
 
 export default function ModsManagerView({ manifest, settings, initialInstanceId = null, initialTab = 'installed' }) {
@@ -92,7 +95,7 @@ export default function ModsManagerView({ manifest, settings, initialInstanceId 
   };
 
   const loadItems = async (cat = category) => {
-    if (cat === 'configs') return;
+    if (cat === 'configs' || cat === 'controls') return;
     setLoading(true);
     if (window.electronAPI) {
       try {
@@ -106,7 +109,7 @@ export default function ModsManagerView({ manifest, settings, initialInstanceId 
   };
 
   useEffect(() => {
-    if (targetReady && mainTab === 'installed' && category !== 'configs') {
+    if (targetReady && mainTab === 'installed' && category !== 'configs' && category !== 'controls') {
       loadItems(category);
     }
   }, [category, mainTab, targetReady, targetKey]);
@@ -114,7 +117,7 @@ export default function ModsManagerView({ manifest, settings, initialInstanceId 
   // Nach Updates suchen, sobald die Liste da ist (Datei-Hash bei Modrinth nachschlagen)
   useEffect(() => {
     setUpdates({});
-    if (mainTab !== 'installed' || category === 'configs' || items.length === 0 || !window.electronAPI?.checkItemUpdates) return undefined;
+    if (mainTab !== 'installed' || category === 'configs' || category === 'controls' || items.length === 0 || !window.electronAPI?.checkItemUpdates) return undefined;
     let cancelled = false;
     window.electronAPI.checkItemUpdates({ category, gameVersion: storeManifest?.gameVersion || '', loader: storeManifest?.loader || '' })
       .then(res => { if (!cancelled && res?.success) setUpdates(res.updates || {}); })
@@ -330,13 +333,15 @@ export default function ModsManagerView({ manifest, settings, initialInstanceId 
                   }}
                 >
                   <TabIcon size={15} />
-                  <span>{tab.label}{active && tab.id !== 'configs' ? ` (${items.length})` : ''}</span>
+                  <span>{tab.label}{active && tab.id !== 'configs' && tab.id !== 'controls' ? ` (${items.length})` : ''}</span>
                 </button>
               );
             })}
           </div>
 
-          {category === 'configs' ? (
+          {category === 'controls' ? (
+            targetReady && <ControlsView key={targetKey} />
+          ) : category === 'configs' ? (
             <div style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
               <LocalConfigEditor />
             </div>

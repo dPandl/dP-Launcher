@@ -20,6 +20,8 @@ import { ProjectIcon } from '../modrinth/modrinthUi';
 import Dropdown from '../common/Dropdown';
 import { appAlert } from '../../utils/appDialog';
 import LocalConfigEditor from '../LocalConfigEditor';
+import ControlsView from '../ControlsView';
+import { Keyboard } from 'lucide-react';
 import { useConfigFocus } from '../../utils/configFocus';
 import ConfigSyncCard from './ConfigSyncCard';
 
@@ -372,6 +374,27 @@ export default function ModpackEditor({ draft, published, warnings, onDraftChang
           >
             <Sliders size={15} />
             <span>Configs</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('controls')}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '7px',
+              padding: '7px 14px',
+              borderRadius: '9px',
+              border: 'none',
+              cursor: 'pointer',
+              background: activeTab === 'controls' ? 'var(--color-primary)' : 'var(--bg-well)',
+              color: activeTab === 'controls' ? '#ffffff' : 'var(--text-muted)',
+              fontWeight: activeTab === 'controls' ? 700 : 500,
+              fontSize: '13px',
+              transition: 'all 0.15s ease'
+            }}
+          >
+            <Keyboard size={15} />
+            <span>Steuerung</span>
           </button>
         </div>
 
@@ -1051,6 +1074,12 @@ export default function ModpackEditor({ draft, published, warnings, onDraftChang
                 </div>
               )}
             </div>
+          </div>
+        )}
+
+        {activeTab === 'controls' && (
+          <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+            <ControlsView ownerKey="test" presets />
           </div>
         )}
 

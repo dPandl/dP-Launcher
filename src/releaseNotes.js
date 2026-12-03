@@ -1,5 +1,21 @@
 export const releaseNotes = [
   {
+    version: '0.1.25',
+    date: '03.12.2026',
+    title: 'Steuerung für Tastatur und Controller',
+    whatsNew: [
+      'Neue Ansicht „Steuerung“ als Reiter auf der Mods-Seite und als Knopf bei Instanzen und Server: Eine grafische Tastatur mit Maus zeigt, welche Taste was macht. Belegungen änderst du direkt im Launcher, Driften und Bremsen aus der Momentum-Mod sind dabei',
+      'Mit der Mod Controlify gibt es eine Controller-Ansicht mit Symbolen für Xbox, PlayStation, Switch und Steam Deck, nach Bereichen sortiert und kurz erklärt. Das geht auch ohne TV-Modus und ohne angeschlossenen Controller',
+      'Bei jeder Aktion siehst du, von welcher Mod sie kommt',
+      'Server-Admins können Tasten- und Controller-Belegungen ans Modpack hängen: nur beim ersten Start vorgeben oder immer überschreiben'
+    ],
+    bugFixes: [],
+    adjustments: [
+      'Doppelbelegungen werden nur markiert, wenn sich die Aktionen wirklich in die Quere kommen können',
+      'Bei neuen Spielern greifen Controller- und Momentum-Vorgaben ab dem zweiten Start, weil die Mods ihre Dateien erst beim ersten Start anlegen'
+    ]
+  },
+  {
     version: '0.1.24',
     date: '03.12.2026',
     title: 'Configs aufräumen und Teilen direkt in der Datei',
