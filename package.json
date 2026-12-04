@@ -1,7 +1,7 @@
 {
   "name": "electron-minecraft-launcher",
   "private": true,
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Moderner saisonaler Minecraft Server Launcher mit Modrinth-Integration",
   "author": "Pascal",
   "type": "module",
