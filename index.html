@@ -14,11 +14,12 @@
     <link rel="apple-touch-icon" href="/dP-Launcher/apple-touch-icon.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,300..800;1,300..800&display=swap" rel="stylesheet" />
-    <script type="module" crossorigin src="/dP-Launcher/assets/index-I8aMRSEo.js"></script>
-    <link rel="stylesheet" crossorigin href="/dP-Launcher/assets/index-DZKHjM2p.css">
+    <!-- Schrift ohne Warten laden: ohne Internet oder bei langsamer Verbindung würde der Launcher sonst leer bleiben -->
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,300..800;1,300..800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
+    <script type="module" crossorigin src="/dP-Launcher/assets/index-DG2f3BDy.js"></script>
+    <link rel="stylesheet" crossorigin href="/dP-Launcher/assets/index-BERvOGla.css">
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"></div>
   </body>
 </html>
