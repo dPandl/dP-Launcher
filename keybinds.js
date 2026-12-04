@@ -93,49 +93,12 @@ const fallbackName = (id) => {
 // Nur Aktionen im selben Bereich können sich wirklich in die Quere kommen.
 export function contextOf(id) {
   const s = String(id).toLowerCase();
-  if (s.startsWith('momentum:') || /automobil|vehicle|momentum/.test(s)) return 'vehicle';
+  if (/automobil|vehicle/.test(s)) return 'vehicle';
   if (/^key\.debug\./.test(s) && !/\.(modifier|overlay)$/.test(s)) return 'f3';
   if (/spectator/.test(s)) return 'spectator';
   if (/fullscreen[._]/.test(s) && /map|xaero|frontier/.test(s)) return 'map';
   if (/ponder|toolbaractivator|(^|[._])(jei|rei|emi)([._]|$)|recipe|inventorymanagement|(container|screen|gui|inventory)[._]/.test(s)) return 'menu';
   return 'game';
-}
-
-// Fahrtasten von Momentum (steckt auch in dPAutomobility): eigene Config mit GLFW-Tastennummern
-const MOMENTUM_NAMES = { driftKey: 'Driften', brakeKey: 'Bremsen' };
-const GLFW = {
-  32: 'space', 39: 'apostrophe', 44: 'comma', 45: 'minus', 46: 'period', 47: 'slash', 59: 'semicolon', 61: 'equal', 91: 'left.bracket', 92: 'backslash', 93: 'right.bracket', 96: 'grave.accent', 162: 'world.2',
-  257: 'enter', 258: 'tab', 259: 'backspace', 260: 'insert', 261: 'delete', 262: 'right', 263: 'left', 264: 'down', 265: 'up', 266: 'page.up', 267: 'page.down', 268: 'home', 269: 'end', 280: 'caps.lock',
-  340: 'left.shift', 341: 'left.control', 342: 'left.alt', 344: 'right.shift', 345: 'right.control', 346: 'right.alt'
-};
-for (let c = 65; c <= 90; c++) GLFW[c] = String.fromCharCode(c + 32);
-for (let c = 48; c <= 57; c++) GLFW[c] = String.fromCharCode(c);
-for (let n = 1; n <= 12; n++) GLFW[289 + n] = `f${n}`;
-for (let n = 0; n <= 9; n++) GLFW[320 + n] = `keypad.${n}`;
-
-export const momentumFile = (dir) => path.join(dir, 'config', 'momentum.json');
-
-function momentumBindings(dir, jars) {
-  if (!jars.some(j => /automobility|momentum/i.test(j))) return [];
-  let text;
-  try { text = fs.readFileSync(momentumFile(dir), 'utf8'); } catch { return []; }
-  return Object.entries(MOMENTUM_NAMES).flatMap(([field, name]) => {
-    const m = text.match(new RegExp(`"${field}"\\s*:\\s*(-?\\d+)`));
-    if (!m) return [];
-    const key = GLFW[m[1]] ? `key.keyboard.${GLFW[m[1]]}` : 'key.keyboard.unknown';
-    return [{ id: `momentum:${field}`, key, name, group: 'Fahren (Momentum)', context: 'vehicle' }];
-  });
-}
-
-export function writeMomentumKey(text, id, key) {
-  const field = String(id).replace(/^momentum:/, '');
-  if (!MOMENTUM_NAMES[field]) throw new Error('Unbekannte Fahrtaste.');
-  const name = String(key).replace(/^key\.keyboard\./, '');
-  const code = key === 'key.keyboard.unknown' ? -1 : Number(Object.keys(GLFW).find(c => GLFW[c] === name) ?? NaN);
-  if (!Number.isFinite(code)) throw new Error('Diese Taste kann die Fahrsteuerung nicht verwenden.');
-  const re = new RegExp(`("${field}"\\s*:\\s*)-?\\d+`);
-  if (!re.test(text)) throw new Error('Die Fahrtaste steht nicht in momentum.json.');
-  return text.replace(re, `$1${code}`);
 }
 
 export function describeBindings({ optionsFile, modsDir, gameDir }) {
@@ -162,7 +125,7 @@ export function describeBindings({ optionsFile, modsDir, gameDir }) {
     });
   const used = new Set(list.map(b => b.group));
   return {
-    bindings: [...list, ...momentumBindings(path.dirname(optionsFile), jars)],
+    bindings: list,
     icons: Object.fromEntries(Object.entries(icons).filter(([name]) => used.has(name)))
   };
 }

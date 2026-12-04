@@ -1,5 +1,22 @@
 export const releaseNotes = [
   {
+    version: '0.2.3',
+    date: '04.12.2026',
+    title: 'Steuerung mit Controller-Bild und eigenem Auswahlrad',
+    whatsNew: [
+      'Die Steuerung zeigt jetzt ein Bild deines Controllers: Xbox, PlayStation, Switch, Steam Deck und Steam Controller. Ein Klick auf eine Taste zeigt, was sie im Spiel macht. Die Beschriftungen passen zum gewählten Controller, zum Beispiel „Kreuz“ und „L1“ bei PlayStation',
+      'Der Launcher erkennt den angeschlossenen Controller selbst und zeigt das passende Bild. Er meldet sich, sobald du einmal eine Taste darauf drückst',
+      'Das Auswahlrad von Controlify lässt sich im Launcher einstellen: Aktionen hinzufügen, ersetzen, verschieben und herausnehmen. Neben den Controlify-Aktionen stehen auch die Tasten der anderen Mods zur Wahl, mit Suche und Filter nach Mod',
+      'Bei Tastatur & Maus gibt es jetzt auch eine Maus mit allen fünf Tasten',
+      'Die Steuerung öffnet sich als große Ansicht über dem ganzen Fenster, der Zurück-Knopf unten links bringt dich wieder zurück'
+    ],
+    bugFixes: [
+      'Server-Admin: Wird eine eigene Mod oder eine Modrinth-Mod aktualisiert, bleibt sie Pflicht. Vorher war das Schloss danach wieder offen',
+      'Die falschen Fahrtasten „Fahren (Momentum)“ sind weg. Bremsen und Driften laufen bei dPAutomobility über Rückwärts und Springen'
+    ],
+    adjustments: []
+  },
+  {
     version: '0.2.2',
     date: '04.12.2026',
     title: 'Einführungstour, schnellere Mod-Liste und stabilere Anmeldung',

@@ -6,7 +6,7 @@ import { appAlert } from '../utils/appDialog';
 import { getServers, getActiveServer } from '../utils/serverAddress';
 import Dropdown from './common/Dropdown';import PlayView from './PlayView';
 import ServerChangelog from './ServerChangelog';
-import { ControlsDialog } from './ControlsView';
+import { ControlsPage } from './ControlsView';
 import { Keyboard, RotateCcw } from 'lucide-react';
 
 const labelStyle = { display: 'block', fontSize: '12.5px', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '6px' };
@@ -196,7 +196,7 @@ export default function ServersView({ settings, isAdmin = false, onImportFile, p
                   <Keyboard size={15} />
                 </button>
               )}
-              {controlsFor && <ControlsDialog ownerKey={controlsFor.key} name={controlsFor.name} onClose={() => setControlsFor(null)} />}
+              {controlsFor && <ControlsPage ownerKey={controlsFor.key} name={controlsFor.name} onClose={() => setControlsFor(null)} />}
               <button type="button" className="btn-secondary" title="Server bearbeiten" onClick={() => openEdit(activeServer)} style={{ padding: '8px 10px' }}>
                 <Pencil size={15} />
               </button>

@@ -11,6 +11,20 @@ import { explainControllerAction, germanName } from './controllerHelp.js';
 
 const OTHER_MODS = { voicechat: 'Simple Voice Chat' };
 
+// Aktionen, die es nur im Auswahlrad gibt (keine eigene Taste, also ohne Übersetzung bei den Belegungen)
+const RADIAL_NAMES = {
+  'controlify:debug_reload_chunks': 'Chunks neu laden',
+  'controlify:debug_toggle_chunk_borders': 'Chunk-Grenzen ein/aus',
+  'controlify:debug_toggle_advanced_tooltips': 'Erweiterte Tooltips ein/aus',
+  'controlify:debug_toggle_entity_hitboxes': 'Hitboxen ein/aus',
+  'controlify:debug_reload_resource_packs': 'Resourcepacks neu laden',
+  'controlify:debug_clear_chat': 'Chat leeren',
+  'controlify:debug_start_stop_profiling': 'Profiler starten/stoppen',
+  'voicechat:ptt_toggle': 'Sprechen ein/aus',
+  'voicechat:whisper_toggle': 'Flüstern ein/aus',
+  'voicechat:mute_microphone': 'Mikrofon stummschalten'
+};
+
 const EMPTY = 'empty';
 const INPUT_RE = /^controlify:(button|axis)\/[a-z0-9_]+$/;
 
@@ -34,13 +48,14 @@ function controllerType(dir) {
     const type = devices.sort((a, b) => (b.last_seen || 0) - (a.last_seen || 0))[0]?.controller_type || '';
     if (/dualsense|dualshock|ps[345]/i.test(type)) return 'ps';
     if (/switch|joycon|pro_controller/i.test(type)) return 'switch';
-    if (/steam/i.test(type)) return 'steamdeck';
+    if (/steam.?deck/i.test(type)) return 'steamdeck';
+    if (/steam/i.test(type)) return 'steamcontroller';
   } catch { /* Standard */ }
   return 'xbox';
 }
 
 function scanJar(bytes, out, modName, depth = 0) {
-  const entries = unzipSync(bytes, { filter: f => f.name === 'fabric.mod.json' || /^assets\/[^/]+\/(lang\/(de_de|en_us)\.json|controllers\/default_bind\/default\.json)$/.test(f.name) || (depth < 2 && /^META-INF\/jars\/.+\.jar$/.test(f.name)) });
+  const entries = unzipSync(bytes, { filter: f => f.name === 'fabric.mod.json' || /^assets\/[^/]+\/(lang\/(de_de|en_us)\.json|controllers\/default_bind\/default\.json|radial_icons\.json)$/.test(f.name) || (depth < 2 && /^META-INF\/jars\/.+\.jar$/.test(f.name)) });
   const meta = entries['fabric.mod.json'] ? json(entries['fabric.mod.json']) : null;
   const name = meta?.name || modName;
   if (meta && depth === 0) { const icon = modIcon(bytes, meta); if (icon) out.icons[name] = icon; }
@@ -48,6 +63,11 @@ function scanJar(bytes, out, modName, depth = 0) {
     if (file.endsWith('.jar')) { scanJar(data, out, name, depth + 1); continue; }
     if (file.endsWith('default_bind/default.json')) {
       Object.entries(json(data)?.defaults || {}).forEach(([id, value]) => { out.defaults[id] = value; out.mods[id] ||= name; });
+      continue;
+    }
+    // Aktionen mit Symbol fürs Auswahlrad (nur die darf Controlify ins Rad legen)
+    if (file.endsWith('radial_icons.json')) {
+      Object.keys(json(data) || {}).forEach(id => out.radial.add(id));
       continue;
     }
     const lang = file.endsWith('de_de.json') ? 'de' : file.endsWith('en_us.json') ? 'en' : null;
@@ -76,13 +96,18 @@ export function describeController(dir) {
   let jars = [];
   try { jars = fs.readdirSync(modsDir).filter(f => f.endsWith('.jar')); } catch { /* keine Mods */ }
   if (!jars.some(f => /^controlify/i.test(f))) return null;
-  const out = { defaults: {}, names: {}, mods: {}, descs: {}, icons: {} };
+  const out = { defaults: {}, names: {}, mods: {}, descs: {}, icons: {}, radial: new Set() };
   for (const jar of jars) {
     try { scanJar(fs.readFileSync(path.join(modsDir, jar)), out, jar.replace(/\.jar$/, '')); } catch { /* Jar überspringen */ }
   }
   const profiles = profileFiles(dir);
   let custom = {};
-  try { custom = JSON.parse(fs.readFileSync(profiles[0], 'utf8')).input?.bindings || {}; } catch { /* noch kein Profil */ }
+  let radialActions = null;
+  try {
+    const input = JSON.parse(fs.readFileSync(profiles[0], 'utf8')).input || {};
+    custom = input.bindings || {};
+    if (Array.isArray(input.radial_menu?.actions)) radialActions = input.radial_menu.actions.filter(a => typeof a === 'string');
+  } catch { /* noch kein Profil */ }
   const ids = [...new Set([...Object.keys(out.defaults), ...Object.keys(out.names), ...Object.keys(custom)])];
   const actions = ids.map(id => {
     const value = custom[id] || out.defaults[id];
@@ -102,7 +127,21 @@ export function describeController(dir) {
     };
   });
   const used = new Set(actions.map(a => a.mod));
-  return { platform: controllerType(dir), hasProfile: profiles.length > 0, actions, icons: Object.fromEntries(Object.entries(out.icons).filter(([name]) => used.has(name))) };
+  // Auswahlrad: Liste in Spielreihenfolge, Controlify teilt sie in Seiten zu je RADIAL_PAGE_SIZE
+  const radial = {
+    actions: radialActions,
+    candidates: [...new Set([...out.radial, ...(radialActions || [])])],
+    names: {},
+    mods: {}
+  };
+  for (const id of radial.candidates) {
+    const known = actions.find(a => a.id === id);
+    const namespace = id.split(':')[0];
+    radial.mods[id] = known?.mod || (namespace === 'controlify' ? 'Controlify' : OTHER_MODS[namespace] || namespace);
+    if (known && known.name !== id.split(/[:/]/).pop().replace(/_/g, ' ') && !RADIAL_NAMES[id]) continue;
+    radial.names[id] = RADIAL_NAMES[id] || out.names[id]?.de || out.names[id]?.en || id.split(/[:/]/).pop().replace(/_/g, ' ');
+  }
+  return { platform: controllerType(dir), hasProfile: profiles.length > 0, actions, radial, icons: Object.fromEntries(Object.entries(out.icons).filter(([name]) => used.has(name))) };
 }
 
 // Setzt Belegungen in allen Profilen des Spielordners
@@ -114,6 +153,25 @@ export function writeControllerBindings(dir, changes) {
     profile.input ||= {};
     profile.input.bindings ||= {};
     for (const [id, input] of Object.entries(changes)) profile.input.bindings[id] = valueOf(input);
+    if (!fs.existsSync(`${file}.dp-backup`)) fs.copyFileSync(file, `${file}.dp-backup`);
+    fs.writeFileSync(file, JSON.stringify(profile, null, 2));
+  }
+  return files.length;
+}
+
+export const RADIAL_PAGE_SIZE = 8;
+const ACTION_RE = /^[a-z0-9_.-]+:[a-z0-9_./-]+$/;
+
+// Ersetzt die Aktionen im Auswahlrad (in allen Profilen)
+export function writeRadialActions(dir, actions) {
+  const list = [...new Set((Array.isArray(actions) ? actions : []).map(String))];
+  if (list.some(id => !ACTION_RE.test(id))) throw new Error('Unbekannte Aktion fürs Auswahlrad.');
+  const files = profileFiles(dir);
+  for (const file of files) {
+    const profile = JSON.parse(fs.readFileSync(file, 'utf8'));
+    profile.input ||= {};
+    profile.input.radial_menu ||= {};
+    profile.input.radial_menu.actions = list;
     if (!fs.existsSync(`${file}.dp-backup`)) fs.copyFileSync(file, `${file}.dp-backup`);
     fs.writeFileSync(file, JSON.stringify(profile, null, 2));
   }

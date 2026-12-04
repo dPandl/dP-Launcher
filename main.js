@@ -88,8 +88,8 @@ import {
 import { createModrinthIo, resolveModInstall, inspectJar, findInstalledConflicts, repairModConflicts } from './modResolver.js';
 import { applyClientDefaults } from './clientDefaults.js';
 import { Worker } from 'worker_threads';
-import { writeBindings, writeMomentumKey, momentumFile } from './keybinds.js';
-import { writeControllerBindings } from './controllerBinds.js';
+import { writeBindings } from './keybinds.js';
+import { writeControllerBindings, writeRadialActions } from './controllerBinds.js';
 import { applyControlPresets } from './controlPresets.js';
 import { createScreenshotStore, contentTypeFor } from './screenshots.js';
 import { configAssist, listModels as listAiModels, pickDefaultModel, pickFallbackModels, pickQuickModel } from './aiAssistant.js';
@@ -1641,6 +1641,16 @@ ipcMain.handle('controller-set', (event, { ownerKey, id, input } = {}) => {
   }
 });
 
+ipcMain.handle('controller-radial-set', (event, { ownerKey, actions } = {}) => {
+  try {
+    if (gameBusyForControls()) throw new Error(BUSY_TEXT);
+    if (!writeRadialActions(controlsDir(ownerKey), actions)) throw new Error('Controlify hat hier noch kein Profil. Starte das Spiel einmal mit angeschlossenem Controller.');
+    return { success: true };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
 // Vorgaben des Modpacks: stehen im Entwurf (draft.controls) und gehen beim Veröffentlichen mit
 handleAdmin('controls-presets-get', () => ({ success: true, controls: readJsonFile(modpackDraftPath())?.controls || {} }));
 
@@ -1693,12 +1703,11 @@ ipcMain.handle('keybinds-set', (event, { ownerKey, id, key } = {}) => {
   try {
     // Läuft das Spiel, überschreibt es options.txt beim Beenden wieder
     if (gameBusyForControls()) throw new Error(BUSY_TEXT);
-    const momentum = String(id).startsWith('momentum:');
-    const file = momentum ? momentumFile(controlsDir(ownerKey)) : path.join(controlsDir(ownerKey), 'options.txt');
+    const file = path.join(controlsDir(ownerKey), 'options.txt');
     const text = fs.readFileSync(file, 'utf8');
     const backup = `${file}.dp-backup`;
     if (!fs.existsSync(backup)) fs.writeFileSync(backup, text);
-    fs.writeFileSync(file, momentum ? writeMomentumKey(text, id, String(key)) : writeBindings(text, { [String(id)]: String(key) }));
+    fs.writeFileSync(file, writeBindings(text, { [String(id)]: String(key) }));
     return { success: true };
   } catch (err) {
     return { success: false, error: err.message };

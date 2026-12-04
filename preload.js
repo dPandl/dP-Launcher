@@ -246,6 +246,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getKeybinds: (ownerKey) => ipcRenderer.invoke('keybinds-get', ownerKey),
   setKeybind: (ownerKey, id, key) => ipcRenderer.invoke('keybinds-set', { ownerKey, id, key }),
   setControllerBind: (ownerKey, id, input) => ipcRenderer.invoke('controller-set', { ownerKey, id, input }),
+  setControllerRadial: (ownerKey, actions) => ipcRenderer.invoke('controller-radial-set', { ownerKey, actions }),
   getControlPresets: () => ipcRenderer.invoke('controls-presets-get'),
   setControlPresets: (area, changes) => ipcRenderer.invoke('controls-presets-set', { area, changes }),
   uploadControlPresets: () => ipcRenderer.invoke('controls-presets-upload'),

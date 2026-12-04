@@ -1,9 +1,21 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { AlertTriangle, Ban, Box, Circle, Gamepad2, Keyboard, Mouse, RefreshCw, Repeat, RotateCcw, Search, Share2, UploadCloud, X } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, Ban, Box, Circle, CircleDot, Gamepad2, Keyboard, RefreshCw, Repeat, RotateCcw, Search, Share2, UploadCloud, X } from 'lucide-react';
 import Dropdown from './common/Dropdown';
-import { getInputGlyph } from '../utils/controllerPrompts';
+import { detectPlatform, getInputGlyph } from '../utils/controllerPrompts';
 import { appAlert, appConfirm } from '../utils/appDialog';
+import { createPortal } from 'react-dom';
+import BackButton from './common/BackButton';
+import SvgPadDiagram from './controls/SvgPadDiagram';
+import steamdeckSvg from '../assets/controller/steamdeck.svg?raw';
+import steamControllerSvg from '../assets/controller/steamcontroller.svg?raw';
+import xboxSvg from '../assets/controller/xbox.svg?raw';
+import playstationSvg from '../assets/controller/playstation.svg?raw';
+import switchSvg from '../assets/controller/switch.svg?raw';
+
+// Selbst gezeichnete Controller je Familie
+const PAD_ART = { xbox: xboxSvg, ps: playstationSvg, switch: switchSvg, steamdeck: steamdeckSvg, steamcontroller: steamControllerSvg };
+import MouseDiagram from './controls/MouseDiagram';
+import RadialEditor from './controls/RadialEditor';
 
 // Steuerung: zeigt, was auf Tastatur und Maus liegt, und ändert die Belegung in options.txt.
 // ownerKey "server:<id>" / "instance:<id>"; ohne Angabe das Ziel der Mods-Seite.
@@ -55,7 +67,43 @@ const PAD_NAMES = {
   'axis/right_stick_up': 'Rechter Stick hoch', 'axis/right_stick_down': 'Rechter Stick runter', 'axis/right_stick_left': 'Rechter Stick links', 'axis/right_stick_right': 'Rechter Stick rechts',
   'button/misc_1': 'Zusatztaste', 'button/left_paddle_1': 'Paddle links 1', 'button/right_paddle_1': 'Paddle rechts 1', 'button/left_paddle_2': 'Paddle links 2', 'button/right_paddle_2': 'Paddle rechts 2', 'button/touchpad_1': 'Touchpad'
 };
-const padLabel = (input) => (input === null ? 'Standard der Mod' : input === 'empty' ? 'Nicht belegt' : PAD_NAMES[String(input).replace('controlify:', '')] || String(input).split('/').pop().replace(/_/g, ' '));
+// Tasten mit dem Namen, der auf dem jeweiligen Controller steht (Sticks und Steuerkreuz sind überall gleich)
+const STEAM_NAMES = { 'button/south': 'A (unten)', 'button/east': 'B (rechts)', 'button/west': 'X (links)', 'button/north': 'Y (oben)', 'button/left_shoulder': 'L1', 'button/right_shoulder': 'R1', 'axis/left_trigger': 'L2', 'axis/right_trigger': 'R2', 'button/back': 'Ansicht', 'button/start': 'Menü' };
+const PLATFORM_NAMES = {
+  xbox: { 'button/south': 'A (unten)', 'button/east': 'B (rechts)', 'button/west': 'X (links)', 'button/north': 'Y (oben)', 'button/left_shoulder': 'LB', 'button/right_shoulder': 'RB', 'axis/left_trigger': 'LT', 'axis/right_trigger': 'RT', 'button/back': 'Ansicht', 'button/start': 'Menü' },
+  ps: { 'button/south': 'Kreuz (unten)', 'button/east': 'Kreis (rechts)', 'button/west': 'Quadrat (links)', 'button/north': 'Dreieck (oben)', 'button/left_shoulder': 'L1', 'button/right_shoulder': 'R1', 'axis/left_trigger': 'L2', 'axis/right_trigger': 'R2', 'button/back': 'Create / Share', 'button/start': 'Options', 'button/left_stick': 'L3 (linken Stick drücken)', 'button/right_stick': 'R3 (rechten Stick drücken)' },
+  switch: { 'button/south': 'B (unten)', 'button/east': 'A (rechts)', 'button/west': 'Y (links)', 'button/north': 'X (oben)', 'button/left_shoulder': 'L', 'button/right_shoulder': 'R', 'axis/left_trigger': 'ZL', 'axis/right_trigger': 'ZR', 'button/back': 'Minus', 'button/start': 'Plus' },
+  steamdeck: STEAM_NAMES,
+  steamcontroller: STEAM_NAMES
+};
+const padLabel = (input, platform) => {
+  if (input === null) return 'Standard der Mod';
+  if (input === 'empty') return 'Nicht belegt';
+  const key = String(input).replace('controlify:', '');
+  return PLATFORM_NAMES[platform]?.[key] || PAD_NAMES[key] || String(input).split('/').pop().replace(/_/g, ' ');
+};
+
+// Welcher Controller gerade angeschlossen ist (Steam Deck und Steam Controller getrennt)
+function padModel(id = '') {
+  const text = String(id).toLowerCase();
+  if (/28de|valve|steam/.test(text)) return /1205|steam ?deck/.test(text) ? 'steamdeck' : 'steamcontroller';
+  return detectPlatform(id);
+}
+function useConnectedPad() {
+  const [model, setModel] = useState(null);
+  useEffect(() => {
+    // Der Browser meldet Controller erst, nachdem einmal eine Taste darauf gedrückt wurde
+    const check = () => {
+      const pad = [...(navigator.getGamepads?.() || [])].find(Boolean);
+      setModel(pad ? padModel(pad.id) : null);
+    };
+    check();
+    window.addEventListener('gamepadconnected', check);
+    window.addEventListener('gamepaddisconnected', check);
+    return () => { window.removeEventListener('gamepadconnected', check); window.removeEventListener('gamepaddisconnected', check); };
+  }, []);
+  return model;
+}
 
 // Von welcher Mod eine Aktion kommt, mit deren Icon
 function ModTag({ name, icons }) {
@@ -69,16 +117,6 @@ function ModTag({ name, icons }) {
 
 const SECTION_ORDER = ['Im Spiel', 'In Menüs', 'Im Inventar', 'Virtuelle Maus (Zeiger in Menüs)', 'Radialmenü (Auswahlrad)', 'Fehlersuche (F3)', 'Sonstiges'];
 const sectionRank = (name) => { const i = SECTION_ORDER.indexOf(name); return i < 0 ? SECTION_ORDER.length : i; };
-
-// Übersicht der Controller-Tasten, aufgebaut wie die Tastatur
-const PAD_BOARD = [
-  ['Schultertasten', ['axis/left_trigger', 'button/left_shoulder', 'button/right_shoulder', 'axis/right_trigger']],
-  ['Vordere Tasten', ['button/south', 'button/east', 'button/west', 'button/north']],
-  ['Steuerkreuz', ['button/dpad_up', 'button/dpad_down', 'button/dpad_left', 'button/dpad_right']],
-  ['Sticks und Mitte', ['button/left_stick', 'button/right_stick', 'button/back', 'button/start']],
-  ['Linker Stick', ['axis/left_stick_up', 'axis/left_stick_down', 'axis/left_stick_left', 'axis/left_stick_right']],
-  ['Rechter Stick', ['axis/right_stick_up', 'axis/right_stick_down', 'axis/right_stick_left', 'axis/right_stick_right']]
-];
 
 function PadGlyph({ platform, input }) {
   const src = input && input !== 'empty' ? getInputGlyph(platform, input) : null;
@@ -105,7 +143,9 @@ export default function ControlsView({ ownerKey, presets = false }) {
   const [icons, setIcons] = useState({});
   const [device, setDevice] = useState('keys');
   const [selectedInput, setSelectedInput] = useState(null);
-  const [platform, setPlatform] = useState(null); // null = der zuletzt benutzte Controller
+  const [padView, setPadView] = useState('binds'); // 'binds' oder 'radial'
+  const [platform, setPlatform] = useState(null); // null = automatisch
+  const connectedPad = useConnectedPad();
   const [controls, setControls] = useState({});
   const [uploading, setUploading] = useState(false);
   const [bindings, setBindings] = useState(null);
@@ -170,6 +210,14 @@ export default function ControlsView({ ownerKey, presets = false }) {
     if (presets) savePresets('controller', { [id]: { value: input, force: Boolean(controls.controller?.[id]?.force) } });
   };
 
+  const saveRadial = async (actions) => {
+    setNotice(null);
+    const res = await window.electronAPI.setControllerRadial(ownerKey, actions);
+    if (!res?.success) { setNotice(res?.error || 'Speichern fehlgeschlagen.'); return false; }
+    setController(c => ({ ...c, radial: { ...c.radial, actions } }));
+    return true;
+  };
+
   const upload = async () => {
     const count = Object.keys(controls.keys || {}).length + Object.keys(controls.controller || {}).length;
     if (!count) {
@@ -222,13 +270,16 @@ export default function ControlsView({ ownerKey, presets = false }) {
 
   const area = device === 'controller' ? 'controller' : 'keys';
   const presetCount = Object.keys(controls.keys || {}).length + Object.keys(controls.controller || {}).length;
-  const padPlatform = platform || controller?.platform || 'xbox';
+  // Selbst gewählt, sonst der angeschlossene Controller, sonst der zuletzt im Spiel benutzte
+  const padPlatform = platform || connectedPad || controller?.platform || 'xbox';
+  const label = (input) => padLabel(input, padPlatform);
   const byInput = {};
   // Aktionen im Spiel zuerst, damit auf der Übersicht das Wichtigste steht
   [...(controller?.actions || [])].sort((a, b) => sectionRank(a.group) - sectionRank(b.group)).forEach(a => { if (a.input && a.input !== 'empty') (byInput[a.input] ||= []).push(a); });
-  const padActions = (controller?.actions || []).filter(a => (!selectedInput || a.input === selectedInput) && (!needle || `${a.name} ${a.group} ${a.mod} ${a.hint} ${padLabel(a.input)}`.toLowerCase().includes(needle)));
+  const padActions = (controller?.actions || []).filter(a => (!selectedInput || a.input === selectedInput) && (!needle || `${a.name} ${a.group} ${a.mod} ${a.hint} ${label(a.input)}`.toLowerCase().includes(needle)));
   const padGroups = [...new Set(padActions.map(a => a.group))].sort((a, b) => sectionRank(a) - sectionRank(b) || a.localeCompare(b, 'de'));
   const padInputs = Object.keys(PAD_NAMES).map(n => `controlify:${n}`);
+  const radialName = (id) => controller?.radial?.names?.[id] || controller?.actions?.find(a => a.id === id)?.name || id.split(/[:/]/).pop().replace(/_/g, ' ');
   const visibleForPreset = device === 'controller' ? padActions.filter(a => a.input !== null).map(a => [a.id, a.input]) : shown.map(b => [b.id, b.key]);
   const presetBar = presets && (
     <div className="ctl-presetbar">
@@ -269,51 +320,56 @@ export default function ControlsView({ ownerKey, presets = false }) {
   if (device === 'controller') {
     return (
       <div className="ctl">
+        <div className="ctl-tabrow">
         {tabs}
-        <div className="ctl-pad">
-          {PAD_BOARD.map(([title, names]) => (
-            <div key={title} className="ctl-pad-group">
-              <h5>{title}</h5>
-              <div>
-                {names.map(n => {
-                  const input = `controlify:${n}`;
-                  const used = byInput[input] || [];
-                  return (
-                    <button key={n} type="button" className={`ctl-pad-key ${used.length ? 'used' : ''} ${selectedInput === input ? 'selected' : ''}`} onClick={() => setSelectedInput(selectedInput === input ? null : input)} title={used.length ? used.map(a => `${a.group}: ${a.name} (${a.mod})`).join('\n') : 'Nicht belegt'}>
-                      <PadGlyph platform={padPlatform} input={input} />
-                      <span>
-                        <strong>{padLabel(input)}</strong>
-                        <small>{used.length ? `${used[0].name}${used.length > 1 ? ` +${used.length - 1}` : ''}` : 'frei'}</small>
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+        <div className="segmented-control ctl-tabs ctl-subtabs">
+          {[['binds', 'Tasten', Gamepad2], ['radial', 'Auswahlrad', CircleDot]].map(([id, label, Icon]) => (
+            <button key={id} type="button" className={`segmented-control-btn ${padView === id ? 'active' : ''}`} onClick={() => setPadView(id)}>
+              <Icon size={13} /><span>{label}</span>
+            </button>
           ))}
         </div>
+        </div>
+        {padView === 'radial' ? (
+          <RadialEditor
+            radial={controller.radial}
+            nameOf={radialName}
+            opener={controller.actions.find(a => a.id === 'controlify:radial_menu')}
+            platform={padPlatform}
+            padLabel={label}
+            disabled={!controller.hasProfile || !controller.radial?.actions}
+            onSave={saveRadial}
+          />
+        ) : (
+          <div className="ctl-pad-board">
+            <SvgPadDiagram source={PAD_ART[padPlatform] || PAD_ART.xbox} platform={PAD_ART[padPlatform] ? padPlatform : 'xbox'} byInput={byInput} selected={selectedInput} onSelect={setSelectedInput} labelFor={label} />
+          </div>
+        )}
         <div className="ctl-toolbar">
           <Dropdown value={padPlatform} onChange={(e) => setPlatform(e.target.value)} aria-label="Symbole für Controller" style={{ width: '150px', height: '36px', fontSize: '12.5px' }}>
             <option value="xbox">Xbox</option>
             <option value="ps">PlayStation</option>
             <option value="switch">Switch</option>
             <option value="steamdeck">Steam Deck</option>
+            <option value="steamcontroller">Steam Controller</option>
           </Dropdown>
-          {selectedInput && (
+          {padView === 'binds' && selectedInput && (
             <button type="button" className="btn-secondary ctl-chip on" onClick={() => setSelectedInput(null)}>
-              <Gamepad2 size={13} /><span>{padLabel(selectedInput)}</span><X size={13} />
+              <Gamepad2 size={13} /><span>{label(selectedInput)}</span><X size={13} />
             </button>
           )}
-          <label className="shots-search">
-            <Search size={15} />
-            <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Aktion, Mod oder Taste suchen" aria-label="Controller-Belegung suchen" />
-          </label>
+          {padView === 'binds' && (
+            <label className="shots-search">
+              <Search size={15} />
+              <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Aktion, Mod oder Taste suchen" aria-label="Controller-Belegung suchen" />
+            </label>
+          )}
           <button type="button" className="btn-secondary shots-icon-btn" onClick={load} title="Neu laden" aria-label="Neu laden"><RefreshCw size={15} /></button>
         </div>
-        {presetBar}
+        {padView === 'binds' && presetBar}
         {!controller.hasProfile && <div className="ai-error"><AlertTriangle size={14} /><span>Controlify hat hier noch kein Profil. Zum Ändern starte das Spiel einmal mit angeschlossenem Controller.</span></div>}
         {notice && <div className="ai-error"><AlertTriangle size={14} /><span>{notice}</span></div>}
-        <div className="ctl-list">
+        {padView === 'binds' && <div className="ctl-list">
           {padGroups.map(group => (
             <div key={group}>
               <h4>{group}</h4>
@@ -331,14 +387,14 @@ export default function ControlsView({ ownerKey, presets = false }) {
                   <Dropdown value={a.input || ''} onChange={(e) => e.target.value && assignPad(a.id, e.target.value)} disabled={!controller.hasProfile} aria-label={`Taste für ${a.name}`} style={{ width: '210px', height: '32px', fontSize: '12px' }}>
                     {a.input === null && <option value="">Standard der Mod</option>}
                     <option value="empty">Nicht belegt</option>
-                    {(a.input && a.input !== 'empty' && !padInputs.includes(a.input) ? [a.input, ...padInputs] : padInputs).map(input => <option key={input} value={input}>{padLabel(input)}</option>)}
+                    {(a.input && a.input !== 'empty' && !padInputs.includes(a.input) ? [a.input, ...padInputs] : padInputs).map(input => <option key={input} value={input}>{label(input)}</option>)}
                   </Dropdown>
                 </div>
               ))}
             </div>
           ))}
           {!padActions.length && <div className="ctl-state"><span>Nichts gefunden.</span></div>}
-        </div>
+        </div>}
       </div>
     );
   }
@@ -371,10 +427,7 @@ export default function ControlsView({ ownerKey, presets = false }) {
           <div className="ctl-main">{ROWS.map((row, i) => <div key={i} className="ctl-row">{row.map(cap)}</div>)}</div>
           {BLOCKS.map((block, b) => <div key={b} className="ctl-block">{block.map((row, i) => <div key={i} className="ctl-row">{row.map(cap)}</div>)}</div>)}
         </div>
-        <div className="ctl-row ctl-mouse">
-          <Mouse size={16} />
-          {MOUSE.map(([id, label]) => cap({ id, label, w: 1 }, id))}
-        </div>
+        <MouseDiagram byKey={byKey} selected={selectedKey} onSelect={setSelectedKey} nameOf={(b) => b.name} />
       </div>
 
       <div className="ctl-toolbar">
@@ -426,17 +479,30 @@ export default function ControlsView({ ownerKey, presets = false }) {
   );
 }
 
-// Dieselbe Ansicht als großes Fenster, für die Instanz- und Serverseite
-export function ControlsDialog({ ownerKey, name, onClose }) {
+// Dieselbe Ansicht als Vollbild-Ebene über dem ganzen Fenster, für die Instanz- und Serverseite.
+// Sie wächst beim Öffnen aus der Mitte auf, der Hintergrund verschwimmt; Zurück unten rechts oder Esc schließt.
+export function ControlsPage({ ownerKey, name, onClose }) {
+  const [closing, setClosing] = useState(false);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  const close = useCallback(() => {
+    setClosing(true);
+    setTimeout(() => closeRef.current(), 220);
+  }, []);
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape' && !e.defaultPrevented) close(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [close]);
   return createPortal(
-    <div className="cleanup-overlay" onClick={onClose}>
-      <div className="ctl-dialog" role="dialog" aria-label={`Steuerung ${name}`} onClick={(e) => e.stopPropagation()}>
-        <div className="cleanup-head">
-          <Keyboard size={18} />
-          <h3>Steuerung: {name}</h3>
-          <button type="button" className="ai-icon-btn" onClick={onClose} aria-label="Schließen"><X size={16} /></button>
+    <div className={`ctl-full ${closing ? 'closing' : ''}`}>
+      <div className="ctl-full-panel" role="dialog" aria-label={`Steuerung ${name}`}>
+        <div className="ctl-page-head">
+          <h1 className="app-page-title" style={{ margin: 0 }}>Steuerung</h1>
+          <p className="app-page-subtitle" style={{ margin: '2px 0 0' }}>{name}</p>
         </div>
         <ControlsView ownerKey={ownerKey} />
+        <BackButton label="Zurück" onClick={close} className="ctl-full-back" />
       </div>
     </div>,
     document.body

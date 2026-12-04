@@ -8,7 +8,7 @@ import Dropdown from './common/Dropdown';
 import WindowFields, { JvmArgsField, launchFormValues, launchPayload } from './common/WindowFields';
 import { useServerBannerSrc } from './common/ServerHeading';
 import Dialog from './common/Dialog';
-import { ControlsDialog } from './ControlsView';
+import { ControlsPage } from './ControlsView';
 import { Keyboard } from 'lucide-react';
 import ModrinthBrowser from './modrinth/ModrinthBrowser';
 
@@ -421,7 +421,7 @@ export default function InstancesView({ settings, onQuickStart, onOpenMods }) {
         )}
       </div>
 
-      {controlsFor && <ControlsDialog ownerKey={controlsFor.key} name={controlsFor.name} onClose={() => setControlsFor(null)} />}
+      {controlsFor && <ControlsPage ownerKey={controlsFor.key} name={controlsFor.name} onClose={() => setControlsFor(null)} />}
 
       {/* Eigene Instanzen */}
       {instances.length === 0 ? (

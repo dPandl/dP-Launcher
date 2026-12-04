@@ -130,9 +130,21 @@ export async function updateModInDraft(draft, slug, { versionId, fallback = fals
     ...entries.find(entry => entry.projectId === current.projectId),
     side: current.side,
     autoDependency: current.autoDependency,
-    ...(current.disabled ? { disabled: true } : {})
+    ...(current.disabled ? { disabled: true } : {}),
+    ...(current.required ? { required: true } : {})
   };
-  const added = entries.filter(entry => entry.projectId !== current.projectId);
+  // Neu aufgelöste Abhängigkeiten behalten, was der Admin vorher bei ihnen eingestellt hatte (Pflicht, Seite, aus)
+  const previous = new Map(draft.mods.filter(m => m !== current && m.projectId).map(m => [m.projectId, m]));
+  const added = entries.filter(entry => entry.projectId !== current.projectId).map(entry => {
+    const old = previous.get(entry.projectId);
+    if (!old) return entry;
+    return {
+      ...entry,
+      side: old.side ?? entry.side,
+      ...(old.disabled ? { disabled: true } : {}),
+      ...(old.required ? { required: true } : {})
+    };
+  });
   const mods = draft.mods.flatMap(m => (m === current ? [rootEntry] : kept.has(m) ? [m] : []));
   mods.push(...added);
   return { draft: { ...draft, mods: raiseClientDependencySides(mods, [rootEntry, ...added]) }, updated: true, warnings };

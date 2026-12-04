@@ -2,16 +2,16 @@
 //
 // manifest.controls = {
 //   optionsVersion: "4440",                       // "version:" aus der options.txt des Admins
-//   keys:       { "<aktion>": { value, force } }, // Tastatur/Maus, auch "momentum:driftKey"
+//   keys:       { "<aktion>": { value, force } }, // Tastatur/Maus (options.txt)
 //   controller: { "<aktion>": { value, force } }  // Controlify
 // }
 // force: bei jedem Start setzen. Sonst nur einmal; danach gehört die Taste dem Spieler.
 // Was schon gesetzt wurde, merkt sich .dp-controls.json im Spielordner. Fehlt die Zieldatei noch
-// (Controlify oder Momentum legen sie beim ersten Spielstart an), kommt die Vorgabe beim nächsten Start.
+// (Controlify legt sie beim ersten Spielstart an), kommt die Vorgabe beim nächsten Start.
 
 import fs from 'fs';
 import path from 'path';
-import { readBindings, writeBindings, writeMomentumKey, momentumFile } from './keybinds.js';
+import { readBindings, writeBindings } from './keybinds.js';
 import { writeControllerBindings, profileFiles } from './controllerBinds.js';
 
 export function applyControlPresets(controls, dir) {
@@ -25,7 +25,8 @@ export function applyControlPresets(controls, dir) {
   let applied = 0;
   const mark = (prefix, list) => list.forEach(([id, p]) => { done[prefix + id] = p.value; applied++; });
 
-  // options.txt
+  // options.txt. Alte Vorgaben "momentum:..." (eigene Fahrtasten von früher) gibt es nicht mehr: dPAutomobility
+  // bremst mit Rückwärts und driftet mit Springen, darum werden sie übergangen.
   const options = keys.filter(e => !e[0].startsWith('momentum:') && due(e, 'k:'));
   if (options.length) {
     const file = path.join(dir, 'options.txt');
@@ -42,18 +43,6 @@ export function applyControlPresets(controls, dir) {
       fs.writeFileSync(file, text);
       mark('k:', valid);
     }
-  }
-
-  // Fahrtasten
-  const driving = keys.filter(e => e[0].startsWith('momentum:') && due(e, 'k:'));
-  if (driving.length && fs.existsSync(momentumFile(dir))) {
-    let text = fs.readFileSync(momentumFile(dir), 'utf8');
-    const ok = [];
-    for (const entry of driving) {
-      try { text = writeMomentumKey(text, entry[0], entry[1].value); ok.push(entry); } catch (err) { console.warn('[Controls]', err.message); }
-    }
-    fs.writeFileSync(momentumFile(dir), text);
-    mark('k:', ok);
   }
 
   // Controller

@@ -194,7 +194,8 @@ export default function ModpackEditor({ draft, published, warnings, onDraftChang
     const mod = res.mod;
     const exists = draft.mods.some(m => m.slug === mod.slug);
     const mods = exists
-      ? draft.mods.map(m => (m.slug === mod.slug ? { ...mod, side: m.side, disabled: m.disabled } : m))
+      // Neue Datei, aber Seite, aus und Pflicht bleiben, wie der Admin sie eingestellt hat
+      ? draft.mods.map(m => (m.slug === mod.slug ? { ...mod, side: m.side, disabled: m.disabled, ...(m.required ? { required: true } : {}) } : m))
       : [...draft.mods, mod];
     return {
       draft: { ...draft, mods },

@@ -65,6 +65,7 @@ const INPUT_GLYPHS = {
   ps: { south: 'ps5_cross_color', east: 'ps5_circle_color', west: 'ps5_square_color', north: 'ps5_triangle_color', left_shoulder: 'ps5_l2', right_shoulder: 'ps5_r2', left_trigger: 'ps5_l1', right_trigger: 'ps5_r1', start: 'ps5_options', back: 'ps5_create' },
   switch: { south: 'switch_south', east: 'switch_east', west: 'switch_west', north: 'switch_north', left_shoulder: 'switch_l', right_shoulder: 'switch_r', left_trigger: 'switch_zl', right_trigger: 'switch_zr', start: 'switch_plus', back: 'switch_minus' }
 };
+INPUT_GLYPHS.steamcontroller = INPUT_GLYPHS.steamdeck;
 export function getInputGlyph(platform, input) {
   const name = String(input || '').split('/').pop();
   const set = INPUT_GLYPHS[platform] || INPUT_GLYPHS.xbox;
