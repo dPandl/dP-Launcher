@@ -85,6 +85,7 @@ export function createCompanionBridge(deps) {
     'get-account': { result: publicAccount },
     'get-system-memory': {},
     'servers-list': {},
+    'chat-map-availability': {},
     'servers-set-active': { args: ([id]) => [String(id ?? '')] },
     'check-server-status': { args: ([address]) => [String(address ?? '').slice(0, 260)] },
     'instances-list': {},
@@ -235,6 +236,8 @@ export function createCompanionBridge(deps) {
     'config-orphans-scan': { admin: ([target]) => target === 'test', pass: true },
     'config-orphans-delete': { admin: ([options]) => options?.target === 'test', pass: true },
     'config-orphans-server': { admin: true, pass: true },
+    'config-owners': { admin: ([target]) => target === 'test', pass: true },
+    'config-owners-server': { admin: true, pass: true },
 
     // KI-Assistent: nur Fragen stellen. Den Key trägt man am PC ein, er geht nie ans Handy.
     // Testinstanz (Modpack) und Anleitungen bleiben dem Admin vorbehalten.

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { FolderOpen, Trash2, ToggleLeft, ToggleRight, RefreshCw, Package, Sparkles, Palette, ShoppingBag, FolderArchive, Search, ArrowUpDown, Sliders, Box, Layers, Globe, ArrowUpCircle, Lock } from 'lucide-react';
 import { appConfirm, appAlert } from '../utils/appDialog';
 import ModrinthStoreView from './ModrinthStoreView';
@@ -218,7 +218,12 @@ export default function ModsManagerView({ manifest, settings, initialInstanceId 
       );
     }
 
+    const isLocked = (item) => category === 'mods' && requiredFiles.has(item.filename.replace(/.disabled$/, ''));
     return [...list].sort((a, b) => {
+      if (sortBy === 'locked-first' || sortBy === 'locked-last') {
+        const diff = Number(isLocked(b)) - Number(isLocked(a));
+        return (sortBy === 'locked-first' ? diff : -diff) || (a.name || a.filename).localeCompare(b.name || b.filename, 'de', { sensitivity: 'base' });
+      }
       if (sortBy === 'name-asc') {
         const nameA = a.name || a.filename;
         const nameB = b.name || b.filename;
@@ -237,7 +242,11 @@ export default function ModsManagerView({ manifest, settings, initialInstanceId 
       }
       return 0;
     });
-  }, [items, searchQuery, sortBy, statusFilter, category, onlyUpdates, updates]);
+  }, [items, searchQuery, sortBy, statusFilter, category, onlyUpdates, updates, requiredFiles]);
+
+  // Bei Kategorie- oder Filterwechsel wieder oben anfangen
+  const listRef = useRef(null);
+  useEffect(() => { listRef.current?.scrollTo?.({ top: 0 }); }, [category, searchQuery, sortBy, statusFilter, onlyUpdates, targetKey]);
 
   const updateCount = Object.keys(updates).length;
   useEffect(() => { if (updateCount === 0) setOnlyUpdates(false); }, [updateCount]);
@@ -400,7 +409,9 @@ export default function ModsManagerView({ manifest, settings, initialInstanceId 
                     <option value="name-asc">Name (A → Z)</option>
                     <option value="name-desc">Name (Z → A)</option>
                     <option value="date-desc">Installationsdatum (Neueste)</option>
-                    <option value="date-asc">Installationsdatum (Älteste)</option>
+                  <option value="date-asc">Installationsdatum (Älteste)</option>
+                    <option value="locked-first">Pflicht zuerst</option>
+                    <option value="locked-last">Pflicht zuletzt</option>
                   </Dropdown>
                 </div>
 
@@ -449,7 +460,7 @@ export default function ModsManagerView({ manifest, settings, initialInstanceId 
               </div>
 
               {/* Dateiliste */}
-              <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden', paddingRight: '4px', paddingBottom: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <div ref={listRef} style={{ flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden', paddingRight: '4px', paddingBottom: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
                 {items.length === 0 ? (
                   <div style={{ textAlign: 'center', padding: '48px', color: 'var(--text-muted)', fontSize: '14px' }}>
                     In diesem Ordner befinden sich derzeit noch keine Dateien.
@@ -481,7 +492,7 @@ export default function ModsManagerView({ manifest, settings, initialInstanceId 
                         borderColor: isDisabled ? 'rgba(239, 68, 68, 0.2)' : 'var(--border-card)',
                         borderRadius: '12px',
                         opacity: isDisabled ? 0.65 : 1,
-                        transition: 'all 0.15s ease'
+                        transition: 'opacity 0.15s ease, border-color 0.15s ease'
                       }}
                     >
                       {isRequired ? (
@@ -513,6 +524,7 @@ export default function ModsManagerView({ manifest, settings, initialInstanceId 
                         <img
                           src={item.icon}
                           alt=""
+                          decoding="async"
                           style={{
                             width: '38px',
                             height: '38px',

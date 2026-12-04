@@ -2,13 +2,14 @@ import React from 'react';
 import TvSidebarHints from './common/TvSidebarHints';
 import { Play, BookOpen, MessageSquare, Package, Settings, FileText, User, Shirt, ServerCog, Globe, Images, Smartphone } from 'lucide-react';
 
-export default function Sidebar({ currentTab, setCurrentTab, activeSeason, account, isAdmin, tvMode = false, onOpenCompanion }) {
+export default function Sidebar({ currentTab, setCurrentTab, activeSeason, account, isAdmin, tvMode = false, onOpenCompanion, showChat = true, showGuides = true }) {
 
   const navItems = [
     { id: 'play', label: 'Spielen', icon: Play },
     { id: 'servers', label: 'Server', icon: Globe },
-    { id: 'guides', label: 'Anleitungen', icon: BookOpen },
-    { id: 'chat', label: 'Chat & Karte', icon: MessageSquare },
+    ...(showGuides ? [{ id: 'guides', label: 'Anleitungen', icon: BookOpen }] : []),
+    // Nur wenn ein Server Chat oder Karte hat
+    ...(showChat ? [{ id: 'chat', label: 'Chat & Karte', icon: MessageSquare }] : []),
     ...(isAdmin ? [{ id: 'admin', label: 'Server-Admin', icon: ServerCog }] : []),
     { id: 'mods', label: 'Mods', icon: Package },
     { id: 'screenshots', label: 'Screenshots', icon: Images },
@@ -40,6 +41,7 @@ export default function Sidebar({ currentTab, setCurrentTab, activeSeason, accou
             type="button"
             title={item.label}
             className={`nav-item ${isActive ? 'active' : ''}`}
+            data-tour={`nav-${item.id}`}
             onClick={() => setCurrentTab(item.id)}
           >
             <span className="nav-icon-wrap">
@@ -59,6 +61,7 @@ export default function Sidebar({ currentTab, setCurrentTab, activeSeason, accou
         type="button"
         onClick={() => setCurrentTab('profile')}
         className={`sidebar-account-btn ${currentTab === 'profile' ? 'active' : ''}`}
+        data-tour="account"
         title={account ? `${account.name} (Profil & Konto)` : 'Profil & Anmelden'}
       >
         {account ? (
@@ -91,30 +94,14 @@ export default function Sidebar({ currentTab, setCurrentTab, activeSeason, accou
       </button>
 
       {tvMode && onOpenCompanion && (
-        <button type="button" className="sidebar-phone-btn" onClick={onOpenCompanion} title="Handy verbinden" aria-label="Handy verbinden">
+        <button type="button" className="sidebar-phone-btn" data-tour="companion" onClick={onOpenCompanion} title="Handy verbinden" aria-label="Handy verbinden">
           <Smartphone size={18} />
         </button>
       )}
       </div>
 
-      {/* Im TV-Modus zeigt der Kasten die Tastenhinweise, sonst das aktive Design */}
-      {tvMode ? <TvSidebarHints /> : (
-      <div className="sidebar-season-pill">
-        <img
-          src={`${import.meta.env.BASE_URL}app-icon.png`}
-          alt="dP"
-          style={{ width: '24px', height: '24px', objectFit: 'contain', flexShrink: 0, filter: 'drop-shadow(0 2px 6px var(--color-glow))' }}
-        />
-        <div style={{ overflow: 'hidden' }}>
-          <div style={{ fontWeight: 700, fontSize: '12px', color: 'var(--text-main)', textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap' }}>
-            {activeSeason.name}
-          </div>
-          <div style={{ fontSize: '11px', color: 'var(--text-muted)', textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap' }}>
-            {activeSeason.bannerText}
-          </div>
-        </div>
-      </div>
-      )}
+      {/* Im TV-Modus stehen hier die Tastenhinweise. Das aktive Design steht schon in der Titelleiste */}
+      {tvMode && <TvSidebarHints />}
     </aside>
   );
 }

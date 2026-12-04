@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, nativeImage, safeStorage, protocol, clipboard } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, nativeImage, nativeTheme, safeStorage, protocol, clipboard } from 'electron';
 import path from 'path';
 import fs from 'fs';
 import https from 'https';
@@ -10,6 +10,7 @@ import { execFile, spawn } from 'child_process';
 import { fileURLToPath } from 'url';
 import { createRequire } from 'module';
 import { Auth } from 'msmc';
+import { peekZip } from './zipPeek.js';
 import pkgMCLC from 'minecraft-launcher-core';
 const { Client: MCLCClient } = pkgMCLC;
 import net from 'net';
@@ -115,7 +116,8 @@ function invokeIpc(channel, ...args) {
   return listener({ sender: mainWindow?.webContents }, ...args);
 }
 
-// Für automatische Tests: eigener Datenordner, damit die echten Daten unberührt bleiben
+// Für automatische Tests und den Erststart-Test (npm run dev:fresh): eigener Datenordner,
+// damit die echten Daten unberührt bleiben
 if (process.env.DP_LAUNCHER_TEST_ROOT) {
   app.setPath('appData', process.env.DP_LAUNCHER_TEST_ROOT);
   app.setPath('userData', path.join(process.env.DP_LAUNCHER_TEST_ROOT, 'electron-minecraft-launcher'));
@@ -186,6 +188,9 @@ function encryptSecrets(settings) {
 }
 
 function decryptSecrets(settings) {
+  // Vor dem App-Start kann Windows nicht entschlüsseln. Dann bleiben die verschlüsselten Werte stehen,
+  // statt als "leer" zu gelten (sonst würde ein frühes Speichern die Anmeldung löschen).
+  if (!canEncrypt()) return settings;
   for (const [group, key] of SECRET_PATHS) {
     const value = settings[group]?.[key];
     if (value && typeof value === 'object' && typeof value.__enc === 'string') {
@@ -506,6 +511,50 @@ function getFileSha1(filePath) {
   });
 }
 
+// SHA-1 vieler Dateien (z. B. alle Mods für die Update-Prüfung): im eigenen Thread berechnet und
+// gemerkt, solange sich Datei, Größe und Änderungszeit nicht ändern. Unveränderte Mods werden nie neu gelesen.
+const fileHashCachePath = path.join(app.getPath('userData'), 'file-hash-cache.json');
+let fileHashCache = null;
+let fileHashSaveTimer = null;
+function hashCacheKey(file) {
+  try { const st = fs.statSync(file); return `${file}:${st.mtimeMs}:${st.size}`; } catch { return null; }
+}
+async function getFileSha1Many(files) {
+  if (!fileHashCache) fileHashCache = new Map(Object.entries(readJsonFile(fileHashCachePath, {}) || {}));
+  const result = {};
+  const missing = [];
+  for (const file of files) {
+    const key = hashCacheKey(file);
+    if (key && fileHashCache.has(key)) result[file] = fileHashCache.get(key);
+    else if (key) missing.push(file);
+  }
+  if (missing.length) {
+    const computed = await new Promise((resolve) => {
+      const worker = new Worker(new URL('./hashWorker.js', import.meta.url), { workerData: { files: missing } });
+      worker.once('message', resolve);
+      worker.once('error', () => resolve({}));
+      worker.once('exit', (code) => { if (code !== 0) resolve({}); });
+    });
+    for (const file of missing) {
+      const hash = computed[file];
+      if (!hash) continue;
+      result[file] = hash;
+      const key = hashCacheKey(file);
+      if (key) fileHashCache.set(key, hash);
+    }
+    clearTimeout(fileHashSaveTimer);
+    fileHashSaveTimer = setTimeout(() => {
+      const out = {};
+      for (const [key, hash] of fileHashCache) {
+        const file = key.slice(0, key.lastIndexOf(':', key.lastIndexOf(':') - 1));
+        if (fs.existsSync(file)) out[key] = hash;
+      }
+      try { writeJsonFile(fileHashCachePath, out); } catch { /* nächstes Mal */ }
+    }, 2000);
+  }
+  return result;
+}
+
 // High-Performance Download-Agenten mit TCP/TLS Keep-Alive
 const downloadHttpsAgent = new https.Agent({ keepAlive: true, maxSockets: 16, timeout: 35000 });
 const downloadHttpAgent = new http.Agent({ keepAlive: true, maxSockets: 16, timeout: 35000 });
@@ -690,7 +739,16 @@ async function downloadFileParallel(url, destPath, onProgress, { connections = 6
   if (fs.statSync(destPath).size !== total) throw new Error('Die heruntergeladene Datei ist unvollständig.');
 }
 
+// Hell oder dunkel, so wie der Launcher gleich aussehen wird. Damit startet das Fenster schon in der
+// richtigen Farbe, statt erst hell aufzublitzen.
+function startupTheme() {
+  const { darkMode = 'system', themeSeason = 'default' } = getSettings();
+  const dark = darkMode === 'on' || darkMode === 'dark' || ((darkMode === 'system' || !darkMode) && nativeTheme.shouldUseDarkColors);
+  return { dark, darkMode, themeSeason };
+}
+
 function createWindow() {
+  const theme = startupTheme();
   mainWindow = new BrowserWindow({
     title: 'dP Launcher',
     width: 1100,
@@ -699,9 +757,12 @@ function createWindow() {
     minHeight: 600,
     frame: false, // Frameless für modernes Aussehen
     titleBarStyle: 'hidden',
-    backgroundColor: '#e9edf3',
+    backgroundColor: theme.dark ? '#0b0f19' : '#e9edf3',
+    // Erst zeigen, wenn die Oberfläche gezeichnet ist (sonst sieht man kurz ein leeres Fenster)
+    show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
+      additionalArguments: [`--dp-theme=${encodeURIComponent(JSON.stringify(theme))}`],
       contextIsolation: true,
       nodeIntegration: false,
       // Für die Server-Karte: ein webview ist vom Launcher getrennt und lässt sich mit dem virtuellen Mauszeiger bedienen
@@ -712,6 +773,10 @@ function createWindow() {
   });
 
   mainWindow.setMenuBarVisibility(false);
+  let shown = false;
+  const showOnce = () => { if (!shown && mainWindow && !mainWindow.isDestroyed()) { shown = true; mainWindow.show(); } };
+  mainWindow.once('ready-to-show', showOnce);
+  setTimeout(showOnce, 4000); // Falls das Zeichnen hängt, trotzdem zeigen
 
   // Was der Launcher an sein Fenster meldet, geht (falls freigegeben) auch an die gekoppelten Handys.
   // So bekommt das Handy genau dieselben Ereignisse wie die Oberfläche, ohne dass jede Stelle sie extra schickt.
@@ -722,7 +787,7 @@ function createWindow() {
   };
 
   if (!app.isPackaged && process.env.NODE_ENV !== 'production') {
-    mainWindow.loadURL('http://localhost:5173');
+    mainWindow.loadURL(process.env.DP_DEV_URL || 'http://localhost:5173');
   } else {
     mainWindow.loadFile(path.join(__dirname, 'dist', 'index.html'));
   }
@@ -926,7 +991,7 @@ ipcMain.handle('login-microsoft', async () => {
     };
 
     saveSettings({ account });
-    return { success: true, account };
+    return { success: true, account: rendererAccount(account) };
   } catch (err) {
     console.error('Microsoft Auth Fehler:', err);
     if (err === 'error.gui.closed' || err?.message === 'error.gui.closed') {
@@ -956,17 +1021,34 @@ ipcMain.handle('logout-account', async () => {
   return { success: true };
 });
 
-function isTokenExpiredOrExpiringSoon(account) {
+// Die Oberfläche braucht nur Name, UUID und Skin, nie das Token
+function rendererAccount(account) {
+  if (!account) return account ?? null;
+  const { token, ...rest } = account;
+  return rest;
+}
+
+// minLeftMs: so viel muss die Sitzung noch gelten (Standard 5 Minuten)
+function isTokenExpiredOrExpiringSoon(account, minLeftMs = 5 * 60 * 1000) {
   if (!account || account.type !== 'microsoft') return false;
   const exp = account.token?.meta?.exp;
   if (!exp) return true;
-  // Wenn weniger als 5 Minuten übrig sind
-  return (exp - Date.now()) < 5 * 60 * 1000;
+  return (exp - Date.now()) < minLeftMs;
 }
 
-async function refreshMicrosoftAccount(account) {
-  if (!account || account.type !== 'microsoft' || !account.token?.meta?.refresh) {
-    return account;
+// Beim Spielstart muss die Sitzung für einen ganzen Spielabend reichen (Server wechseln, neu verbinden)
+const LAUNCH_SESSION_MIN_LEFT_MS = 8 * 60 * 60 * 1000;
+
+let refreshInFlight = null;
+function refreshMicrosoftAccount(account) {
+  if (!refreshInFlight) refreshInFlight = doRefreshMicrosoftAccount(account).finally(() => { refreshInFlight = null; });
+  return refreshInFlight;
+}
+
+async function doRefreshMicrosoftAccount(account) {
+  if (!account || account.type !== 'microsoft') return account;
+  if (!account.token?.meta?.refresh) {
+    throw new Error('Deine Microsoft-Anmeldung ist nicht mehr gespeichert. Bitte melde dich im Launcher einmal neu mit Microsoft an.');
   }
   try {
     const authManager = new Auth('select_account');
@@ -980,14 +1062,36 @@ async function refreshMicrosoftAccount(account) {
         token: mc.mclc(true),
         skinUrl: `https://crafthead.net/helm/${mc.profile.id}`
       };
+      // Skin-Kopf und Modell aus dem gespeicherten Stand behalten
+      const latest = getSettings().account;
+      if (latest?.uuid === refreshedAccount.uuid) {
+        refreshedAccount.skinUrl = latest.skinUrl || refreshedAccount.skinUrl;
+        refreshedAccount.skinVariant = latest.skinVariant || refreshedAccount.skinVariant;
+      }
       saveSettings({ account: refreshedAccount });
       return refreshedAccount;
     }
   } catch (err) {
     console.error('Fehler beim Aktualisieren des Microsoft-Tokens:', err);
-    throw new Error('Deine Microsoft-Sitzung ist abgelaufen. Bitte melde dich im Launcher einmal neu mit Microsoft an.');
+    const offline = /ENOTFOUND|ECONNRESET|ETIMEDOUT|EAI_AGAIN|fetch failed|network/i.test(String(err?.message || err));
+    throw new Error(offline
+      ? 'Die Microsoft-Sitzung konnte nicht erneuert werden, weil keine Internetverbindung besteht.'
+      : 'Deine Microsoft-Sitzung ist abgelaufen. Bitte melde dich im Launcher einmal neu mit Microsoft an.');
   }
-  return account;
+  throw new Error('Das Minecraft-Profil konnte beim Erneuern der Sitzung nicht geladen werden. Versuch es gleich noch einmal.');
+}
+
+// Prüft beim Start bei Mojang, ob das Token wirklich noch gilt (es kann vor Ablauf ungültig werden)
+async function isMinecraftTokenValid(account) {
+  const token = account?.token?.access_token;
+  if (!token) return false;
+  try {
+    const res = await fetch('https://api.minecraftservices.com/minecraft/profile', { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(8000) });
+    if (res.status === 401 || res.status === 403) return false;
+    return true; // Andere Antworten (z. B. kein Netz, 429) nicht als abgelaufen werten
+  } catch {
+    return true;
+  }
 }
 
 async function ensureFreshAccount(account) {
@@ -1001,13 +1105,12 @@ ipcMain.handle('get-account', async () => {
   const settings = getSettings();
   if (settings.account && settings.account.type === 'microsoft' && isTokenExpiredOrExpiringSoon(settings.account)) {
     try {
-      const refreshed = await refreshMicrosoftAccount(settings.account);
-      return refreshed;
+      return rendererAccount(await refreshMicrosoftAccount(settings.account));
     } catch (e) {
-      return settings.account;
+      return rendererAccount(settings.account);
     }
   }
-  return settings.account || null;
+  return rendererAccount(settings.account);
 });
 
 // Kopf (Gesicht plus Hut-Ebene) aus einer Skin-PNG als kleine PNG-Data-URL, oder null
@@ -1126,7 +1229,15 @@ ipcMain.handle('change-minecraft-skin', async (event, { variant = 'classic', ski
     saveSettings({ account: updatedAccount, skinHistory: history });
     currentSkinCache.clear();
 
-    return { success: true, account: updatedAccount, history };
+    // Mojang und crafthead liefern kurz noch den alten Skin: den neuen ein paar Minuten direkt merken
+    if (skinBuffer && account.uuid) {
+      currentSkinCache.set(account.uuid, {
+        at: Date.now(), ttl: 5 * 60 * 1000,
+        value: { success: true, variant, url: null, head: skinHeadDataUrl(skinBuffer), texture: skinBuffer.length < 200000 ? `data:image/png;base64,${skinBuffer.toString('base64')}` : null }
+      });
+    }
+
+    return { success: true, account: rendererAccount(updatedAccount), history };
   } catch (err) {
     console.error('Skin-Update Fehler:', err);
     return { success: false, error: err.message };
@@ -1175,7 +1286,7 @@ ipcMain.handle('get-current-skin', async () => {
   const account = getSettings().account;
   if (!account || account.type !== 'microsoft' || !account.uuid) return { success: false };
   const cached = currentSkinCache.get(account.uuid);
-  if (cached && Date.now() - cached.at < 60000) return cached.value;
+  if (cached && Date.now() - cached.at < (cached.ttl || 60000)) return cached.value;
   const value = await fetchCurrentSkin(account);
   if (value.success) {
     // Skin direkt von Mojang laden (die URL ändert sich mit jedem neuen Skin, kein veralteter Zwischenspeicher)
@@ -1813,6 +1924,62 @@ ipcMain.handle('config-orphans-scan', async (event, target) => {
   }
 });
 
+// Zu welcher Mod gehört welche Config? Das Prüfen dauert einige Sekunden, das Ergebnis bleibt gespeichert,
+// bis sich Mods oder Configs ändern.
+const configOwnerCache = new Map();
+function jarStamp(modsDir, onlyJars) {
+  try {
+    return fs.readdirSync(modsDir).filter(n => /\.jar(\.disabled)?$/i.test(n) && (!onlyJars || onlyJars.includes(n)))
+      .map(n => { const s = fs.statSync(path.join(modsDir, n)); return `${n}:${s.size}:${s.mtimeMs}`; }).sort().join('|');
+  } catch { return ''; }
+}
+async function configOwnersCached(data) {
+  const units = data.units || (() => { try { return fs.readdirSync(data.configDir).map(name => ({ name })); } catch { return []; } })();
+  const key = `${data.modsDir}#${jarStamp(data.modsDir, data.onlyJars)}#${units.map(u => u.name).sort().join('|')}#${(data.knownMods || []).length}`;
+  if (!configOwnerCache.has(key)) {
+    const result = await scanConfigsInThread({ ...data, mode: 'owners' });
+    if (result.error || !result.owners) return { success: false, error: result.error || 'Die Zuordnung ist fehlgeschlagen.', owners: {} };
+    // Icons der Mods (aus der jar), je Datei nur einmal
+    const icons = {};
+    for (const file of new Set(Object.values(result.files || {}))) {
+      try { const icon = getItemIcon(data.modsDir, 'mods', file); if (icon) icons[file] = icon; } catch { /* ohne Icon */ }
+    }
+    configOwnerCache.set(key, { owners: result.owners, files: result.files || {}, icons });
+  }
+  return { success: true, ...configOwnerCache.get(key) };
+}
+
+ipcMain.handle('config-owners', async (event, target) => {
+  try {
+    const baseDir = getConfigBaseDir(target);
+    const knownMods = target === 'test' ? draftModNames() : (currentEditTarget()?.kind === 'instance' ? [] : modNames(readJsonFile(manifestCachePath())));
+    return await configOwnersCached({ modsDir: path.join(baseDir, 'mods'), configDir: path.join(baseDir, 'config'), knownMods });
+  } catch (err) {
+    return { success: false, error: err.message, owners: {} };
+  }
+});
+
+handleAdmin('config-owners-server', async (event, { entries, modFiles } = {}) => {
+  try {
+    const files = (Array.isArray(modFiles) ? modFiles : []).map(String);
+    const modsDir = path.join(gameDir, testInstanceSubDir, 'mods');
+    const local = new Set(jarStamp(modsDir, files).split('|').filter(Boolean).map(x => x.split(':')[0]));
+    console.log(`[Config-Owner] Server: ${entries?.length || 0} Configs, ${files.length} Mod-Dateien, davon ${local.size} in der Testinstanz`);
+    const started = Date.now();
+    const res = await configOwnersCached({
+      modsDir: path.join(gameDir, testInstanceSubDir, 'mods'),
+      onlyJars: files,
+      units: (Array.isArray(entries) ? entries : []).map(e => ({ name: String(e?.name || ''), isDir: Boolean(e?.isDir) })).filter(e => e.name),
+      knownMods: [...files, ...modNames(readJsonFile(modpackDraftPath()))]
+    });
+    console.log(`[Config-Owner] Server: ${Object.keys(res.owners || {}).length} zugeordnet in ${Date.now() - started} ms${res.error ? ` (${res.error})` : ''}`);
+    return res;
+  } catch (err) {
+    console.warn('[Config-Owner] Server:', err.message);
+    return { success: false, error: err.message, owners: {} };
+  }
+});
+
 ipcMain.handle('config-orphans-delete', async (event, { names, target } = {}) => {
   try {
     const configDir = path.resolve(getConfigBaseDir(target), 'config');
@@ -1861,7 +2028,60 @@ ipcMain.handle('local-config-write', async (event, { path: relPath, content, tar
   }
 });
 
+// Name, Version und Icon der Mods, Packs und Shader. Bleibt auch nach einem Neustart gespeichert,
+// damit die Mod-Liste nicht jedes Mal alle Dateien öffnen muss.
 const itemMetadataCache = new Map();
+// v2: Icons verkleinert gespeichert
+const itemMetaCachePath = path.join(app.getPath('userData'), 'item-meta-cache-v2.json');
+let itemMetaCacheLoaded = false;
+let itemMetaSaveTimer = null;
+function loadItemMetaCache() {
+  if (itemMetaCacheLoaded) return;
+  itemMetaCacheLoaded = true;
+  try { fs.rmSync(path.join(app.getPath('userData'), 'item-meta-cache.json'), { force: true }); } catch { /* alter Stand */ }
+  const stored = readJsonFile(itemMetaCachePath, {});
+  for (const [key, value] of Object.entries(stored || {})) itemMetadataCache.set(key, value);
+}
+function saveItemMetaCacheSoon() {
+  clearTimeout(itemMetaSaveTimer);
+  itemMetaSaveTimer = setTimeout(() => {
+    // Nur Einträge zu Dateien, die es noch gibt
+    const out = {};
+    for (const [key, value] of itemMetadataCache) {
+      const file = key.slice(0, key.lastIndexOf(':', key.lastIndexOf(':') - 1));
+      if (fs.existsSync(file)) out[key] = value;
+    }
+    try { writeJsonFile(itemMetaCachePath, out); } catch { /* nächstes Mal */ }
+  }, 2000);
+}
+
+// Mod-Icons sind oft riesig (bis 1400 × 1400), angezeigt werden sie mit höchstens 40 Pixeln.
+// Verkleinert sind sie ein Bruchteil so groß, und die Liste ruckelt beim Scrollen nicht.
+const ITEM_ICON_SIZE = 96;
+function itemIconDataUrl(bytes, iconPath) {
+  const mime = getItemMimeType(iconPath);
+  const original = () => `data:${mime};base64,${Buffer.from(bytes).toString('base64')}`;
+  if (mime === 'image/svg+xml') return original();
+  try {
+    const img = nativeImage.createFromBuffer(Buffer.from(bytes));
+    const { width, height } = img.getSize();
+    if (!width || !height) return original();
+    if (width <= ITEM_ICON_SIZE && height <= ITEM_ICON_SIZE) return original();
+    const scale = ITEM_ICON_SIZE / Math.max(width, height);
+    // Pixel-Art (kleine Ausgangsgröße, z. B. 16 oder 32) bleibt scharf, alles andere wird weich verkleinert
+    const small = img.resize({ width: Math.round(width * scale), height: Math.round(height * scale), quality: 'good' });
+    return `data:image/png;base64,${small.toPNG().toString('base64')}`;
+  } catch {
+    return original();
+  }
+}
+
+// Einzelne Einträge aus einer jar/zip: zuerst nur die nötigen Bytes lesen, sonst wie bisher die ganze Datei
+function readArchiveEntries(filePath, filter) {
+  const peeked = peekZip(filePath, (name) => filter({ name }));
+  if (peeked) return peeked;
+  return unzipSync(fs.readFileSync(filePath), { filter });
+}
 
 function getItemMimeType(filename) {
   const ext = path.extname(filename).toLowerCase();
@@ -1872,6 +2092,7 @@ function getItemMimeType(filename) {
 }
 
 function extractItemMetadata(filePath, filename, stat, category) {
+  loadItemMetaCache();
   const cacheKey = `${filePath}:${stat.mtimeMs}:${stat.size}`;
   if (itemMetadataCache.has(cacheKey)) {
     return itemMetadataCache.get(cacheKey);
@@ -1882,10 +2103,7 @@ function extractItemMetadata(filePath, filename, stat, category) {
 
   try {
     if (category === 'mods' && (cleanName.endsWith('.jar') || cleanName.endsWith('.zip'))) {
-      const buf = fs.readFileSync(filePath);
-      const unzipped = unzipSync(buf, {
-        filter: f => f.name === 'fabric.mod.json' || f.name === 'quilt.mod.json' || f.name === 'META-INF/mods.toml'
-      });
+      const unzipped = readArchiveEntries(filePath, f => f.name === 'fabric.mod.json' || f.name === 'quilt.mod.json' || f.name === 'META-INF/mods.toml');
 
       const modJsonBytes = unzipped['fabric.mod.json'] || unzipped['quilt.mod.json'];
       if (modJsonBytes) {
@@ -1905,12 +2123,10 @@ function extractItemMetadata(filePath, filename, stat, category) {
 
           if (iconPath) {
             const cleanIconPath = iconPath.replace(/^(\.\/|\/)/, '');
-            const iconZip = unzipSync(buf, {
-              filter: f => f.name === cleanIconPath || f.name === iconPath
-            });
+            const iconZip = readArchiveEntries(filePath, f => f.name === cleanIconPath || f.name === iconPath);
             const imgBytes = iconZip[cleanIconPath] || iconZip[iconPath];
             if (imgBytes) {
-              meta.icon = `data:${getItemMimeType(cleanIconPath)};base64,${Buffer.from(imgBytes).toString('base64')}`;
+              meta.icon = itemIconDataUrl(imgBytes, cleanIconPath);
             }
           }
         } catch {}
@@ -1924,22 +2140,19 @@ function extractItemMetadata(filePath, filename, stat, category) {
           if (versionMatch) meta.version = versionMatch[1];
           if (logoMatch) {
             const logoPath = logoMatch[1].replace(/^(\.\/|\/)/, '');
-            const logoZip = unzipSync(buf, { filter: f => f.name === logoPath });
+            const logoZip = readArchiveEntries(filePath, f => f.name === logoPath);
             const logoBytes = logoZip[logoPath];
             if (logoBytes) {
-              meta.icon = `data:${getItemMimeType(logoPath)};base64,${Buffer.from(logoBytes).toString('base64')}`;
+              meta.icon = itemIconDataUrl(logoBytes, logoPath);
             }
           }
         } catch {}
       }
     } else if ((category === 'resourcepacks' || category === 'shaderpacks') && (cleanName.endsWith('.zip') || cleanName.endsWith('.jar'))) {
-      const buf = fs.readFileSync(filePath);
-      const unzipped = unzipSync(buf, {
-        filter: f => f.name.toLowerCase() === 'pack.png' || f.name === 'pack.mcmeta'
-      });
+      const unzipped = readArchiveEntries(filePath, f => f.name.toLowerCase() === 'pack.png' || f.name === 'pack.mcmeta');
       const packPng = unzipped['pack.png'] || unzipped['Pack.png'];
       if (packPng) {
-        meta.icon = `data:image/png;base64,${Buffer.from(packPng).toString('base64')}`;
+        meta.icon = itemIconDataUrl(packPng, 'pack.png');
       }
       if (unzipped['pack.mcmeta']) {
         try {
@@ -1955,8 +2168,7 @@ function extractItemMetadata(filePath, filename, stat, category) {
       const folderPackPng = path.join(filePath, 'pack.png');
       if (fs.existsSync(folderPackPng)) {
         try {
-          const imgBytes = fs.readFileSync(folderPackPng);
-          meta.icon = `data:image/png;base64,${imgBytes.toString('base64')}`;
+          meta.icon = itemIconDataUrl(fs.readFileSync(folderPackPng), 'pack.png');
         } catch {}
       }
     }
@@ -1965,19 +2177,23 @@ function extractItemMetadata(filePath, filename, stat, category) {
   }
 
   itemMetadataCache.set(cacheKey, meta);
+  saveItemMetaCacheSoon();
   return meta;
 }
 
 ipcMain.handle('get-installed-items', async (event, category = 'mods') => listInstalledItems(getEditInstanceDir(), category));
 
 // Mods, Resourcepacks oder Shader eines Instanz-Ordners (auch für die Handy-Anbindung)
-function listInstalledItems(instanceDir, category = 'mods') {
+// Gibt zwischendurch den Hauptprozess frei, damit der Launcher beim ersten Einlesen nicht hängt
+async function listInstalledItems(instanceDir, category = 'mods') {
   const targetDir = path.join(instanceDir, category);
   if (!fs.existsSync(targetDir)) return [];
 
   const files = fs.readdirSync(targetDir);
   const items = [];
+  let sinceYield = 0;
   for (const filename of files) {
+    if (++sinceYield >= 8) { sinceYield = 0; await new Promise(resolve => setImmediate(resolve)); }
     const fullPath = path.join(targetDir, filename);
     const stat = fs.statSync(fullPath);
     const isDir = stat.isDirectory();
@@ -2020,7 +2236,7 @@ ipcMain.handle('resolve-installed-project', async (event, { category, filename }
       return { success: false, error: 'Diese Datei ist ein Ordner und hat keine Modrinth-Seite.' };
     }
 
-    const hash = await getFileSha1(fullPath);
+    const hash = (await getFileSha1Many([fullPath]))[fullPath] || await getFileSha1(fullPath);
     if (installedProjectCache.has(hash)) return installedProjectCache.get(hash);
 
     const res = await fetch(`https://api.modrinth.com/v2/version_file/${hash}?algorithm=sha1`, {
@@ -2049,10 +2265,10 @@ ipcMain.handle('check-item-updates', async (event, { category, gameVersion = '',
     if (!fs.existsSync(dir)) return { success: true, updates: {} };
 
     const byHash = new Map();
-    for (const filename of fs.readdirSync(dir)) {
-      const fullPath = path.join(dir, filename);
-      if (fs.statSync(fullPath).isDirectory()) continue;
-      const hash = await getFileSha1(fullPath);
+    const files = fs.readdirSync(dir).filter(filename => { try { return !fs.statSync(path.join(dir, filename)).isDirectory(); } catch { return false; } });
+    const fileHashes = await getFileSha1Many(files.map(filename => path.join(dir, filename)));
+    for (const filename of files) {
+      const hash = fileHashes[path.join(dir, filename)];
       if (hash) byHash.set(hash, filename);
     }
     if (byHash.size === 0) return { success: true, updates: {} };
@@ -2176,7 +2392,7 @@ function toRendererSettings(settings) {
   if (!settings) return settings;
   // Tokens und Keys, die nur der Launcher selbst braucht, sieht die Oberfläche nie
   const { githubConfig, companion, aiConfig, ...rendererSettings } = settings;
-  return rendererSettings;
+  return { ...rendererSettings, account: rendererAccount(settings.account) };
 }
 
 // Eingebauter Arbeitsspeicher (os.totalmem gilt für Windows, macOS und Linux gleich)
@@ -2197,8 +2413,10 @@ ipcMain.handle('steam-add', async () => {
 ipcMain.handle('get-settings', () => toRendererSettings(getSettings()));
 
 ipcMain.handle('save-settings', (event, newSettings) => {
-  // Die Handy-Anbindung (mit ihrem Token) ändert nur der Launcher selbst, nie die Oberfläche über die Einstellungen
-  const { githubConfig, servers, activeServerId, adminServer, instances, companion, aiConfig, ...allowedSettings } = newSettings || {};
+  // Die Handy-Anbindung (mit ihrem Token) ändert nur der Launcher selbst, nie die Oberfläche über die Einstellungen.
+  // Account und Skins auch nicht: Die Einstellungsseite hat oft einen älteren Stand und würde sonst
+  // ein frisch erneuertes Token oder eine neue Anmeldung wieder überschreiben.
+  const { githubConfig, servers, activeServerId, adminServer, instances, companion, aiConfig, account, skinHistory, customSkins, ...allowedSettings } = newSettings || {};
   const saved = saveSettings(allowedSettings);
   if (saved) companionBroadcastSettings();
   return toRendererSettings(saved);
@@ -4843,6 +5061,52 @@ function serverBusyError() {
   return null;
 }
 
+// Was die Server überhaupt haben: Chat (Chat-Mod KOKOTO WebChat oder eigener Chat-Port), Karte, Anleitungen.
+// Fehlt etwas bei allen Servern, blendet die Oberfläche den Bereich aus. Geprüft werden die zwischengespeicherte
+// Modliste jedes Servers und seine Anleitungen (fehlen die noch, einmal kurz von GitHub holen).
+const CHAT_MOD_RE = /kokoto[-_ ]?web[-_ ]?chat/i;
+const guidesCheckedAt = new Map(); // Server-ID → Zeitpunkt der letzten Nachfrage bei GitHub
+async function serverHasGuides(server, dataDir) {
+  const file = path.join(dataDir, 'modpack-guides.json');
+  const cached = readJsonFile(file, null);
+  if (Array.isArray(cached) && cached.length) return true;
+  if (!server.owner || !server.repo) return false;
+  if (Date.now() - (guidesCheckedAt.get(server.id) || 0) < 10 * 60 * 1000) return false;
+  guidesCheckedAt.set(server.id, Date.now());
+  try {
+    const res = await fetch(`https://raw.githubusercontent.com/${server.owner}/${server.repo}/${encodeURIComponent(server.branch || 'main')}/${GUIDES_FILE}`, {
+      headers: { 'User-Agent': 'Electron-Minecraft-Launcher/1.0', 'Cache-Control': 'no-cache' },
+      signal: AbortSignal.timeout(8000)
+    });
+    if (!res.ok) return false;
+    const guides = await res.json();
+    if (!Array.isArray(guides) || !guides.length) return false;
+    if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+    writeJsonFile(file, guides);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+ipcMain.handle('chat-map-availability', async () => {
+  const result = { chat: false, map: false, guides: false, byServer: {} };
+  await Promise.all(getServers().map(async (server) => {
+    const dataDir = path.join(app.getPath('userData'), 'servers', server.id);
+    const manifest = readJsonFile(path.join(dataDir, 'manifest-cache.json')) || {};
+    const info = {
+      chat: Boolean(server.chatPort) || getManifestMods(manifest).some(m => CHAT_MOD_RE.test(`${m.slug || ''} ${m.name || ''} ${m.filename || ''}`)),
+      map: Boolean(String(server.mapUrl || manifest.serverMapUrl || '').trim()),
+      guides: await serverHasGuides(server, dataDir)
+    };
+    result.byServer[server.id] = info;
+    if (info.chat) result.chat = true;
+    if (info.map) result.map = true;
+    if (info.guides) result.guides = true;
+  }));
+  return result;
+});
+
 ipcMain.handle('servers-list', () => ({
   servers: getServers(),
   activeServerId: getSettings().activeServerId || null,
@@ -7172,16 +7436,26 @@ async function launchMinecraftNow(launchConfig = {}) {
 
     setGameStatus('preparing', 'Vorbereitung...', 5);
 
-    // Microsoft-Session validieren und bei Bedarf automatisch mit Refresh-Token erneuern
-    if (account.type === 'microsoft' && isTokenExpiredOrExpiringSoon(account)) {
-      emitGameLog('[Launcher] Microsoft-Sitzung wird automatisch aktualisiert...');
-      try {
-        account = await refreshMicrosoftAccount(account);
-        emitGameLog('[Launcher] Microsoft-Sitzung erfolgreich erneuert.');
-      } catch (authErr) {
-        setGameStatus('idle', authErr.message, 0);
-        emitGameLog(`[Fehler] ${authErr.message}`);
-        return { success: false, error: authErr.message };
+    // Microsoft-Session validieren und bei Bedarf automatisch mit Refresh-Token erneuern.
+    // Auch ein noch nicht abgelaufenes Token wird bei Mojang geprüft, es kann vorher ungültig werden.
+    // Läuft sie in den nächsten Stunden ab, wird sie gleich erneuert.
+    if (account.type === 'microsoft') {
+      const stillValid = !isTokenExpiredOrExpiringSoon(account) && await isMinecraftTokenValid(account);
+      if (!stillValid || isTokenExpiredOrExpiringSoon(account, LAUNCH_SESSION_MIN_LEFT_MS)) {
+        emitGameLog('[Launcher] Microsoft-Sitzung wird automatisch aktualisiert...');
+        try {
+          account = await refreshMicrosoftAccount(account);
+          emitGameLog('[Launcher] Microsoft-Sitzung erfolgreich erneuert.');
+        } catch (authErr) {
+          if (stillValid) {
+            // Erneuern ging gerade nicht (z. B. Microsoft kurz nicht erreichbar), die alte Sitzung gilt aber noch
+            emitGameLog(`[Launcher] Sitzung konnte nicht erneuert werden, die bisherige gilt noch: ${authErr.message}`);
+          } else {
+            setGameStatus('idle', authErr.message, 0);
+            emitGameLog(`[Fehler] ${authErr.message}`);
+            return { success: false, error: authErr.message };
+          }
+        }
       }
     }
 

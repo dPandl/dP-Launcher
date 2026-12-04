@@ -261,6 +261,10 @@ export default function ModpackEditor({ draft, published, warnings, onDraftChang
     });
 
     return filtered.sort((a, b) => {
+      if (sortBy === 'locked-first' || sortBy === 'locked-last') {
+        const diff = Number(Boolean(b.required)) - Number(Boolean(a.required));
+        return (sortBy === 'locked-first' ? diff : -diff) || (a.name || a.slug).localeCompare(b.name || b.slug, 'de', { sensitivity: 'base' });
+      }
       if (sortBy === 'name-asc') {
         return (a.name || a.slug).localeCompare(b.name || b.slug, 'de', { sensitivity: 'base' });
       }
@@ -470,6 +474,8 @@ export default function ModpackEditor({ draft, published, warnings, onDraftChang
                   <option value="name-desc">Name (Z → A)</option>
                   <option value="date-desc">Installationsdatum (Neueste)</option>
                   <option value="date-asc">Installationsdatum (Älteste)</option>
+                  <option value="locked-first">Pflicht zuerst</option>
+                  <option value="locked-last">Pflicht zuletzt</option>
                 </Dropdown>
               </div>
 

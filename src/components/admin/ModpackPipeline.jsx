@@ -34,6 +34,18 @@ function Notice({ type, children }) {
 
 const MAX_TEST_LOG_LINES = 200;
 
+// Was sich an einer Mod geändert hat: Version, Pflicht, Seite (Client/Server) oder ausgeschaltet
+const SIDE_LABELS = { both: 'Client und Server', client: 'nur Client', server: 'nur Server' };
+function describeModChange(mod) {
+  const parts = [];
+  if ((mod.fromVersion || '') !== (mod.versionNumber || '')) parts.push(`${mod.fromVersion || 'nicht festgeschrieben'} → ${mod.versionNumber}`);
+  if (mod.fromRequired !== Boolean(mod.required)) parts.push(mod.required ? 'jetzt Pflicht' : 'nicht mehr Pflicht');
+  const side = mod.side || 'both';
+  if (mod.fromSide !== side) parts.push(`${SIDE_LABELS[mod.fromSide] || mod.fromSide} → ${SIDE_LABELS[side] || side}`);
+  if (mod.fromDisabled !== Boolean(mod.disabled)) parts.push(mod.disabled ? 'ausgeschaltet' : 'wieder eingeschaltet');
+  return parts.join(', ') || 'neue Datei, gleiche Version';
+}
+
 export default function ModpackPipeline({ draft, published, settings, onPublished, selectedServer = null, bisectConfig = null, isConnected = false }) {
   // Die Server-ID aus den Einstellungen, sonst die des verbundenen Servers im Panel
   const serverId = settings?.bisectConfig?.serverId || selectedServer?.attributes?.identifier;
@@ -576,8 +588,7 @@ export default function ModpackPipeline({ draft, published, settings, onPublishe
           ))}
           {diff.changed.map(mod => (
             <div key={mod.slug} style={{ color: '#38bdf8' }}>
-              ~ {mod.name}: {mod.fromVersion || 'nicht festgeschrieben'} → {mod.versionNumber}
-              {mod.fromSide !== (mod.side || 'both') ? ` (${mod.fromSide} → ${mod.side})` : ''}
+              ~ {mod.name}: {describeModChange(mod)}
             </div>
           ))}
           {diff.removed.map(mod => (

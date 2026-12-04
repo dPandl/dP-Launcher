@@ -120,3 +120,97 @@ export function findOrphanConfigs({ modsDir, configDir, units, knownMods = [], o
     return { orphans: [], error: `Eine Mod-Datei ist nicht lesbar (${err.message}).` };
   }
 }
+
+// ─── Zu welcher Mod gehört eine Config? ─────────────────────────────────────
+// Gleiche Regeln wie oben, aber je Mod: erst der Name, dann ein Treffer im Inhalt der Mod-Datei.
+// Eine eingebettete Bibliothek wird mit der Mod genannt, die sie mitbringt ("PlayerAbilityLib (in Origins)").
+
+const ownerCache = new Map(); // Datei|Größe|Zeit -> [{ label, names }]
+
+function jarOwners(file) {
+  const stat = fs.statSync(file);
+  const key = `${file}|${stat.size}|${stat.mtimeMs}`;
+  if (!ownerCache.has(key)) {
+    const mods = inspectJar(fs.readFileSync(file));
+    const top = mods[0]?.name || path.basename(file).replace(/\.jar(\.disabled)?$/i, '');
+    const owners = mods.length
+      ? mods.map((mod, i) => ({ label: i === 0 ? top : `${mod.name} (in ${top})`, names: [mod.id, mod.name, ...(mod.provides || [])].filter(Boolean) }))
+      : [{ label: top, names: [path.basename(file)] }];
+    owners[0].names.push(path.basename(file));
+    ownerCache.set(key, owners);
+  }
+  return ownerCache.get(key);
+}
+
+function mentionsByJar(jarFiles, needles) {
+  const open = new Map(needles.map(n => [n, Buffer.from(n.toLowerCase(), 'utf8')]));
+  const found = new Map();
+  const scan = (bytes, depth, file) => {
+    const entries = unzipSync(bytes, { filter: f => /\.(class|json|json5|toml|properties|jar)$/i.test(f.name) && !/^(assets\/[^/]+\/(lang|models|blockstates)|data)\//.test(f.name) });
+    for (const [name, data] of Object.entries(entries)) {
+      if (!open.size) return;
+      if (name.endsWith('.jar')) { if (depth < 3) scan(data, depth + 1, file); continue; }
+      const text = Buffer.from(Buffer.from(data.buffer, data.byteOffset, data.byteLength).toString('latin1').toLowerCase(), 'latin1');
+      for (const [needle, bytesNeedle] of open) {
+        if (text.includes(bytesNeedle)) { found.set(needle, file); open.delete(needle); }
+      }
+    }
+  };
+  for (const file of jarFiles) {
+    if (!open.size) break;
+    try { scan(fs.readFileSync(file), 0, file); } catch { /* unlesbare Datei überspringen */ }
+  }
+  return found;
+}
+
+/**
+ * @param {object} options wie bei findOrphanConfigs
+ * @returns {{ owners: Object<string, string>, files: Object<string, string> }} Name in config/ -> Mod und deren Datei
+ */
+export function findConfigOwners({ modsDir, configDir, units, knownMods = [], onlyJars = null }) {
+  const jarFiles = list(modsDir)
+    .filter(e => e.isFile() && /\.jar(\.disabled)?$/i.test(e.name) && (!onlyJars || onlyJars.includes(e.name)))
+    .map(e => path.join(modsDir, e.name));
+  const entries = (units || list(configDir).map(e => ({ name: e.name, isDir: e.isDirectory() }))).map(u => ({ name: u.name, isDir: Boolean(u.isDir) }));
+
+  const candidates = []; // { label, tokens, acronyms, file }
+  const add = (label, names, file = null) => {
+    const tokens = new Set(names.map(norm).filter(Boolean));
+    const acronyms = new Set(names.map(acronymOf).filter(Boolean));
+    candidates.push({ label, tokens, acronyms, file });
+  };
+  for (const file of jarFiles) {
+    try {
+      // Die Mod selbst zuerst, damit eine Config nicht der eingebetteten Bibliothek zugeschrieben wird
+      jarOwners(file).forEach(o => add(o.label, o.names, file));
+    } catch { /* unlesbare Datei überspringen */ }
+  }
+  // Mods aus der Modliste ohne Datei hier (zum Beispiel reine Server-Mods)
+  knownMods.forEach(name => {
+    const short = String(name).replace(/\.jar(\.disabled)?$/i, '').replace(/[-_+ ](fabric|quilt|neoforge|forge|mc)?[-_+ ]?v?\d.*$/i, '').replace(/[-_](fabric|quilt)$/i, '');
+    if (short) add(short, [short]);
+  });
+
+  const owners = {};
+  const files = {};
+  const unsure = [];
+  for (const unit of entries) {
+    const stem = stemOf(unit.name, unit.isDir);
+    if (/^(fabric|quilt)/i.test(unit.name)) { owners[unit.name] = 'Fabric'; continue; }
+    if (/^(options|minecraft)/i.test(unit.name)) { owners[unit.name] = 'Minecraft'; continue; }
+    // Genaue Treffer zuerst ("create" gehört zu Create, nicht zu Create Fly)
+    const exact = [norm(stem), norm(String(stem).replace(SUFFIXES, ''))];
+    const hit = candidates.find(c => exact.some(e => c.tokens.has(e))) || candidates.find(c => nameMatches(stem, c.tokens, c.acronyms));
+    if (hit) { owners[unit.name] = hit.label; if (hit.file) files[unit.name] = path.basename(hit.file); continue; }
+    const needles = [...new Set([unit.name, stem, stem.replace(SUFFIXES, '')].map(s => s.toLowerCase()).filter(s => s.length >= 5))];
+    if (needles.length) unsure.push({ unit, needles });
+  }
+  if (unsure.length) {
+    const found = mentionsByJar(jarFiles, [...new Set(unsure.flatMap(u => u.needles))]);
+    for (const { unit, needles } of unsure) {
+      const file = needles.map(n => found.get(n)).find(Boolean);
+      if (file) { owners[unit.name] = candidates.find(c => c.file === file)?.label || path.basename(file); files[unit.name] = path.basename(file); }
+    }
+  }
+  return { owners, files };
+}

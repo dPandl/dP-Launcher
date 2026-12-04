@@ -13,6 +13,7 @@ import GuidesScreen from './screens/GuidesScreen.jsx';
 import MoreScreen from './screens/MoreScreen.jsx';
 import AiAssistant from '../../src/components/common/AiAssistant.jsx';
 import { aiOwners, useHasAiKey } from '../../src/utils/aiOwners.js';
+import useChatMapAvailability from '../../src/utils/useChatMapAvailability.js';
 
 // Gleiche Bereiche wie die Seitenleiste des Launchers (Chat & Karte und Einstellungen liegen unter "Mehr")
 const TABS = [
@@ -55,6 +56,10 @@ export default function App() {
   // Abgleich der Server-Mods. Läuft weiter, auch wenn man den Reiter wechselt.
   const [sync, setSync] = useState({ running: false, current: 0, total: 0, modName: '' });
   const hasAiKey = useHasAiKey(settings);
+  // Wie im Launcher: Anleitungen nur, wenn ein Server welche hat (Admins immer)
+  const chatMap = useChatMapAvailability(JSON.stringify((settings.servers || []).map(s => [s.id, s.owner, s.repo])));
+  const showGuides = Boolean(settings.enableAdminMode) || chatMap.guides;
+  useEffect(() => { if (!showGuides && tab === 'guides') setTab('play'); }, [showGuides, tab]);
   const toast = useToast();
 
   // Wie im Launcher: Server und Instanzen stehen in den Einstellungen und werden bei Änderungen neu geholt
@@ -193,7 +198,7 @@ export default function App() {
       {toast.message && <div className="toast" role="status">{toast.message}</div>}
 
       <nav className="tabs" aria-label="Hauptnavigation">
-        {TABS.map(({ id, label, Icon }) => (
+        {TABS.filter(t => t.id !== 'guides' || showGuides).map(({ id, label, Icon }) => (
           <button key={id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)} aria-current={tab === id ? 'page' : undefined}>
             <Icon size={22} strokeWidth={tab === id ? 2.4 : 2} />
             {label}

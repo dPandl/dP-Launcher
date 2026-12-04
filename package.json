@@ -9,6 +9,8 @@
   "scripts": {
     "predev": "npm run build:mobile",
     "dev": "node scripts/dev.js",
+    "dev:fresh": "node scripts/dev.js --fresh",
+    "dev:fresh:reset": "node scripts/dev.js --fresh --reset",
     "dev:vite": "vite",
     "build": "vite build",
     "build:electron": "vite build --mode electron && vite build --config vite.mobile.config.js",
@@ -60,6 +62,8 @@
       "controlPresets.js",
       "src/utils/configParser.js",
       "modResolver.js",
+      "zipPeek.js",
+      "hashWorker.js",
       "clientDefaults.js",
       "serverStore.js",
       "instanceStore.js",

@@ -6,12 +6,21 @@ import { chatBridge } from '../../../src/services/chatBridgeService.js';
 import { getActiveServer, resolveServerAddress, splitServerAddress } from '../../../src/utils/serverAddress.js';
 import { normalizeMapUrl } from '../../../src/utils/mapUrl.js';
 import { Empty, Segmented, TopBar } from '../components/Common.jsx';
+import useChatMapAvailability from '../../../src/utils/useChatMapAvailability.js';
 
 // Wie "Chat & Karte" im Launcher
 export default function ChatScreen({ onBack, toast, settings, manifest }) {
   const activeServer = getActiveServer(settings);
   const mapUrl = normalizeMapUrl(manifest?.serverMapUrl) || normalizeMapUrl(activeServer?.mapUrl);
   const [tab, setTab] = useState('chat');
+  // Nur zeigen, was der Server hat (wie im Launcher)
+  const available = useChatMapAvailability(activeServer?.id).byServer?.[activeServer?.id];
+  const showChatTab = (available ? available.chat !== false : true) || !mapUrl;
+  const showMapTab = Boolean(mapUrl);
+  useEffect(() => {
+    if (tab === 'chat' && !showChatTab && showMapTab) setTab('map');
+    if (tab === 'map' && !showMapTab) setTab('chat');
+  }, [showChatTab, showMapTab, tab]);
   const [messages, setMessages] = useState(() => chatBridge.getMessages());
   const [bridgeStatus, setBridgeStatus] = useState(chatBridge.status);
   const [account, setAccount] = useState(null);
@@ -50,11 +59,13 @@ export default function ChatScreen({ onBack, toast, settings, manifest }) {
   return (
     <div className="screen fill">
       <TopBar title="Chat & Karte" onBack={onBack} right={<span className={`chip ${bridgeStatus === 'connected' ? 'ok' : ''}`}>{statusText}</span>} />
-      <Segmented
-        value={tab}
-        onChange={setTab}
-        options={[{ id: 'chat', label: 'Chat', Icon: MessageSquare }, { id: 'map', label: 'Karte', Icon: MapIcon }]}
-      />
+      {showChatTab && showMapTab && (
+        <Segmented
+          value={tab}
+          onChange={setTab}
+          options={[{ id: 'chat', label: 'Chat', Icon: MessageSquare }, { id: 'map', label: 'Karte', Icon: MapIcon }]}
+        />
+      )}
 
       {tab === 'chat' && (
         <>

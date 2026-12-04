@@ -171,6 +171,7 @@ export function createMockApi() {
     saveSettings: async (patch) => { Object.assign(settings, patch); return { ...settings }; },
     getSystemMemory: async () => ({ totalGb: 32, maxGb: 32 }),
 
+    getChatMapAvailability: async () => ({ chat: true, map: true }),
     listServers: async () => { await wait(120); return { servers, activeServerId, adminServer: null }; },
     setActiveServer: async (id) => { activeServerId = id; bus('servers-changed').emit(null); return { success: true }; },
     checkServerStatus: async (address) => { await wait(300); return status[address] || { success: false, online: false, players: null }; },
@@ -255,6 +256,7 @@ export function createMockApi() {
     setControlPresets: async (area, changes) => ({ success: true, controls: { [area]: Object.fromEntries(Object.entries(changes).filter(([, v]) => v)) } }),
     getAvailableModpackConfigs: async () => ({ success: true, configs: Object.keys(configStore).map(p => ({ relPath: p.replace(/^config\//, ''), name: p.split('/').pop(), size: 1000, isPersonal: p.includes('sodium'), hasSecret: false, isRecommended: false, category: 'config' })) }),
     scanOrphanConfigs: async () => { await wait(900); return { success: true, orphans: [{ name: 'litematica', isDir: true }, { name: 'malilib.json', isDir: false }, { name: 'smoothboot.json', isDir: false }] }; },
+    getConfigOwners: async () => ({ success: true, owners: { 'sodium-options.json': 'Sodium', 'iris.properties': 'Iris' }, files: { 'sodium-options.json': 'sodium.jar' }, icons: { 'sodium.jar': "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%2322c55e'/%3E%3Crect x='4' y='4' width='8' height='8' fill='%2315803d'/%3E%3C/svg%3E" } }),
     deleteOrphanConfigs: async (names) => ({ success: true, deleted: names.length }),
     // Screenshots (Demo): Farbverläufe als Bilder, verteilt auf Server und Instanz
     async listScreenshots() {

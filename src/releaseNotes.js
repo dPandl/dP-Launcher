@@ -1,5 +1,29 @@
 export const releaseNotes = [
   {
+    version: '0.2.2',
+    date: '04.12.2026',
+    title: 'Einführungstour, schnellere Mod-Liste und stabilere Anmeldung',
+    whatsNew: [
+      'Beim ersten Start führt eine kurze Tour durch den Launcher. Kommt später ein neuer Bereich dazu, wird nur dieser einmal erklärt. In den Einstellungen lässt sich die Tour erneut ansehen',
+      'Bei allen Configs steht jetzt, zu welcher Mod sie gehören, mit dem Icon der Mod',
+      'Mods lassen sich nach Pflicht sortieren',
+      '„Chat & Karte“ und „Anleitungen“ erscheinen nur, wenn ein Server sie auch hat. Hat ein Server nur Chat oder nur Karte, zeigt die Seite nur das'
+    ],
+    bugFixes: [
+      'Die Anmeldung bleibt nach einem Neustart erhalten. Vorher konnte das Verlassen der Einstellungen sie wieder löschen',
+      'Seltener „Sitzung abgelaufen“ im Spiel: Beim Start prüft der Launcher die Sitzung bei Mojang und erneuert sie, wenn sie in den nächsten Stunden abläuft',
+      'Nach einem Skin-Wechsel zeigt die 3D-Ansicht sofort den neuen Skin',
+      'Beim Start blitzt das Fenster nicht mehr weiß auf',
+      'Die Mod-Liste öffnet deutlich schneller und ruckelt beim Scrollen nicht mehr',
+      'Hinweisfelder wie „_info“ in JSON-Configs erscheinen als Infotext statt als Eingabefeld',
+      'Gespeicherte Datumszeilen in .properties-Configs werden nicht mehr als Beschreibung angezeigt'
+    ],
+    adjustments: [
+      'Der Design-Kasten unten in der Seitenleiste ist weg, das aktive Design steht in der Titelleiste',
+      'Server-Admin: Die Liste vor dem Veröffentlichen zeigt, ob eine Mod Pflicht wurde oder die Seite gewechselt hat, statt einer gleichen Version'
+    ]
+  },
+  {
     version: '0.2.1',
     date: '04.12.2026',
     title: 'Server auf Standard zurücksetzen',

@@ -176,6 +176,7 @@ export function createRemoteApi() {
 
     // Server und Instanzen
     listServers: () => invoke('servers-list'),
+    getChatMapAvailability: () => invoke('chat-map-availability'),
     setActiveServer: (id) => invoke('servers-set-active', id),
     checkServerStatus: (address) => invoke('check-server-status', address),
     onServersChanged: on('servers-changed'),
@@ -281,6 +282,8 @@ export function createRemoteApi() {
     scanOrphanConfigs: (target) => invoke('config-orphans-scan', target),
     deleteOrphanConfigs: (names, target) => invoke('config-orphans-delete', { names, target }),
     scanServerOrphanConfigs: (payload) => invoke('config-orphans-server', payload),
+    getConfigOwners: (target) => invoke('config-owners', target),
+    getServerConfigOwners: (payload) => invoke('config-owners-server', payload),
     aiGetConfig: () => invoke('ai-get-config'),
     aiListModels: () => invoke('ai-list-models'),
     aiLogSources: () => invoke('ai-log-sources'),

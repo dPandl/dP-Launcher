@@ -392,6 +392,7 @@ export default function AiAssistant({ onNavigate, isAdmin = false, owners = [], 
       <button
         type="button"
         className={`ai-fab ${open ? 'open' : ''}`}
+        data-tour="ai"
         onClick={() => setOpen(v => !v)}
         title="KI-Assistent"
         aria-label={open ? 'KI-Assistent schließen' : 'KI-Assistent öffnen'}

@@ -10,6 +10,7 @@ import ConfigVisualEditor from '../common/ConfigVisualEditor';
 import ConfigCleanupDialog from '../common/ConfigCleanupDialog';
 import { BrushCleaning } from 'lucide-react';
 import { useConfigFocus } from '../../utils/configFocus';
+import { ownerHint, ownerIcon } from '../../utils/configOwner';
 
 // Zuletzt geladene Dateilisten, damit beim erneuten Öffnen sofort etwas da ist
 const configListCache = new Map();
@@ -48,6 +49,41 @@ export default function ServerConfigEditor({
       modFiles: mods.map(f => f.name).filter(n => /\.jar(\.disabled)?$/i.test(n))
     });
   };
+
+  // Zu welcher Mod eine Config gehört. Geprüft wird mit den Mod-Dateien der Testinstanz, die auch auf dem Server liegen.
+  const [ownerInfo, setOwnerInfo] = useState(null);
+  const owners = ownerInfo?.owners || {};
+  const [ownersState, setOwnersState] = useState(''); // '' | 'loading' | Fehlertext
+  const ownersFor = useRef('');
+  const ownerServerId = selectedServer?.attributes?.identifier;
+  useEffect(() => {
+    const serverId = ownerServerId;
+    if (!serverId || !isConnected || !window.electronAPI?.getServerConfigOwners || ownersFor.current === serverId) return undefined;
+    ownersFor.current = serverId;
+    let cancelled = false;
+    setOwnersState('loading');
+    (async () => {
+      try {
+        const [configs, mods] = await Promise.all([
+          BisectService.listFiles(serverId, '/config', bisectConfig),
+          BisectService.listFiles(serverId, '/mods', bisectConfig)
+        ]);
+        const res = await window.electronAPI.getServerConfigOwners({
+          entries: configs.map(f => ({ name: f.name, isDir: Boolean(f.mode && f.mode.startsWith('d')) })),
+          modFiles: mods.map(f => f.name).filter(n => /\.jar(\.disabled)?$/i.test(n))
+        });
+        if (cancelled) return;
+        if (res?.success) { setOwnerInfo(res); setOwnersState(''); }
+        else { setOwnersState(res?.error || 'Zuordnung fehlgeschlagen'); console.warn('[Config-Owner]', res?.error); }
+      } catch (err) {
+        ownersFor.current = '';
+        if (!cancelled) setOwnersState(err.message || 'Zuordnung fehlgeschlagen');
+        console.warn('[Config-Owner]', err);
+      }
+    })();
+    // Abgebrochen (anderer Server, Verbindung weg): beim nächsten Mal neu holen
+    return () => { cancelled = true; ownersFor.current = ''; };
+  }, [ownerServerId, isConnected]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Auf dem Server gibt es keinen Papierkorb: Ausgewähltes wird nach config-entfernt/ verschoben
   const removeOnServer = async (items) => {
@@ -290,6 +326,12 @@ export default function ServerConfigEditor({
               <BrushCleaning size={13} />
               <span>Aufräumen</span>
             </button>
+            {ownersState && (
+              <div className="config-owner-status" title={ownersState === 'loading' ? undefined : ownersState}>
+                {ownersState === 'loading' ? <RefreshCw size={11} className="spin" /> : <AlertCircle size={11} />}
+                <span>{ownersState === 'loading' ? 'Mods werden zugeordnet …' : 'Mods konnten nicht zugeordnet werden'}</span>
+              </div>
+            )}
           </div>
         )}
         {cleaning && (
@@ -325,6 +367,7 @@ export default function ServerConfigEditor({
                       <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                         <Folder size={12} style={{ color: 'var(--color-primary)' }} />
                         <span>{category}</span>
+                        {ownerHint(owners, `config/${category}/x`, category) && <span className="config-owner inline">{ownerHint(owners, `config/${category}/x`, category)}</span>}
                         <span style={{ fontSize: '10px', opacity: 0.6, fontWeight: 500 }}>({files.length})</span>
                       </div>
                       <ChevronDown
@@ -349,13 +392,16 @@ export default function ServerConfigEditor({
                               onClick={() => loadFile(file)}
                             >
                               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
-                                <FileText
+                                {ownerIcon(ownerInfo, file.path) && !file.path.slice(7).includes('/')
+                                  ? <img src={ownerIcon(ownerInfo, file.path)} alt="" className="config-mod-icon" draggable={false} />
+                                  : <FileText
                                   size={14}
                                   className="config-file-icon"
                                   style={{ color: isSelected ? 'var(--color-primary)' : '#94a3b8', flexShrink: 0, transition: 'color 0.15s ease' }}
-                                />
-                                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                  {file.name}
+                                />}
+                                <span className="config-file-label">
+                                  <span className="config-file-name">{file.name}</span>
+                                  {!file.path.slice(7).includes('/') && ownerHint(owners, file.path, "") && <span className="config-owner">{ownerHint(owners, file.path, "")}</span>}
                                 </span>
                               </div>
                               {isSelected && <ChevronRight size={14} style={{ flexShrink: 0 }} />}

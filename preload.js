@@ -1,6 +1,19 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
+// Design schon vor dem ersten Zeichnen setzen (kommt vom Hauptprozess), damit nichts hell aufblitzt
+let startupTheme = null;
+try {
+  const arg = process.argv.find(a => a.startsWith('--dp-theme='));
+  if (arg) startupTheme = JSON.parse(decodeURIComponent(arg.slice('--dp-theme='.length)));
+} catch { /* ohne Vorgabe */ }
+if (startupTheme) {
+  const applyTheme = () => document.documentElement?.setAttribute('data-theme', startupTheme.dark ? 'dark' : 'light');
+  applyTheme();
+  window.addEventListener('DOMContentLoaded', applyTheme, { once: true });
+}
+
 contextBridge.exposeInMainWorld('electronAPI', {
+  startupTheme,
   // Account & Authentication
   loginMicrosoft: () => ipcRenderer.invoke('login-microsoft'),
   loginOffline: (username) => ipcRenderer.invoke('login-offline', username),
@@ -59,6 +72,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   // Server-Verwaltung
   listServers: () => ipcRenderer.invoke('servers-list'),
+  getChatMapAvailability: () => ipcRenderer.invoke('chat-map-availability'),
   addServer: (input) => ipcRenderer.invoke('servers-add', input),
   updateServer: (id, data) => ipcRenderer.invoke('servers-update', { id, data }),
   setActiveServer: (id) => ipcRenderer.invoke('servers-set-active', id),
@@ -227,6 +241,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   scanOrphanConfigs: (target) => ipcRenderer.invoke('config-orphans-scan', target),
   deleteOrphanConfigs: (names, target) => ipcRenderer.invoke('config-orphans-delete', { names, target }),
   scanServerOrphanConfigs: (payload) => ipcRenderer.invoke('config-orphans-server', payload),
+  getConfigOwners: (target) => ipcRenderer.invoke('config-owners', target),
+  getServerConfigOwners: (payload) => ipcRenderer.invoke('config-owners-server', payload),
   getKeybinds: (ownerKey) => ipcRenderer.invoke('keybinds-get', ownerKey),
   setKeybind: (ownerKey, id, key) => ipcRenderer.invoke('keybinds-set', { ownerKey, id, key }),
   setControllerBind: (ownerKey, id, input) => ipcRenderer.invoke('controller-set', { ownerKey, id, input }),

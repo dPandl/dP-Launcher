@@ -55,7 +55,7 @@ function parseSystemMessage(text) {
   };
 }
 
-export default function ServerChatView({ account, settings, manifest, onOpenProfile }) {
+export default function ServerChatView({ account, settings, manifest, onOpenProfile, available }) {
   const serverAddress = resolveServerAddress(settings, manifest);
   const [tab, setTab] = useState('chat'); // 'chat' | 'map'
   const [mapReloadKey, setMapReloadKey] = useState(0);
@@ -63,6 +63,15 @@ export default function ServerChatView({ account, settings, manifest, onOpenProf
   const activeServer = getActiveServer(settings);
   // Die Karten-Adresse aus dem Manifest auf GitHub gilt vor der aus der Serverdatei
   const mapUrl = normalizeMapUrl(manifest?.serverMapUrl) || normalizeMapUrl(activeServer?.mapUrl);
+  // Nur zeigen, was der Server hat. Hat er keins von beiden, bleibt alles wie gehabt (z. B. Chat erst einrichten)
+  const hasChat = available ? available.chat !== false : true;
+  const hasMap = Boolean(mapUrl);
+  const showChatTab = hasChat || !hasMap;
+  const showMapTab = hasMap;
+  useEffect(() => {
+    if (tab === 'chat' && !showChatTab && showMapTab) setTab('map');
+    if (tab === 'map' && !showMapTab) setTab('chat');
+  }, [showChatTab, showMapTab, tab]);
 
   const handleSelectServer = async (id) => {
     if (!window.electronAPI || !id || id === activeServer?.id) return;
@@ -273,6 +282,7 @@ export default function ServerChatView({ account, settings, manifest, onOpenProf
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', flexShrink: 0 }}>
+        {showChatTab && showMapTab && (
         <div className="segmented-control">
           <button type="button" className={`segmented-control-btn ${tab === 'chat' ? 'active' : ''}`} onClick={() => setTab('chat')}>
             <MessageSquare size={15} /> Chat
@@ -281,6 +291,7 @@ export default function ServerChatView({ account, settings, manifest, onOpenProf
             <MapIcon size={15} /> Karte
           </button>
         </div>
+        )}
 
         {tab === 'map' && mapUrl && (
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginLeft: 'auto' }}>

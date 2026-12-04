@@ -34,8 +34,11 @@ function optionsFromComment(text) {
   return opts.length >= 2 && opts.length <= 40 && opts.every(o => o.length <= 60 && !/\s{2,}/.test(o)) ? opts : null;
 }
 
+// Java schreibt beim Speichern einer .properties-Datei das Datum als Kommentar dazu ("Fri Nov 13 19:40:16 CET 2026")
+const SAVE_DATE_RE = /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{1,2} \d{2}:\d{2}:\d{2} \S+ \d{4}$/;
+
 function cleanComment(lines) {
-  return lines.map(l => l.trim()).filter(Boolean).join('\n');
+  return lines.map(l => l.trim()).filter(l => l && !SAVE_DATE_RE.test(l)).join('\n');
 }
 
 // ─── JSON, JSON5, JSONC ─────────────────────────────────────────────────────
@@ -149,6 +152,14 @@ function parseJsonTree(text) {
   return root;
 }
 
+// Felder wie "_info", "_comment" oder "//" sind in JSON nur Hinweise für den Leser, keine Einstellungen
+const NOTE_KEY = /^(?:_+(?:info|comments?|notes?|readme|help|description|desc|docs?|about)?_*|\/\/.*|#.*|(?:comments?|notes?|readme)_*)$/i;
+const isNoteEntry = (key, node) => NOTE_KEY.test(String(key)) && (
+  (node.type === 'prim' && node.valType === 'string') ||
+  (node.type === 'array' && node.elements.length && node.elements.every(el => el.type === 'prim' && el.valType === 'string'))
+);
+const noteText = (node) => node.type === 'array' ? node.elements.map(el => el.value).join('\n') : String(node.value);
+
 function jsonItems(text) {
   const items = [];
   const root = parseJsonTree(text);
@@ -157,7 +168,10 @@ function jsonItems(text) {
     const key = path[path.length - 1];
     if (node.type === 'object') {
       if (path.length) items.push({ type: 'section', title: path.join(' › '), depth: depth - 1, description: comment });
-      node.entries.forEach(e => walk(e.node, [...path, e.key], depth + 1, e.comment));
+      node.entries.forEach(e => {
+        if (isNoteEntry(e.key, e.node)) items.push({ type: 'note', text: noteText(e.node), depth });
+        else walk(e.node, [...path, e.key], depth + 1, e.comment);
+      });
     } else if (node.type === 'array') {
       const prims = node.elements.every(el => el.type === 'prim');
       if (prims && path.length) {

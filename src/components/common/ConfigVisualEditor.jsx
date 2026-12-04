@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Code, Plus, Sparkles, X } from 'lucide-react';
+import { Code, Info, Plus, Sparkles, X } from 'lucide-react';
 import Dropdown from './Dropdown';
 import { parseConfig, applyConfigEdit, prettifyConfigKey } from '../../utils/configParser';
 
@@ -65,6 +65,14 @@ export default function ConfigVisualEditor({ fileName, content, onChange, focus,
       {visualConfigItems.map((item, i) => {
         // Untergruppen leicht einrücken (z. B. "quality" in sodium-options.json)
         const indent = Math.min(item.depth || 0, 4) * 14;
+        if (item.type === 'note') {
+          return (
+            <div key={i} className="lce-note" style={{ marginLeft: `${indent}px` }}>
+              <Info size={14} style={{ flexShrink: 0, marginTop: '1px' }} />
+              <span>{item.text}</span>
+            </div>
+          );
+        }
         if (item.type === 'section') {
           return (
             <div

@@ -2,8 +2,9 @@ import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Save, Palette, Cpu, Link, Search, Check, MonitorCog, Moon, Sun, Monitor, Zap, Minimize2, EyeOff, LayoutTemplate,
-  ServerCog, Server, Sparkles, Pipette, Calendar, Flower2, Leaf, CloudSnow, X, Gamepad2
+  ServerCog, Server, Sparkles, Pipette, Calendar, Flower2, Leaf, CloudSnow, X, Gamepad2, Compass
 } from 'lucide-react';
+import { restartTour } from '../utils/tourEvents';
 import { SEASONS, applySeasonTheme } from '../services/seasonManager';
 import ThemeStudio from './common/ThemeStudio';
 import AiSettingsCard from './common/AiSettingsCard';
@@ -51,8 +52,10 @@ export default function SettingsView({ settings, setSettings, onReloadManifest }
     return () => {
       const form = latestFormRef.current;
       if (!form || JSON.stringify(form) === JSON.stringify(latestSettingsRef.current)) return;
-      window.electronAPI?.saveSettings(form);
-      setSettingsRef.current?.(form);
+      // Was die Tour gesehen hat, merkt sich der Launcher selbst; ein älterer Stand hier darf es nicht überschreiben
+      const { tourSeen, ...rest } = form;
+      window.electronAPI?.saveSettings(rest);
+      setSettingsRef.current?.(prev => ({ ...prev, ...rest }));
     };
   }, []);
 
@@ -117,10 +120,11 @@ export default function SettingsView({ settings, setSettings, onReloadManifest }
   };
 
   const handleSave = async () => {
+    const { tourSeen, ...rest } = formData;
     if (window.electronAPI) {
-      await window.electronAPI.saveSettings(formData);
+      await window.electronAPI.saveSettings(rest);
     }
-    setSettings(formData);
+    setSettings(prev => ({ ...prev, ...rest }));
     applySeasonTheme(formData.themeSeason || 'default', formData.darkMode || 'system', formData.customTheme);
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
@@ -782,6 +786,22 @@ export default function SettingsView({ settings, setSettings, onReloadManifest }
           </div>
         </div>
       )}
+
+      {/* Einführungstour */}
+      <div className="glass-card">
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <Compass size={20} style={{ color: 'var(--color-primary)' }} />
+            <div>
+              <h2 style={{ fontSize: '17px', fontWeight: 700, color: 'var(--text-main)', margin: 0 }}>Einführung</h2>
+              <p style={{ fontSize: '12.5px', color: 'var(--text-muted)', margin: '2px 0 0 0', lineHeight: 1.45 }}>
+                Die kurze Tour durch den Launcher, die beim ersten Start kommt.
+              </p>
+            </div>
+          </div>
+          <button className="btn-secondary" onClick={restartTour}>Tour erneut ansehen</button>
+        </div>
+      </div>
 
       <AiSettingsCard
         enabled={formData.aiButton !== false}

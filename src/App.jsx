@@ -1,4 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
+import useChatMapAvailability from './utils/useChatMapAvailability';
+import Tour from './components/common/Tour';
+import { pickTourSteps, trackedIds } from './utils/tourSteps';
+import { TOUR_RESTART_EVENT } from './utils/tourEvents';
 import LandingPage from './components/LandingPage';
 import Titlebar from './components/Titlebar';
 import Sidebar from './components/Sidebar';
@@ -52,7 +56,9 @@ export default function App() {
   const [tabHistory, setTabHistory] = useState(['play']);
   // Die Vorschau auf der Webseite kann die Jahreszeit per Adresse vorgeben (?season=winter)
   const seasonParam = urlParams?.get('season');
-  const initialSeason = ['default', 'auto', 'spring', 'summer', 'autumn', 'winter'].includes(seasonParam) ? seasonParam : 'default';
+  // Im Launcher kommt das Design vom Hauptprozess, damit es nicht erst im Standard-Design aufblitzt
+  const startupTheme = isElectron ? window.electronAPI.startupTheme : null;
+  const initialSeason = ['default', 'auto', 'spring', 'summer', 'autumn', 'winter'].includes(seasonParam) ? seasonParam : (startupTheme?.themeSeason || 'default');
 
   const [settings, setSettings] = useState({
     // Nur in der Vorschau im Browser (ohne Electron): ein erfundener Beispiel-Server
@@ -68,7 +74,7 @@ export default function App() {
       color3: '#ec4899',
       angle: 135
     },
-    darkMode: 'system',
+    darkMode: startupTheme?.darkMode || 'system',
     ramMax: 6,
     serverIp: '',
     manifestUrl: '',
@@ -92,6 +98,9 @@ export default function App() {
   const [updateCheck, setUpdateCheck] = useState({ status: 'idle', checkedAt: null });
   const dismissedUpdateRef = useRef(null);
   const [account, setAccount] = useState(null);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const [tour, setTour] = useState(null); // { steps, isNews }
+  const lastTourKeyRef = useRef('');
   const [contentScrolled, setContentScrolled] = useState(false);
   const contentAreaRef = useRef(null);
 
@@ -164,6 +173,47 @@ export default function App() {
     setSettings(prev => ({ ...prev, ...patch }));
     await window.electronAPI?.saveSettings(patch);
   };
+
+  // Einführungstour: beim ersten Start ganz, nach Updates nur neue Schritte (siehe utils/tourSteps.js)
+  const openTour = (full) => {
+    const { steps, isNews } = pickTourSteps({
+      seen: settings.tourSeen,
+      full,
+      ctx: { isAdmin },
+      exists: (selector) => Boolean(document.querySelector(selector))
+    });
+    if (steps.length) setTour({ steps, isNews });
+  };
+  const finishTour = () => {
+    const shown = trackedIds(tour?.steps || []);
+    const seen = Array.from(new Set([...(Array.isArray(settings.tourSeen) ? settings.tourSeen : []), ...shown]));
+    setTour(null);
+    updateSettings({ tourSeen: seen });
+  };
+  // "Chat & Karte" nur, wenn irgendein Server Chat oder Karte hat
+  const chatMap = useChatMapAvailability(`${JSON.stringify((settings.servers || []).map(s => [s.id, s.chatPort, s.mapUrl]))}|${manifest?.modpackVersion || ''}|${manifest?.serverMapUrl || ''}`);
+  const showChat = chatMap.chat || chatMap.map;
+  // Admins schreiben die Anleitungen selbst und sehen den Bereich deshalb immer
+  const showGuides = isAdmin || chatMap.guides;
+  useEffect(() => {
+    if ((!showChat && currentTab === 'chat') || (!showGuides && currentTab === 'guides')) handleTabChange('play');
+  }, [showChat, showGuides, currentTab]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const tourKey = [showChat, showGuides, isAdmin, hasAiKey, settings?.aiButton !== false, settings.tvMode === true].join('|');
+  const blockingModal = showUpdateModal || showSteamModal || Boolean(incomingServerFile) || showCompanion;
+  useEffect(() => {
+    // Erst wenn feststeht, welche Bereiche es gibt. Taucht später ein Bereich auf (Anleitungen, Chat & Karte,
+    // Admin-Modus, KI-Knopf), wird neu geprüft und nur dieser eine Schritt erklärt.
+    if (!settingsLoaded || !chatMap.loaded || blockingModal || tour || lastTourKeyRef.current === tourKey) return undefined;
+    // Kurz warten, bis Seitenleiste und Knöpfe stehen
+    const timer = setTimeout(() => { lastTourKeyRef.current = tourKey; openTour(false); }, 800);
+    return () => clearTimeout(timer);
+  }, [settingsLoaded, chatMap.loaded, blockingModal, tour, tourKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const onRestart = () => { handleTabChange('play'); setTimeout(() => openTour(true), 300); };
+    window.addEventListener(TOUR_RESTART_EVENT, onRestart);
+    return () => window.removeEventListener(TOUR_RESTART_EVENT, onRestart);
+  });
 
   const handleDraftChange = async (nextDraft) => {
     const result = await window.electronAPI.saveModpackDraft(nextDraft);
@@ -415,6 +465,7 @@ export default function App() {
       window.electronAPI.getSettings().then(loadedSettings => {
         if (loadedSettings) {
           setSettings(loadedSettings);
+          setSettingsLoaded(true);
           if (loadedSettings.account) setAccount(loadedSettings.account);
           const seasonConfig = applySeasonTheme(
             loadedSettings.themeSeason || 'default',
@@ -426,7 +477,8 @@ export default function App() {
       });
 
     } else {
-      // Browser Dev-Modus
+      // Browser Dev-Modus (mit ?tour startet die Einführung zum Ausprobieren)
+      if (new URLSearchParams(window.location.search).has('tour')) setSettingsLoaded(true);
       const seasonConfig = applySeasonTheme('default', 'system');
       setActiveSeason(seasonConfig);
     }
@@ -500,6 +552,8 @@ export default function App() {
           account={account}
           isAdmin={isAdmin}
           tvMode={tvMode}
+          showChat={showChat}
+          showGuides={showGuides}
           onOpenCompanion={window.electronAPI?.companionState ? () => setShowCompanion(true) : undefined}
         />
 
@@ -556,6 +610,7 @@ export default function App() {
 
               {currentTab === 'chat' && (
                 <ServerChatView
+                  available={chatMap.byServer?.[settings.activeServerId]}
                   account={account}
                   settings={settings}
                   manifest={manifest}
@@ -633,6 +688,7 @@ export default function App() {
       )}
 
       {showSteamModal && <SteamModal onClose={closeSteamModal} />}
+      {tour && <Tour steps={tour.steps} isNews={tour.isNews} onFinish={finishTour} />}
       {showCompanion && <CompanionModal onClose={() => setShowCompanion(false)} />}
 
       {/* KI-Assistent (eigener Key, zeigt Configs, ändert nichts). Ohne Key nur im Admin-Modus sichtbar */}

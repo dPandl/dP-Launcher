@@ -54,6 +54,7 @@ export default function Titlebar({ activeSeason, currentVersion, tvMode = false,
         {onOpenCompanion && (
           <button
             className="titlebar-btn"
+            data-tour="companion"
             title="Handy-Anbindung: den Launcher vom Handy steuern"
             aria-label="Handy-Anbindung"
             onClick={onOpenCompanion}
@@ -63,6 +64,7 @@ export default function Titlebar({ activeSeason, currentVersion, tvMode = false,
         )}
         <button
           className={`titlebar-btn ${tvMode ? 'active' : ''}`}
+          data-tour="tv-mode"
           title={tvMode ? 'TV-Modus ausschalten' : 'TV-Modus einschalten (Controller und Tastatur)'}
           aria-pressed={!!tvMode}
           onClick={onToggleTv}

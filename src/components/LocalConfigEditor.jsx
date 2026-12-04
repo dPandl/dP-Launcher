@@ -4,6 +4,7 @@ import {
   Sliders, Code, ChevronRight, ChevronDown, FileCode, SlidersHorizontal, ArrowLeft, Trash2, Plus, X, Sparkles
 } from 'lucide-react';
 import { useConfigFocus } from '../utils/configFocus';
+import { ownerHint, ownerIcon } from '../utils/configOwner';
 import { appConfirm, appAlert } from '../utils/appDialog';
 import ConfigVisualEditor from './common/ConfigVisualEditor';
 import ConfigCleanupDialog from './common/ConfigCleanupDialog';
@@ -45,6 +46,25 @@ export default function LocalConfigEditor({ target, ownerKey } = {}) {
   const hasUnsavedChanges = fileContent !== initialContent;
 
   // Lädt die Liste aller lokalen Config-Dateien
+  // Zu welcher Mod eine Config gehört (dauert beim ersten Mal einige Sekunden, kommt nach der Liste)
+  const [ownerInfo, setOwnerInfo] = useState(null);
+  const owners = ownerInfo?.owners || {};
+  const [ownersState, setOwnersState] = useState(''); // '' | 'loading' | Fehlertext
+  const ownersLoaded = useRef('');
+  useEffect(() => {
+    const stamp = configFiles.map(f => f.path).join('|');
+    if (!configFiles.length || !window.electronAPI?.getConfigOwners || ownersLoaded.current === stamp) return undefined;
+    ownersLoaded.current = stamp;
+    let cancelled = false;
+    setOwnersState('loading');
+    window.electronAPI.getConfigOwners(target).then(res => {
+      if (cancelled) return;
+      if (res?.success) { setOwnerInfo(res); setOwnersState(''); }
+      else setOwnersState(res?.error || 'Zuordnung fehlgeschlagen');
+    }).catch(err => { if (!cancelled) setOwnersState(err?.message || 'Zuordnung fehlgeschlagen'); });
+    return () => { cancelled = true; if (ownersLoaded.current === stamp) ownersLoaded.current = ''; };
+  }, [configFiles, target]);
+
   const loadFileList = async (keepSelection = true) => {
     if (!window.electronAPI?.getLocalConfigFiles) return;
     setIsLoadingList(true);
@@ -275,6 +295,12 @@ export default function LocalConfigEditor({ target, ownerKey } = {}) {
             </button>
           </div>
         )}
+        {ownersState && (
+          <div className="config-owner-status" title={ownersState === 'loading' ? undefined : ownersState} style={{ padding: '0 12px' }}>
+            {ownersState === 'loading' ? <RefreshCw size={11} className="spin" /> : <AlertCircle size={11} />}
+            <span>{ownersState === 'loading' ? 'Mods werden zugeordnet …' : 'Mods konnten nicht zugeordnet werden'}</span>
+          </div>
+        )}
         {cleaning && (
           <ConfigCleanupDialog
             scan={() => window.electronAPI.scanOrphanConfigs(target)}
@@ -310,6 +336,7 @@ export default function LocalConfigEditor({ target, ownerKey } = {}) {
                     <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0, overflow: 'hidden' }}>
                       <Folder size={13} style={{ color: 'var(--color-primary)', flexShrink: 0 }} />
                       <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{category}</span>
+                      {ownerHint(owners, `config/${category}/x`, category) && <span className="config-owner inline">{ownerHint(owners, `config/${category}/x`, category)}</span>}
                       <span style={{ fontSize: '10.5px', opacity: 0.6, fontWeight: 500, flexShrink: 0 }}>({files.length})</span>
                     </div>
                     {shareStatus && <FolderShareMark states={files.map(f => shareStatus(f.path)).filter(Boolean)} />}
@@ -337,7 +364,9 @@ export default function LocalConfigEditor({ target, ownerKey } = {}) {
                             title={file.path}
                           >
                             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
-                              <FileText
+                              {ownerIcon(ownerInfo, file.path) && !file.path.slice(7).includes('/')
+                                ? <img src={ownerIcon(ownerInfo, file.path)} alt="" className="config-mod-icon" draggable={false} />
+                                : <FileText
                                 size={14}
                                 className="config-file-icon"
                                 style={{
@@ -345,9 +374,10 @@ export default function LocalConfigEditor({ target, ownerKey } = {}) {
                                   flexShrink: 0,
                                   transition: 'color 0.15s ease'
                                 }}
-                              />
-                              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                {file.name}
+                              />}
+                              <span className="config-file-label">
+                                <span className="config-file-name">{file.name}</span>
+                                {!file.path.slice(7).includes('/') && ownerHint(owners, file.path, "") && <span className="config-owner">{ownerHint(owners, file.path, "")}</span>}
                               </span>
                             </div>
                             {shareStatus && <FileShareMark state={shareStatus(file.path)} />}
