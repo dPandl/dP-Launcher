@@ -34,7 +34,7 @@ function Dialog({ title, icon: Icon, onClose, children, busy }) {
 const EMPTY_FORM = { name: '', description: '', address: '', github: '', branch: 'main', chatPort: '', mapUrl: '' };
 
 // Reiter Server: die Startseite des gewählten Servers, oben mit der Auswahl aller Server
-export default function ServersView({ settings, isAdmin = false, onImportFile, playViewProps }) {
+export default function ServersView({ settings, isAdmin = false, onImportFile, playViewProps, manageOnly = false }) {
   const servers = getServers(settings);
   const activeServer = getActiveServer(settings);
   const hasApp = Boolean(window.electronAPI);
@@ -200,9 +200,11 @@ export default function ServersView({ settings, isAdmin = false, onImportFile, p
               <button type="button" className="btn-secondary" title="Server bearbeiten" onClick={() => openEdit(activeServer)} style={{ padding: '8px 10px' }}>
                 <Pencil size={15} />
               </button>
-              <button type="button" className="btn-secondary" title="Ordner öffnen" onClick={() => hasApp && window.electronAPI.openServerFolder(activeServer.id)} style={{ padding: '8px 10px' }}>
-                <FolderOpen size={15} />
-              </button>
+              {(!hasApp || window.electronAPI.openServerFolder) && (
+                <button type="button" className="btn-secondary" title="Ordner öffnen" onClick={() => hasApp && window.electronAPI.openServerFolder(activeServer.id)} style={{ padding: '8px 10px' }}>
+                  <FolderOpen size={15} />
+                </button>
+              )}
               {window.electronAPI?.resetServer && (
                 <button type="button" className="btn-secondary" title="Auf Standard zurücksetzen" aria-label="Auf Standard zurücksetzen" onClick={() => setResetFor({ server: activeServer, parts: { settings: true, mods: true, packs: false } })} style={{ padding: '8px 10px' }}>
                   <RotateCcw size={15} />
@@ -231,7 +233,7 @@ export default function ServersView({ settings, isAdmin = false, onImportFile, p
         </div>
       )}
 
-      {activeServer ? (
+      {activeServer && manageOnly ? null : activeServer ? (
         <>
           <PlayView {...playViewProps} />
 

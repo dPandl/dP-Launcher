@@ -441,8 +441,58 @@ function yamlItems(text) {
 
 // ─── Properties, options.txt und andere "schlüssel=wert"-Dateien ────────────
 
+const PROPERTY_LINE = /^(\s*)([^=:\s#!][^=:]*?)\s*([=:])\s*(.*)$/;
+const COMMENT_MARK = /^(#+|!+|\/\/+)\s?/;
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// Java sammelt beim Speichern alle Erklärungen als Datei-Kopf über der ersten Einstellung. Zeilen wie
+// "weather.city: ..." gehören zu dieser Einstellung, der Rest ist ein Hinweis zur ganzen Datei.
+function splitPropertiesHeader(lines, keys) {
+  const known = [...keys].sort((a, b) => b.length - a.length);
+  const anyKey = known.map(escapeRe).join('|');
+  const lead = new RegExp(`^(${anyKey})((?:/[\\w-]+)*)(?=[\\s:]|$)\\s*:?\\s*`);
+  const byKey = {};
+  const rest = [];
+  for (const line of lines) {
+    // Mehrere Einstellungen in einer Zeile: "a: ..., b: ..."
+    for (const part of line.trim().split(new RegExp(`,\\s+(?=(?:${anyKey})(?:/[\\w-]+)*[\\s:])`))) {
+      const m = part.match(lead);
+      if (!m) { rest.push(part); continue; }
+      const prefix = m[1].slice(0, m[1].lastIndexOf('.') + 1);
+      // "weather.lat/lon" meint weather.lat und weather.lon
+      for (const key of [m[1], ...m[2].split('/').filter(Boolean).map(name => prefix + name)]) {
+        if (keys.has(key)) (byKey[key] ||= []).push(part.slice(m[0].length) || part);
+      }
+    }
+  }
+  return { byKey, rest };
+}
+
+function readPropertiesHeader(text) {
+  const keys = new Set();
+  const header = [];
+  let first = null;
+  for (const raw of text.split('\n')) {
+    const line = raw.replace(/\r$/, '');
+    const trimmed = line.trim();
+    if (/^(#|!|\/\/)/.test(trimmed)) { if (first === null) header.push(trimmed.replace(COMMENT_MARK, '')); continue; }
+    const m = trimmed && line.match(PROPERTY_LINE);
+    if (m) { keys.add(m[2]); first ??= m[2]; } else if (first === null) header.length = 0;
+  }
+  if (first === null || !header.length) return null;
+  const saved = header.findIndex(l => SAVE_DATE_RE.test(l.trim()));
+  const lines = (saved < 0 ? header : header.slice(0, saved)).filter(l => l.trim());
+  const split = splitPropertiesHeader(lines, keys);
+  // Ohne Speicherdatum nur dann ein Datei-Kopf, wenn er mehrere andere Einstellungen erklärt
+  if (saved < 0 && Object.keys(split.byKey).filter(k => k !== first).length < 2) return null;
+  return { ...split, own: saved < 0 ? [] : header.slice(saved + 1) };
+}
+
 function propertiesItems(text) {
+  const header = readPropertiesHeader(text);
+  let seen = false;
   const items = [];
+  if (header?.rest.length) items.push({ type: 'note', text: header.rest.join('\n'), depth: 0 });
   let comments = [];
   let p = 0;
   while (p < text.length) {
@@ -451,16 +501,17 @@ function propertiesItems(text) {
     const line = text.slice(p, end).replace(/\r$/, '');
     const trimmed = line.trim();
     if (trimmed.startsWith('#') || trimmed.startsWith('!') || trimmed.startsWith('//')) {
-      comments.push(trimmed.replace(/^(#+|!+|\/\/+)\s?/, ''));
+      comments.push(trimmed.replace(COMMENT_MARK, ''));
     } else if (/^\[.+\]$/.test(trimmed)) {
       items.push({ type: 'section', title: trimmed.slice(1, -1), depth: 0, description: cleanComment(comments) });
       comments = [];
     } else if (trimmed) {
-      const m = line.match(/^(\s*)([^=:\s#!][^=:]*?)\s*([=:])\s*(.*)$/);
+      const m = line.match(PROPERTY_LINE);
       if (m) {
         const valueStart = p + line.length - m[4].length;
         const value = m[4].replace(/\s+$/, '');
-        const description = cleanComment(comments);
+        const description = cleanComment(header ? [...(header.byKey[m[2]] || []), ...(seen ? comments : header.own)] : comments);
+        seen = true;
         items.push({
           type: 'setting', key: m[2], path: [m[2]], depth: 0, value, valType: scalarType(value), quote: '',
           start: valueStart, end: valueStart + value.length, options: optionsFromComment(description), description

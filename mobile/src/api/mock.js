@@ -27,7 +27,7 @@ const instances = [
 
 // check-server-status: players ist ein Objekt { online, max }
 const status = {
-  'mc.pasci.example': { success: true, online: true, players: { online: 4, max: 20 } },
+  'mc.pasci.example': { success: true, online: true, players: { online: 4, max: 20, names: ['Alex', 'Mia_99', 'Steve'] } },
   'freunde.example:25570': { success: false, online: false, players: null }
 };
 
@@ -69,7 +69,7 @@ const settings = {
   account: { name: 'Pasci', uuid: '', type: 'microsoft' },
   // Admin-Modus an, damit Anleitungen-Editor und Server-Admin im Mock sichtbar sind
   enableAdminMode: true,
-  bisectConfig: { panelUrl: 'https://games.bisecthosting.com', serverId: 'demo1234' },
+  bisectConfig: { panelUrl: 'https://games.bisecthosting.com', serverId: 'demo1234', apiKey: '••••••••' },
   adminServer: { name: 'Pasci SMP', address: 'mc.pasci.example', owner: 'demo', repo: 'pasci-smp', branch: 'main' }
 };
 
@@ -140,7 +140,8 @@ export function createMockApi() {
     hasToken: () => true,
     onConnection: () => () => {},
     async connect() {},
-    retry() { return Promise.resolve(); },
+    retry() { return Promise.resolve(true); },
+    reconnect() { return Promise.resolve(true); },
     adoptNewToken() { return false; },
     async launchServer(id) {
       activeServerId = id;
@@ -170,6 +171,60 @@ export function createMockApi() {
     getSettings: async () => ({ ...settings, servers, instances, activeServerId }),
     saveSettings: async (patch) => { Object.assign(settings, patch); return { ...settings }; },
     getSystemMemory: async () => ({ totalGb: 32, maxGb: 32 }),
+
+    // Server-Panel: gerade genug für Dateien, Server-Bild und ZIP
+    async bisectApi({ endpoint = '' }) {
+      await wait(150);
+      if (endpoint === '/api/client') return { success: true, data: { data: [{ attributes: { identifier: 'demo1234', name: 'Demo-Server' } }] } };
+      if (endpoint.endsWith('/resources')) return { success: true, data: { attributes: { current_state: 'running', resources: { cpu_absolute: 12.5, memory_bytes: 4.2e9, disk_bytes: 9.8e9 } } } };
+      if (endpoint.includes('/files/list')) {
+        const folder = decodeURIComponent(endpoint.split('directory=')[1] || '/').replace(/^\//, '');
+        const entry = (name, isFile = true, size = 1800) => ({ attributes: { name, is_file: isFile, size, modified_at: '2026-12-04T22:50:00Z' } });
+        const tree = { '': [entry('Papierkorb', false), entry('config', false), entry('mods', false), entry('world', false), entry('server.properties'), entry('whitelist.json', true, 240)], Papierkorb: [entry('1796000000000~~config~~realtime.properties')], config: [entry('dpsync.properties'), entry('waystones-common.toml')], mods: [entry('fabric-api-0.168.0+26.3.jar', true, 2400000)] };
+        return { success: true, data: { data: tree[folder] || [] } };
+      }
+      return { success: true, data: {} };
+    },
+    serverFileRead: async () => ({ success: true, text: 'motd=A Minecraft Server\nmax-players=20\n' }),
+    serverFileDownload: async () => ({ success: true }),
+    serverFilePick: async () => ({ success: true, names: [] }),
+    serverFileUpload: async () => ({ success: true }),
+    scanServerOrphanConfigs: async () => ({ success: true, orphans: [], unchecked: [] }),
+    serverIconGet: async () => ({ success: true, dataUrl: '' }),
+    serverIconSet: async () => ({ success: true }),
+    exportServerConfigs: async () => { await wait(600); return { success: true, count: 182, failed: [] }; },
+
+    // Steuerung, Skins, Server und Instanzen verwalten, Update und Steam
+    getKeybinds: async () => ({ success: true, controller: { hasProfile: true, platform: 'steamdeck', radial: { actions: ['controlify:jump', 'controlify:inventory'] }, actions: [{ id: 'controlify:jump', name: 'Springen', group: 'Im Spiel', mod: 'Controlify', input: 'controlify:button/south', hint: '' }, { id: 'controlify:inventory', name: 'Inventar öffnen', group: 'Im Inventar', mod: 'Controlify', input: 'controlify:button/north', hint: '' }] }, icons: {}, bindings: [
+      { id: 'key.jump', name: 'Springen', key: 'key.keyboard.space', group: 'Bewegung', context: 'game' },
+      { id: 'key.inventory', name: 'Inventar öffnen', key: 'key.keyboard.e', group: 'Inventar', context: 'game' },
+      { id: 'key.waystones.open', name: 'Wegsteine öffnen', key: 'key.keyboard.g', group: 'Waystones', context: 'game' }
+    ] }),
+    setKeybind: async () => ({ success: true }),
+    getControlPresets: async () => ({ success: true, controls: {} }),
+    setControlPresets: async () => ({ success: true, controls: {} }),
+    listCustomSkins: async () => [],
+    getSkinHistory: async () => [],
+    getCurrentSkin: async () => ({ success: false }),
+    selectSkinFile: async () => null,
+    createInstance: async () => ({ success: true }),
+    updateInstance: async () => ({ success: true }),
+    removeInstance: async () => ({ success: true }),
+    addServer: async () => ({ success: true }),
+    updateServer: async () => ({ success: true }),
+    removeServer: async () => ({ success: true }),
+    resetServer: async () => ({ success: true }),
+    readBanner: async () => '',
+    pickServerBanner: async () => ({ success: false, canceled: true }),
+    pickServerFile: async () => ({ success: false, canceled: true }),
+    exportServer: async () => ({ success: true, filePath: 'Demo.dpmcserver' }),
+    exportGuides: async () => ({ success: true, count: 1, filePath: 'anleitungen.json' }),
+    importGuides: async () => ({ success: false, canceled: true }),
+    getMinecraftVersions: async () => ({ success: true, releases: ['1.21.4', '1.21.1'], latest: '1.21.4' }),
+    getSteamInfo: async () => ({ supported: true, steamFound: true, added: false }),
+    addToSteam: async () => ({ success: true }),
+    checkForUpdate: async () => ({ currentVersion: '0.2.3', latestVersion: '0.2.4', hasUpdate: true }),
+    downloadAndInstallUpdate: async () => ({ success: true }),
 
     getChatMapAvailability: async () => ({ chat: true, map: true }),
     listServers: async () => { await wait(120); return { servers, activeServerId, adminServer: null }; },
@@ -225,6 +280,14 @@ export function createMockApi() {
     onGameLog: on('game-log'),
 
     getGuides: async () => ({ success: true, guides }),
+    getGuideKeys: async () => ({
+      success: true,
+      bindings: [
+        { id: 'key.jump', key: 'key.keyboard.space', name: 'Springen', group: 'Minecraft' },
+        { id: 'key.inventory', key: 'key.keyboard.e', name: 'Inventar öffnen/schließen', group: 'Minecraft' }
+      ],
+      controller: { platform: 'xbox', actions: [{ id: 'controlify:jump', name: 'Springen', mod: 'Controlify', input: 'controlify:button/south' }] }
+    }),
 
     // Server-Admin
     saveGuides: async (next) => { guides.splice(0, guides.length, ...next); return { success: true }; },
@@ -254,6 +317,24 @@ export function createMockApi() {
     setControllerBind: async () => ({ success: true }),
     getControlPresets: async () => ({ success: true, controls: {} }),
     setControlPresets: async (area, changes) => ({ success: true, controls: { [area]: Object.fromEntries(Object.entries(changes).filter(([, v]) => v)) } }),
+    localFiles: async ({ op, dir }) => (op === 'list'
+      ? { success: true, entries: dir ? [{ name: 'iris.properties', is_file: true, size: 900 }] : [{ name: 'config', is_file: false }, { name: 'mods', is_file: false }, { name: 'Papierkorb', is_file: false }, { name: 'options.txt', is_file: true, size: 4200, modified_at: new Date().toISOString() }] }
+      : { success: true, text: 'demo=true' }),
+    localFilesPick: async () => ({ success: true, names: [] }),
+    localFilesUpload: async () => ({ success: true }),
+    localFilesDownload: async () => ({ success: true }),
+    getGraphics: async () => ({ success: true, reset: 3, packs: { available: ['file/FreshAnimations_v1.11.2_26.1+.zip', 'file/Fusion Connected Blocks v1.1.0 for Minecraft 1.20-26.2.zip', 'punchy:punchy'], current: ['file/FreshAnimations_v1.11.2_26.1+.zip'] }, waiting: ['Fernsicht (Voxy)'], presets: [{ id: 'dreamplaza-default.json', name: 'dreamPlaza Default', description: '', icon: '', server: true, packs: ['file/a.zip', 'file/b.zip'], missing: [], active: false }], groups: [{ id: 'iris', title: 'Shader (Iris)', settings: [
+      { id: 'iris.enableShaders', label: 'Shader einschalten', type: 'toggle', value: false, hint: 'Stürzt das Spiel mit einem Shader ab, schalte ihn hier aus.' },
+      { id: 'iris.shaderPack', label: 'Shaderpaket', type: 'select', value: 'photon_v1.4.zip', options: [['photon_v1.4.zip', 'photon_v1.4'], ['ComplementaryReimagined_r5.10.zip', 'ComplementaryReimagined_r5.10']] },
+      { id: 'vanilla.maxFps', label: 'Maximale Bildrate', type: 'range', value: 260, min: 10, max: 260, step: 10, unit: 'FPS', maxLabel: 'Unbegrenzt' }] }] }),
+    setGraphics: async () => ({ success: true }),
+    activatePreset: async () => ({ success: true }),
+    publishPreset: async () => ({ success: true, relPath: 'dppresets/presets/demo.json' }),
+    getPublishedGraphics: async () => ({ success: true, tabs: {} }),
+    publishGraphics: async (tab, mode) => ({ success: true, tabs: mode === 'off' ? {} : { [tab]: { values: {}, mode, stamp: new Date().toISOString() } } }),
+    resetGraphics: async () => ({ success: true, count: 3 }),
+    savePreset: async () => ({ success: true, id: 'demo.json' }),
+    deletePreset: async () => ({ success: true }),
     getAvailableModpackConfigs: async () => ({ success: true, configs: Object.keys(configStore).map(p => ({ relPath: p.replace(/^config\//, ''), name: p.split('/').pop(), size: 1000, isPersonal: p.includes('sodium'), hasSecret: false, isRecommended: false, category: 'config' })) }),
     scanOrphanConfigs: async () => { await wait(900); return { success: true, orphans: [{ name: 'litematica', isDir: true }, { name: 'malilib.json', isDir: false }, { name: 'smoothboot.json', isDir: false }] }; },
     getConfigOwners: async () => ({ success: true, owners: { 'sodium-options.json': 'Sodium', 'iris.properties': 'Iris' }, files: { 'sodium-options.json': 'sodium.jar' }, icons: { 'sodium.jar': "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%2322c55e'/%3E%3Crect x='4' y='4' width='8' height='8' fill='%2315803d'/%3E%3C/svg%3E" } }),
@@ -280,7 +361,7 @@ export function createMockApi() {
         { side: 'client', file: 'config/sodium-options.json', id: 'quality / pixel_filtering_mode', key: 'pixel_filtering_mode', valType: 'string', current: 'NEAREST', value: 'LINEAR', reason: 'Glättet Texturen beim Verkleinern' }
       ] };
     },
-    aiLogSources: async () => ({ success: true, sources: [{ key: 'server:demo', name: 'Demo-Server', modified: Date.now() - 600000 }, { key: 'instance:demo', name: 'Kindergarten', modified: Date.now() - 86400000 }] }),
+    aiLogSources: async () => ({ success: true, sources: [{ key: 'server:demo', name: 'Demo-Server', modified: Date.now() - 600000 }, { key: 'instance:demo', name: 'Kindergarten', modified: Date.now() - 86400000 }, { key: 'test', name: 'Modpack (Lokal testen)', modified: Date.now() - 3600000 }, { key: 'hosting', name: 'Hosting-Server', modified: 0 }] }),
     async aiLogAssist() {
       await wait(900);
       return { success: true, files: ['latest.log'], reply: 'Das Spiel ist beim Laden abgestürzt, weil eine Mod eine Bibliothek braucht, die fehlt.', culprits: ['beispielmod-1.0.jar'], steps: ['Installiere die fehlende Bibliothek.', 'Starte das Spiel neu.'], evidence: ['[main/ERROR]: Mod beispielmod requires examplelib, which is missing!'] };

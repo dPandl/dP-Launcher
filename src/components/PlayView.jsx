@@ -1,5 +1,6 @@
 import ServerHeading from './common/ServerHeading';
 import React, { useState, useEffect, useRef } from 'react';
+import OnlinePlayers from './common/OnlinePlayers';
 import { Play, RefreshCw, CheckCircle2, AlertCircle, Server, Terminal, FolderOpen, ShieldCheck, LogIn, Copy, Check, Square, Package, X, SlidersHorizontal } from 'lucide-react';
 import ServerLaunchSettings from './common/ServerLaunchSettings';
 import { ModrinthService } from '../services/modrinthService';
@@ -330,7 +331,7 @@ export default function PlayView({ manifest, activeSeason, settings, account, on
             type="button"
             className="btn-secondary"
             onClick={() => setShowLaunchSettings(true)}
-            title="Starteinstellungen: RAM und Fenster"
+            title="Einstellungen: Start und Grafik"
             aria-label="Starteinstellungen"
             style={{ padding: '14px', borderRadius: '999px', display: 'flex' }}
           >
@@ -521,6 +522,12 @@ export default function PlayView({ manifest, activeSeason, settings, account, on
               <span style={{ color: 'var(--text-muted)' }}>Server-Adresse:</span>
               <span style={{ fontWeight: 700, color: 'var(--text-main)' }}>{resolveServerAddress(settings, manifest) || 'nicht festgelegt'}</span>
             </div>
+            {serverPing?.online && serverPing.players && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', borderBottom: '1px solid var(--border-card)', paddingBottom: '10px' }}>
+                <span style={{ color: 'var(--text-muted)' }}>Spieler online ({serverPing.players.online}/{serverPing.players.max}):</span>
+                <OnlinePlayers players={serverPing.players} />
+              </div>
+            )}
             <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border-card)', paddingBottom: '8px' }}>
               <span style={{ color: 'var(--text-muted)' }}>Minecraft Version:</span>
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>

@@ -1,7 +1,7 @@
 {
   "name": "electron-minecraft-launcher",
   "private": true,
-  "version": "0.2.3",
+  "version": "0.3.0",
   "description": "Moderner saisonaler Minecraft Server Launcher mit Modrinth-Integration",
   "author": "Pascal",
   "type": "module",
@@ -54,6 +54,9 @@
       "guideAssistant.js",
       "screenshots.js",
       "configCleanup.js",
+      "serverSnapshot.js",
+      "localFiles.js",
+      "graphics.js",
       "configScanWorker.js",
       "keybinds.js",
       "keybindsWorker.js",

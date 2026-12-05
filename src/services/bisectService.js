@@ -325,25 +325,35 @@ export const BisectService = {
     }
     emit();
 
-    // 2. Unterordner von /config, drei gleichzeitig (das Panel begrenzt Anfragen)
+    // 2. Unterordner von /config samt deren Unterordnern (z. B. cristellib/structory_towers),
+    // drei gleichzeitig (das Panel begrenzt Anfragen)
+    const MAX_DEPTH = 3;
     let next = 0;
+    let running = 0;
     const worker = async () => {
-      while (next < folders.length) {
+      // Solange noch jemand liest, können neue Unterordner dazukommen
+      while (next < folders.length || running > 0) {
+        if (next >= folders.length) { await new Promise(r => setTimeout(r, 50)); continue; }
         const folder = folders[next++];
+        running++;
         try {
           const subEntries = await this.listFiles(serverId, `/config/${folder}`, configOverride);
           for (const subItem of subEntries) {
-            if (!isDirectory(subItem) && CONFIG_FILE.test(subItem.name)) {
+            if (isDirectory(subItem)) {
+              if (folder.split('/').length < MAX_DEPTH) folders.push(`${folder}/${subItem.name}`);
+            } else if (CONFIG_FILE.test(subItem.name)) {
               configFiles.push({ name: subItem.name, path: `config/${folder}/${subItem.name}`, size: subItem.size, category: folder });
             }
           }
           emit();
         } catch (errSub) {
           console.warn(`Unterordner config/${folder} konnte nicht geladen werden:`, errSub);
+        } finally {
+          running--;
         }
       }
     };
-    await Promise.all(Array.from({ length: Math.min(3, folders.length) }, worker));
+    await Promise.all(Array.from({ length: folders.length ? 3 : 0 }, worker));
 
     return configFiles;
   },

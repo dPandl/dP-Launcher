@@ -1,5 +1,29 @@
 export const releaseNotes = [
   {
+    version: '0.3.0',
+    date: '05.12.2026',
+    title: 'Grafikeinstellungen, Pack-Presets, Datei-Explorer und alles auch am Handy',
+    whatsNew: [
+      'Grafikeinstellungen direkt im Launcher: neben „Spielen“ unter „Einstellungen“ und bei eigenen Instanzen. Je nach installierten Mods gibt es Reiter für Shader, Minecraft, Fernsicht, Auflösung, Sodium und Licht. Ein Shader, der das Spiel abstürzen lässt, ist damit schnell ausgeschaltet',
+      'Resourcepack-Presets mit der Mod dPPresets: im Launcher anlegen, mit Vorschaubildern sortieren und aktivieren, ohne das Spiel zu starten',
+      'Server-Admin: Presets und die Grafikwerte einzelner Reiter lassen sich an Spieler senden, beim ersten Mal, einmal überschreibend oder immer. Tasten und alle anderen Einstellungen bleiben dabei',
+      'Spieler können die Grafik auf die Vorgaben des Modpacks zurücksetzen',
+      'Server-Admin: Bei Configs gibt es neben „Immer überschreiben“ jetzt „Einmal überschreiben“. Neue Configs gehen von selbst mit',
+      'Datei-Explorer für Instanzen, Testinstanz und Server, mit sichtbarem Papierkorb zum Wiederherstellen',
+      'Server-Admin: Configs verwaister Mods aufräumen, Server-Configs als ZIP herunterladen, Beschreibung und Bild des Servers ändern',
+      'Tasten in Anleitungen: Platzhalter zeigen bei jedem Spieler seine eigene Belegung',
+      'Handy: Instanzen, Server, Skins, Grafik, Steuerung und mehr lassen sich jetzt auch am Handy verwalten'
+    ],
+    bugFixes: [
+      'Gelöschte Configs tauchen nicht mehr wieder in der Liste auf',
+      '.properties-Dateien werden nicht mehr als eine einzige Einstellung angezeigt',
+      'Handy: Nichts ragt mehr aus dem Bildschirm, die Verbindung stellt sich zuverlässiger wieder her'
+    ],
+    adjustments: [
+      'Handy: „Zurück“ sitzt immer unten links'
+    ]
+  },
+  {
     version: '0.2.3',
     date: '04.12.2026',
     title: 'Steuerung mit Controller-Bild und eigenem Auswahlrad',

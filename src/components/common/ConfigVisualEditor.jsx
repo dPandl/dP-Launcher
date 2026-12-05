@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Code, Info, Plus, Sparkles, X } from 'lucide-react';
 import Dropdown from './Dropdown';
+import ShogiEntry from './ShogiEntry';
+import { parseVariable } from '../../utils/shogiRules';
 import { parseConfig, applyConfigEdit, prettifyConfigKey } from '../../utils/configParser';
 
 // Grafischer Config-Editor: Gruppen, Schalter, Zahlen, Auswahl, Listen. Gemeinsam für die eigenen Configs,
@@ -100,6 +102,7 @@ export default function ConfigVisualEditor({ fileName, content, onChange, focus,
         const isOn = String(item.value).toLowerCase() === 'true';
         const settingKey = item.path.join(' / ');
         const isFocused = Boolean(focus && focus.id === settingKey);
+        const wideList = item.valType === 'list' && item.list.some(l => String(l.value).length > LONG_ENTRY || parseVariable(String(l.value)));
         return (
           <div
             key={i}
@@ -138,7 +141,7 @@ export default function ConfigVisualEditor({ fileName, content, onChange, focus,
               )}
             </div>
 
-            <div className="lce-setting-control" style={{ display: 'flex', alignItems: 'center', gap: '8px', maxWidth: '100%' }}>
+            <div className="lce-setting-control" style={{ display: 'flex', alignItems: 'center', gap: '8px', maxWidth: '100%', ...(wideList ? { flexBasis: '100%' } : null) }}>
               {item.valType === 'boolean' ? (
                 <label style={{ position: 'relative', display: 'inline-block', width: '48px', height: '26px', cursor: 'pointer' }}>
                   <input
@@ -153,7 +156,7 @@ export default function ConfigVisualEditor({ fileName, content, onChange, focus,
                   </span>
                 </label>
               ) : item.valType === 'list' ? (
-                <ConfigListEditor values={item.list.map(l => String(l.value))} onChange={(next) => handleVisualChange(item, next)} label={item.key} />
+                <ConfigListEditor values={item.list.map(l => String(l.value))} onChange={(next) => handleVisualChange(item, next)} label={item.key} wide={wideList} />
               ) : item.options ? (
                 <Dropdown value={item.value} onChange={(e) => handleVisualChange(item, e.target.value)} aria-label={item.key} style={{ minWidth: '160px', height: '32px', fontSize: '12.5px' }}>
                   {(item.options.includes(item.value) ? item.options : [item.value, ...item.options]).map(opt => (
@@ -196,8 +199,11 @@ export default function ConfigVisualEditor({ fileName, content, onChange, focus,
   );
 }
 
+// Ab dieser Länge passt ein Listeneintrag nicht mehr in einen Chip
+const LONG_ENTRY = 34;
+
 // Liste aus einfachen Werten (z. B. gesperrte Blöcke): Einträge entfernen oder neue hinzufügen
-function ConfigListEditor({ values, onChange, label }) {
+function ConfigListEditor({ values, onChange, label, wide }) {
   const [draft, setDraft] = useState('');
   const add = () => {
     const v = draft.trim();
@@ -206,8 +212,20 @@ function ConfigListEditor({ values, onChange, label }) {
     setDraft('');
   };
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', width: '320px', maxWidth: '100%' }}>
-      {values.length > 0 ? (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', width: wide ? '100%' : '320px', maxWidth: '100%' }}>
+      {wide ? (
+        // Lange Einträge und Regeln: je eine Zeile, bekannte Regeln verständlich dargestellt
+        values.map((v, k) => (
+          <ShogiEntry
+            key={k}
+            line={v}
+            number={k + 1}
+            label={label}
+            onChange={(next) => onChange(values.map((old, j) => (j === k ? next : old)))}
+            onRemove={() => onChange(values.filter((_, j) => j !== k))}
+          />
+        ))
+      ) : values.length > 0 ? (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
           {values.map((v, k) => (
             <span key={`${k}-${v}`} className="lce-chip" style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', maxWidth: '100%', padding: '3px 4px 3px 9px', borderRadius: '999px', background: 'var(--bg-card)', border: '1px solid var(--border-card)', fontSize: '12px', fontFamily: 'monospace' }}>

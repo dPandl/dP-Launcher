@@ -2,6 +2,7 @@
 // Editor zum direkten Schreiben (TipTap). Gespeichert wird weiter Markdown, damit bestehende
 // Anleitungen, die Leseansicht und ältere Launcher-Versionen unverändert funktionieren.
 import { marked } from 'marked';
+import { KEY_TOKEN_SOURCE, keyToken } from './guideKeys.js';
 
 // ─── Markdown -> HTML für den Editor ────────────────────────────────────────
 
@@ -27,7 +28,8 @@ function wrapDetailsContent(root) {
 }
 
 export function markdownToEditorHtml(markdown) {
-  const html = marked.parse(String(markdown || ''), { gfm: true, breaks: true, async: false });
+  const source = String(markdown || '').replace(new RegExp(KEY_TOKEN_SOURCE, 'g'), (_m, key, pad) => `<span data-key-ref data-key="${key}" data-pad="${pad || ''}"></span>`);
+  const html = marked.parse(source, { gfm: true, breaks: true, async: false });
   const doc = new DOMParser().parseFromString(`<div>${html}</div>`, 'text/html');
   const root = doc.body.firstElementChild;
   wrapDetailsContent(root);
@@ -40,8 +42,8 @@ function inlineToMarkdown(nodes = []) {
   return nodes.map(node => {
     if (node.type === 'hardBreak') return '\n';
     if (node.type === 'image') return `![${cleanAlt(node.attrs?.alt)}](${node.attrs?.src || ''})`;
-    if (node.type !== 'text') return inlineToMarkdown(node.content);
-    let text = node.text || '';
+    if (node.type !== 'text' && node.type !== 'keyRef') return inlineToMarkdown(node.content);
+    let text = node.type === 'keyRef' ? keyToken(node.attrs?.key, node.attrs?.pad) : node.text || '';
     const marks = node.marks || [];
     const link = marks.find(m => m.type === 'link');
     if (marks.some(m => m.type === 'code')) text = `\`${text}\``;

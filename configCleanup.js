@@ -17,6 +17,9 @@ import { inspectJar } from './modResolver.js';
 const ALWAYS_KEEP = /^(fabric|quilt|minecraft|options|iris|optifine|shader|wover|dp[-_]?launcher|\.)/i;
 const SUFFIXES = /([-_. ](client|common|server|config|configs|options|settings|mixins?|properties|general|v\d+))+$/i;
 
+// Ordner, die sich mehrere Mods eines Entwicklers teilen: Dort wird jeder Eintrag einzeln geprüft
+export const SHARED_CONFIG_FOLDERS = ['serilum'];
+
 const norm = (text) => String(text || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const stemOf = (name, isDir) => (isDir ? name : name.replace(/(\.(json5?|jsonc|toml|ya?ml|properties|txt|cfg|conf|ini|bak|old|dat|nbt))+$/i, ''));
 
@@ -84,14 +87,19 @@ const list = (dir) => { try { return fs.readdirSync(dir, { withFileTypes: true }
  * @param {string} [options.configDir]
  * @param {string[]} [options.knownMods] weitere Mod-Namen oder Dateinamen, deren Configs als benutzt gelten
  * @param {string[]} [options.onlyJars] nur diese Mod-Dateien aus modsDir zählen (für den Server)
+ * @param {string[]} [options.extraJars] weitere Mod-Dateien mit vollem Pfad (reine Server-Mods)
  * @returns {{ orphans: {name: string, isDir: boolean}[], error?: string }}
  */
-export function findOrphanConfigs({ modsDir, configDir, units, knownMods = [], onlyJars = null }) {
+export function findOrphanConfigs({ modsDir, configDir, units, knownMods = [], onlyJars = null, extraJars = [] }) {
   const jarFiles = list(modsDir)
     .filter(e => e.isFile() && /\.jar(\.disabled)?$/i.test(e.name) && (!onlyJars || onlyJars.includes(e.name)))
-    .map(e => path.join(modsDir, e.name));
+    .map(e => path.join(modsDir, e.name))
+    .concat(extraJars);
   if (!jarFiles.length && !knownMods.length) return { orphans: [], error: 'Es sind keine Mods installiert, deshalb lässt sich nichts zuordnen.' };
-  const entries = (units || list(configDir).map(e => ({ name: e.name, isDir: e.isDirectory() }))).map(u => ({ name: u.name, isDir: Boolean(u.isDir) }));
+  const readUnits = () => list(configDir).flatMap(e => (e.isDirectory() && SHARED_CONFIG_FOLDERS.includes(e.name)
+    ? list(path.join(configDir, e.name)).map(c => ({ name: `${e.name}/${c.name}`, isDir: c.isDirectory() }))
+    : [{ name: e.name, isDir: e.isDirectory() }]));
+  const entries = (units || readUnits()).map(u => ({ name: u.name, isDir: Boolean(u.isDir) }));
 
   const tokens = new Set();
   const acronyms = new Set();
@@ -107,14 +115,20 @@ export function findOrphanConfigs({ modsDir, configDir, units, knownMods = [], o
     acronyms.delete('');
 
     const unsure = [];
+    const shared = [];
     for (const unit of entries) {
+      // Im gemeinsamen Ordner zählt nur der genaue Mod-Name: Die Bibliothek dort nennt auch fehlende Mods
+      if (unit.name.includes('/')) {
+        if (!tokens.has(norm(stemOf(unit.name.split('/').pop(), unit.isDir)))) shared.push(unit);
+        continue;
+      }
       const stem = stemOf(unit.name, unit.isDir);
       if (ALWAYS_KEEP.test(unit.name) || nameMatches(stem, tokens, acronyms)) continue;
       const needles = [...new Set([unit.name, stem, stem.replace(SUFFIXES, '')].map(s => s.toLowerCase()).filter(s => s.length >= 5))];
       if (needles.length) unsure.push({ ...unit, needles });
     }
     const found = unsure.length ? findMentions(jarFiles, [...new Set(unsure.flatMap(u => u.needles))]) : new Set();
-    const orphans = unsure.filter(u => !u.needles.some(n => found.has(n))).map(({ name, isDir }) => ({ name, isDir }));
+    const orphans = unsure.filter(u => !u.needles.some(n => found.has(n))).concat(shared).map(({ name, isDir }) => ({ name, isDir }));
     return { orphans: orphans.sort((a, b) => a.name.localeCompare(b.name, 'de')) };
   } catch (err) {
     return { orphans: [], error: `Eine Mod-Datei ist nicht lesbar (${err.message}).` };

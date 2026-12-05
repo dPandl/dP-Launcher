@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Sliders, Search, RefreshCw, FileText, AlertCircle, UploadCloud, Share2, Repeat } from 'lucide-react';
+import { Sliders, Search, RefreshCw, FileText, AlertCircle, UploadCloud, Share2, Repeat, Repeat1 } from 'lucide-react';
 import { appConfirm, appAlert } from '../../utils/appDialog';
 
 const STORAGE_KEY = 'dp_launcher_config_sync_selection'; // zuletzt gültige Auswahl
@@ -64,6 +64,38 @@ function saveForcedConfigFiles(list) {
   announce();
 }
 
+const ONCE_KEY = 'dp_launcher_config_once_selection';
+
+// Configs, die beim nächsten Hochladen oder Veröffentlichen einmalig überschrieben werden
+export function getOnceConfigFiles() {
+  const list = readJson(ONCE_KEY);
+  return Array.isArray(list) ? list : [];
+}
+
+function saveOnceConfigFiles(list) {
+  writeJson(ONCE_KEY, list);
+  announce();
+}
+
+// Nach dem Senden ist die Vormerkung erledigt
+export function clearOnceConfigFiles(sent) {
+  saveOnceConfigFiles(getOnceConfigFiles().filter(p => !sent.includes(p)));
+}
+
+// Je Datei höchstens eins von beidem. mode: 'first' | 'once' | 'always'
+function setOverwriteMode(rels, mode) {
+  const without = (list) => list.filter(p => !rels.includes(p));
+  saveForcedConfigFiles(mode === 'always' ? [...without(getForcedConfigFiles()), ...rels] : without(getForcedConfigFiles()));
+  saveOnceConfigFiles(mode === 'once' ? [...without(getOnceConfigFiles()), ...rels] : without(getOnceConfigFiles()));
+}
+
+// Für Funktionen, die eine Datei selbst veröffentlichen: sie bleibt dann auch beim nächsten Hochladen dabei
+export function shareConfigFile(rel) {
+  writeJson(CHOICE_KEY, { ...(readJson(CHOICE_KEY) || {}), [rel]: true });
+  writeJson(STORAGE_KEY, [...getSyncedConfigFiles().filter(p => p !== rel), rel]);
+  announce();
+}
+
 const relOf = (path) => { const p = String(path || ''); return p.startsWith('config/') ? p.slice(7) : p; };
 
 // Teilbare Configs samt Stand, bleibt mit Karte und Schaltern gleich. enabled=false: nichts laden.
@@ -95,14 +127,15 @@ export function useConfigShareStatus(enabled, reloadKey) {
   const shareable = new Set(configs.map(c => c.relPath));
   const selected = new Set(getSyncedConfigFiles());
   const forced = new Set(getForcedConfigFiles());
+  const once = new Set(getOnceConfigFiles());
   return (path) => {
     const rel = relOf(path);
     if (!shareable.has(rel)) return null;
-    return { shared: selected.has(rel), forced: selected.has(rel) && forced.has(rel) };
+    return { shared: selected.has(rel), forced: selected.has(rel) && forced.has(rel), once: selected.has(rel) && once.has(rel) };
   };
 }
 
-// Zwei Schalter für die gerade geöffnete Config der Testinstanz: teilen und immer überschreiben.
+// Schalter für die gerade geöffnete Config der Testinstanz: teilen, einmal oder immer überschreiben.
 // path: Pfad wie im Editor ("config/iris.properties", "options.txt")
 export function ConfigShareToggles({ path }) {
   const rel = relOf(path);
@@ -111,24 +144,23 @@ export function ConfigShareToggles({ path }) {
   if (!cfg) return null; // diese Datei lässt sich nicht teilen
   const shared = getSyncedConfigFiles().includes(rel);
   const forced = shared && getForcedConfigFiles().includes(rel);
+  const once = shared && getOnceConfigFiles().includes(rel);
 
-  const apply = (nextShared, nextForced) => {
+  const apply = (nextShared, mode) => {
     const choices = readJson(CHOICE_KEY) || {};
     choices[rel] = nextShared;
     writeJson(CHOICE_KEY, choices);
     const selected = getSyncedConfigFiles().filter(p => p !== rel);
     writeJson(STORAGE_KEY, nextShared ? [...selected, rel] : selected);
-    const others = getForcedConfigFiles().filter(p => p !== rel);
-    saveForcedConfigFiles(nextShared && nextForced ? [...others, rel] : others);
-    announce();
+    setOverwriteMode([rel], nextShared ? mode : 'first');
   };
 
-  const turnOn = async (alsoForce) => {
+  const turnOn = async (mode) => {
     if (cfg.hasSecret && !shared) {
       const ok = await appConfirm('In dieser Datei steht ein Passwort oder Token. Geteilte Configs liegen öffentlich lesbar im GitHub-Repository. Trotzdem teilen?', { title: 'Datei mit Zugangsdaten', confirmLabel: 'Trotzdem teilen', cancelLabel: 'Abbrechen', danger: true });
       if (!ok) return;
     }
-    apply(true, alsoForce);
+    apply(true, mode);
   };
 
   const style = (on, color) => ({
@@ -139,12 +171,17 @@ export function ConfigShareToggles({ path }) {
 
   return (
     <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-      <button type="button" aria-pressed={shared} style={style(shared, '#10b981')} onClick={() => (shared ? apply(false, false) : turnOn(false))}
+      <button type="button" aria-pressed={shared} style={style(shared, '#10b981')} onClick={() => (shared ? apply(false, 'first') : turnOn('first'))}
         title={shared ? 'Wird beim Hochladen oder Veröffentlichen ins Modpack übernommen. Klicken zum Ausschalten.' : 'Wird nicht an Spieler geteilt. Klicken zum Teilen.'}>
         <Share2 size={12} />
         <span>{shared ? 'Wird geteilt' : 'Nicht geteilt'}</span>
       </button>
-      <button type="button" aria-pressed={forced} style={style(forced, '#f59e0b')} onClick={() => (forced ? apply(true, false) : turnOn(true))}
+      <button type="button" aria-pressed={once} style={style(once, '#38bdf8')} onClick={() => (once ? apply(true, 'first') : turnOn('once'))}
+        title={once ? 'Beim nächsten Hochladen oder Veröffentlichen vorgemerkt: überschreibt bei jedem Spieler genau einmal. Klicken zum Abwählen.' : 'Beim nächsten Hochladen bei allen Spielern genau einmal überschreiben, danach gehört die Datei wieder ihnen.'}>
+        <Repeat1 size={12} />
+        <span>Einmal überschreiben</span>
+      </button>
+      <button type="button" aria-pressed={forced} style={style(forced, '#f59e0b')} onClick={() => (forced ? apply(true, 'first') : turnOn('always'))}
         title={forced ? 'Wird bei den Spielern bei jedem Start überschrieben. Klicken: nur beim ersten Start.' : 'Gilt bei den Spielern nur beim ersten Start. Klicken: bei jedem Start überschreiben.'}>
         <Repeat size={12} />
         <span>Immer überschreiben</span>
@@ -157,6 +194,7 @@ export default function ConfigSyncCard() {
   const [availableConfigs, setAvailableConfigs] = useState([]);
   const [selectedConfigs, setSelectedConfigsState] = useState(getSyncedConfigFiles);
   const [forcedConfigs, setForcedConfigs] = useState(getForcedConfigFiles);
+  const [onceConfigs, setOnceConfigs] = useState(getOnceConfigFiles);
   const [expanded, setExpanded] = useState(false);
   const [filter, setFilter] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -179,23 +217,25 @@ export default function ConfigSyncCard() {
   };
 
   useEffect(() => {
-    const refresh = () => { setSelectedConfigsState(getSyncedConfigFiles()); setForcedConfigs(getForcedConfigFiles()); };
+    const refresh = () => { setSelectedConfigsState(getSyncedConfigFiles()); setForcedConfigs(getForcedConfigFiles()); setOnceConfigs(getOnceConfigFiles()); };
     window.addEventListener(CHANGE_EVENT, refresh);
     return () => window.removeEventListener(CHANGE_EVENT, refresh);
   }, []);
 
   const [isUploading, setIsUploading] = useState(false);
   const handleUpload = async () => {
+    const once = onceConfigs.filter(p => selectedConfigs.includes(p));
     const sure = await appConfirm(
-      `${selectedConfigs.length} Config-Datei(en) aus der Testinstanz werden direkt ins Modpack hochgeladen, ohne neue Modpack-Version und ohne Changelog. Bei den Spielern gelten sie beim nächsten Start (nur beim ersten Mal, außer „Immer überschreiben“ ist gesetzt).`,
+      `${selectedConfigs.length} Config-Datei(en) aus der Testinstanz werden direkt ins Modpack hochgeladen, ohne neue Modpack-Version und ohne Changelog. Bei den Spielern gelten sie beim nächsten Start (nur beim ersten Mal, außer „Einmal“ oder „Immer überschreiben“ ist gesetzt).${once.length ? ` ${once.length} davon überschreiben bei jedem Spieler einmal dessen eigene Einstellungen.` : ''}`,
       { title: 'Configs jetzt hochladen?', confirmLabel: 'Hochladen', cancelLabel: 'Abbrechen' }
     );
     if (!sure) return;
     setIsUploading(true);
     try {
-      const res = await window.electronAPI.updateModpackConfigs({ selected: selectedConfigs, forced: forcedConfigs });
+      const res = await window.electronAPI.updateModpackConfigs({ selected: selectedConfigs, forced: forcedConfigs, once });
       if (res?.success) {
-        appAlert(`${res.count} Config-Datei(en) hochgeladen${res.forced ? `, ${res.forced} davon bei jedem Start überschrieben` : ''}.`);
+        clearOnceConfigFiles(once);
+        appAlert(`${res.count} Config-Datei(en) hochgeladen${res.once ? `, ${res.once} davon einmalig überschrieben` : ''}${res.forced ? `, ${res.forced} davon bei jedem Start überschrieben` : ''}.`);
       } else {
         appAlert(res?.error || 'Die Configs konnten nicht hochgeladen werden.', { warning: true });
       }
@@ -206,34 +246,16 @@ export default function ConfigSyncCard() {
     }
   };
 
-  const toggleForced = (relPath, on) => {
-    setForcedConfigs(prev => {
-      const next = on ? [...prev.filter(p => p !== relPath), relPath] : prev.filter(p => p !== relPath);
-      saveForcedConfigFiles(next);
-      return next;
-    });
-  };
-
   // Alle / keine der gerade angezeigten (gefilterten) Dateien
   const selectShown = (on) => {
     const shown = filtered.map(c => c.relPath);
     setSelectedConfigs(prev => (on ? [...new Set([...prev, ...shown])] : prev.filter(p => !shown.includes(p))));
-    if (!on) {
-      setForcedConfigs(prev => {
-        const next = prev.filter(p => !shown.includes(p));
-        saveForcedConfigFiles(next);
-        return next;
-      });
-    }
+    if (!on) setOverwriteMode(shown, 'first');
   };
 
   const forceShown = (on) => {
     const shown = filtered.map(c => c.relPath).filter(rel => selectedConfigs.includes(rel));
-    setForcedConfigs(prev => {
-      const next = on ? [...new Set([...prev, ...shown])] : prev.filter(p => !shown.includes(p));
-      saveForcedConfigFiles(next);
-      return next;
-    });
+    setOverwriteMode(shown, on ? 'always' : 'first');
   };
 
   const loadConfigs = async () => {
@@ -309,7 +331,7 @@ export default function ConfigSyncCard() {
       </div>
 
       <p style={{ fontSize: '12.5px', color: 'var(--text-muted)', margin: '6px 0 0 0', lineHeight: 1.4 }}>
-        Alle Mod-Configs werden geteilt, auch neue. Ausschalten kannst du sie unter „Auswahl anpassen“. Private Einstellungen (Tasten, Grafik) und Dateien mit Passwörtern oder Tokens bleiben aus, bis du sie selbst anhakst. Sie gelten bei den Spielern <b>nur beim ersten Start</b>, danach gehören sie dem Spieler. Mit „Immer überschreiben“ wird eine einzelne Datei bei jedem Start wieder auf deinen Stand gesetzt.
+        Alle Mod-Configs werden geteilt, auch neue. Ausschalten kannst du sie unter „Auswahl anpassen“. Private Einstellungen (Tasten, Grafik) und Dateien mit Passwörtern oder Tokens bleiben aus, bis du sie selbst anhakst. Sie gelten bei den Spielern <b>nur beim ersten Start</b>, danach gehören sie dem Spieler. Mit „Einmal überschreiben“ ersetzt dein Stand beim nächsten Hochladen einmalig die Datei jedes Spielers, zum Beispiel um eine Absturzursache zu beheben. Mit „Immer überschreiben“ passiert das bei jedem Start.
       </p>
 
       {expanded && (
@@ -378,6 +400,9 @@ export default function ConfigSyncCard() {
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'space-between',
+                      flexWrap: 'wrap',
+                      gap: '6px',
+                      flexShrink: 0,
                       padding: '6px 10px',
                       borderRadius: '8px',
                       background: isChecked ? 'var(--color-primary-soft)' : 'transparent',
@@ -400,23 +425,32 @@ export default function ConfigSyncCard() {
                         {cfg.relPath}
                       </span>
                     </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
-                      {isChecked && (
-                        <button
-                          type="button"
-                          onClick={(e) => { e.preventDefault(); e.stopPropagation(); toggleForced(cfg.relPath, !forcedConfigs.includes(cfg.relPath)); }}
-                          title="Bei jedem Start der Spieler wieder auf deinen Stand setzen (sonst nur beim ersten Start)"
-                          style={{
-                            fontSize: '10.5px', padding: '1px 8px', borderRadius: '999px', cursor: 'pointer', fontFamily: 'inherit',
-                            border: '1px solid ' + (forcedConfigs.includes(cfg.relPath) ? '#f59e0b' : 'var(--border-card)'),
-                            background: forcedConfigs.includes(cfg.relPath) ? '#f59e0b26' : 'transparent',
-                            color: forcedConfigs.includes(cfg.relPath) ? '#f59e0b' : 'var(--text-muted)',
-                            fontWeight: forcedConfigs.includes(cfg.relPath) ? 700 : 500
-                          }}
-                        >
-                          Immer überschreiben
-                        </button>
-                      )}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                      {isChecked && [
+                        { mode: 'once', list: onceConfigs, color: '#38bdf8', Icon: Repeat1, label: 'Einmal überschreiben', title: 'Beim nächsten Hochladen bei allen Spielern genau einmal überschreiben' },
+                        { mode: 'always', list: forcedConfigs, color: '#f59e0b', Icon: Repeat, label: 'Immer überschreiben', title: 'Bei jedem Start der Spieler wieder auf deinen Stand setzen' }
+                      ].map(({ mode, list, color, Icon, label, title }) => {
+                        const on = list.includes(cfg.relPath);
+                        return (
+                          <button
+                            key={mode}
+                            type="button"
+                            aria-pressed={on}
+                            onClick={(e) => { e.preventDefault(); e.stopPropagation(); setOverwriteMode([cfg.relPath], on ? 'first' : mode); }}
+                            title={title}
+                            style={{
+                              display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '10.5px', padding: '1px 8px', borderRadius: '999px', cursor: 'pointer', fontFamily: 'inherit',
+                              border: `1px solid ${on ? color : 'var(--border-card)'}`,
+                              background: on ? `${color}26` : 'transparent',
+                              color: on ? color : 'var(--text-muted)',
+                              fontWeight: on ? 700 : 500
+                            }}
+                          >
+                            <Icon size={11} />
+                            {label}
+                          </button>
+                        );
+                      })}
                       {cfg.category === 'shader' && (
                         <span className="badge badge-accent" style={{ fontSize: '10px', padding: '1px 6px' }}>Shader-Optionen</span>
                       )}

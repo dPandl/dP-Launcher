@@ -151,7 +151,8 @@ export async function updateModInDraft(draft, slug, { versionId, fallback = fals
 }
 
 export function setModSide(draft, slug, side) {
-  return { ...draft, mods: draft.mods.map(m => (m.slug === slug ? { ...m, side } : m)) };
+  // Reine Server-Mods bekommt kein Spieler, eine Pflicht-Markierung ergibt dort nichts
+  return { ...draft, mods: draft.mods.map(m => (m.slug === slug ? { ...m, side, ...(side === 'server' ? { required: false } : {}) } : m)) };
 }
 
 // Pflicht-Mod: muss bei jedem Spieler aktiv sein. Abgeschaltet oder gelöscht holt der Abgleich sie beim Start zurück.

@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { BookOpen, Ellipsis, Globe, Package, Play, WifiOff } from 'lucide-react';
+import { BookOpen, Ellipsis, Globe, Package, Play, RefreshCw, WifiOff } from 'lucide-react';
 import { api } from './api/index.js';
 import { useToast } from './hooks.js';
 // Design und Effekte kommen direkt aus dem Launcher, damit beide immer gleich aussehen
 import { applySeasonTheme, getCurrentSeason, subscribeSystemTheme } from '../../src/services/seasonManager.js';
 import SeasonalEffects from '../../src/components/effects/SeasonalEffects.jsx';
+import GlobalBackButton from '../../src/components/common/GlobalBackButton.jsx';
 import ConnectionScreen from './components/ConnectionScreen.jsx';
 import PlayScreen from './screens/PlayScreen.jsx';
 import ServerScreen from './screens/ServerScreen.jsx';
@@ -57,10 +58,21 @@ export default function App() {
   const [sync, setSync] = useState({ running: false, current: 0, total: 0, modName: '' });
   const hasAiKey = useHasAiKey(settings);
   // Wie im Launcher: Anleitungen nur, wenn ein Server welche hat (Admins immer)
-  const chatMap = useChatMapAvailability(JSON.stringify((settings.servers || []).map(s => [s.id, s.owner, s.repo])));
-  const showGuides = Boolean(settings.enableAdminMode) || chatMap.guides;
+  const chatMap = useChatMapAvailability(JSON.stringify((settings?.servers || []).map(s => [s.id, s.owner, s.repo])));
+  const showGuides = Boolean(settings?.enableAdminMode) || chatMap.guides;
   useEffect(() => { if (!showGuides && tab === 'guides') setTab('play'); }, [showGuides, tab]);
   const toast = useToast();
+  const [reconnecting, setReconnecting] = useState(false);
+  const reconnect = async () => {
+    setReconnecting(true);
+    const ok = await api.companion.reconnect();
+    setReconnecting(false);
+    if (!ok) toast.show('Der PC antwortet nicht. Läuft der Launcher noch?');
+  };
+  // Von den Instanzen direkt zu deren Mods
+  const [modsTarget, setModsTarget] = useState(null);
+  const openMods = useCallback((key) => { setModsTarget(key); setTab('mods'); }, []);
+  useEffect(() => { if (tab !== 'mods') setModsTarget(null); }, [tab]);
 
   // Wie im Launcher: Server und Instanzen stehen in den Einstellungen und werden bei Änderungen neu geholt
   const reloadLists = useCallback(async () => {
@@ -168,7 +180,7 @@ export default function App() {
   if (connection === 'unauthorized') return <ConnectionScreen kind="unauthorized" />;
   if (!settings) return <ConnectionScreen kind={connection === 'offline' ? 'offline' : 'connecting'} />;
 
-  const shared = { settings, manifest, status, logs, setLogs, sync, startSync, toast: toast.show, updateSettings, reloadLists, goTo: setTab };
+  const shared = { settings, manifest, status, logs, setLogs, sync, startSync, toast: toast.show, updateSettings, reloadLists, goTo: setTab, openMods };
 
   return (
     <div className="app">
@@ -179,14 +191,15 @@ export default function App() {
       />
 
       {connection === 'offline' && (
-        <button className="offline-banner" onClick={() => api.companion.retry()}>
-          <WifiOff size={16} />Verbindung zum PC verloren, tippe zum Wiederholen
+        <button className="offline-banner" onClick={reconnect} disabled={reconnecting}>
+          {reconnecting ? <RefreshCw size={16} className="spin" /> : <WifiOff size={16} />}
+          {reconnecting ? 'Verbinde mit dem PC ...' : 'Verbindung zum PC verloren, tippe zum Wiederholen'}
         </button>
       )}
 
       {tab === 'play' && <PlayScreen {...shared} />}
       {tab === 'servers' && <ServerScreen {...shared} />}
-      {tab === 'mods' && <LibraryScreen {...shared} />}
+      {tab === 'mods' && <LibraryScreen {...shared} initialTarget={modsTarget} />}
       {tab === 'guides' && <GuidesScreen {...shared} />}
       {tab === 'more' && <MoreScreen {...shared} />}
 
@@ -194,6 +207,8 @@ export default function App() {
       {settings.aiButton !== false && (settings.enableAdminMode || hasAiKey) && (
         <AiAssistant isAdmin={Boolean(settings.enableAdminMode)} owners={aiOwners(settings)} defaultOwner={`server:${settings.activeServerId || ''}`} closeOnShow autoShow={false} fitKeyboard onNavigate={(target) => setTab(target === 'player' ? 'mods' : 'more')} />
       )}
+
+      <GlobalBackButton />
 
       {toast.message && <div className="toast" role="status">{toast.message}</div>}
 

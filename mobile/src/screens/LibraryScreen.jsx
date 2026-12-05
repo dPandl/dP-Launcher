@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Box, ChevronDown, Compass, Download, Globe, Image, Package, SlidersHorizontal, Sun } from 'lucide-react';
+import { Box, ChevronDown, Compass, Download, FolderTree, Globe, Image, Package, SlidersHorizontal, Sun } from 'lucide-react';
 import LocalConfigEditor from '../../../src/components/LocalConfigEditor.jsx';
+import LocalFileExplorer from '../../../src/components/LocalFileExplorer.jsx';
 import { useConfigFocus } from '../../../src/utils/configFocus.js';
 import { api } from '../api/index.js';
 import { getServers } from '../../../src/utils/serverAddress.js';
@@ -14,14 +15,17 @@ const CATEGORIES = [
   { id: 'mods', label: 'Mods', Icon: Package },
   { id: 'resourcepacks', label: 'Packs', Icon: Image },
   { id: 'shaderpacks', label: 'Shader', Icon: Sun },
-  { id: 'configs', label: 'Configs', Icon: SlidersHorizontal }
+  { id: 'configs', label: 'Configs', Icon: SlidersHorizontal },
+  { id: 'files', label: 'Dateien', Icon: FolderTree }
 ];
+// Gibt es nur unter "Installiert"
+const LOCAL_ONLY = ['configs', 'files'];
 
 // Wie die Mods-Seite im Launcher: bearbeitet wird ein Server ("server:<id>") oder eine Instanz ("instance:<id>")
-export default function LibraryScreen({ settings, manifest, toast }) {
+export default function LibraryScreen({ settings, manifest, toast, initialTarget }) {
   const servers = getServers(settings);
   const instances = Array.isArray(settings.instances) ? settings.instances : [];
-  const [targetKey, setTargetKey] = useState(() => `server:${settings.activeServerId || ''}`);
+  const [targetKey, setTargetKey] = useState(() => initialTarget || `server:${settings.activeServerId || ''}`);
   const [readyKey, setReadyKey] = useState(null);
   const ready = readyKey === targetKey;
   const [view, setView] = useState('installed');
@@ -111,17 +115,20 @@ export default function LibraryScreen({ settings, manifest, toast }) {
             onChange={setView}
             options={[{ id: 'installed', label: 'Installiert', Icon: Download }, { id: 'discover', label: 'Entdecken', Icon: Compass }]}
           />
-          {/* Configs gibt es nur unter "Installiert" (wie im Launcher) */}
-          <Segmented value={view === 'discover' && category === 'configs' ? 'mods' : category} onChange={setCategory} options={view === 'discover' ? CATEGORIES.filter(c => c.id !== 'configs') : CATEGORIES} />
+          {/* Configs und Dateien gibt es nur unter "Installiert" (wie im Launcher) */}
+          <Segmented value={view === 'discover' && LOCAL_ONLY.includes(category) ? 'mods' : category} onChange={setCategory} options={view === 'discover' ? CATEGORIES.filter(c => !LOCAL_ONLY.includes(c.id)) : CATEGORIES} />
           {!ready && <Skeletons count={4} />}
           {ready && view === 'installed' && category === 'configs' && (
             <div className="phone-config-editor"><LocalConfigEditor key={targetKey} ownerKey={targetKey} /></div>
           )}
-          {ready && view === 'installed' && category !== 'configs' && (
+          {ready && view === 'installed' && category === 'files' && (
+            <div className="admin-embed"><LocalFileExplorer key={targetKey} ownerKey={targetKey} /></div>
+          )}
+          {ready && view === 'installed' && !LOCAL_ONLY.includes(category) && (
             <InstalledList key={`${targetKey}-${category}-${version}`} category={category} storeManifest={storeManifest} toast={toast} onOpenProject={setProject} />
           )}
           {ready && view === 'discover' && (
-            <DiscoverList key={`${targetKey}-${category === 'configs' ? 'mods' : category}`} storeManifest={storeManifest} category={category === 'configs' ? 'mods' : category} onOpen={setProject} toast={toast} onInstalled={bump} />
+            <DiscoverList key={`${targetKey}-${LOCAL_ONLY.includes(category) ? 'mods' : category}`} storeManifest={storeManifest} category={LOCAL_ONLY.includes(category) ? 'mods' : category} onOpen={setProject} toast={toast} onInstalled={bump} />
           )}
         </>
       )}

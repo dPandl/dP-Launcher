@@ -7,7 +7,7 @@ import { diffManifests } from '../../services/modpackService';
 import { bumpVersion, getManifestMods, isValidCustomVersion } from '../../../modpackUtils.js';
 import { appConfirm, appAlert } from '../../utils/appDialog';
 import { getLogLineColor } from '../../utils/logFormatter';
-import { getSyncedConfigFiles, getForcedConfigFiles, resolveSyncedConfigFiles } from './ConfigSyncCard';
+import { getSyncedConfigFiles, getForcedConfigFiles, getOnceConfigFiles, clearOnceConfigFiles, resolveSyncedConfigFiles } from './ConfigSyncCard';
 
 function Step({ icon: Icon, title, children }) {
   return (
@@ -96,7 +96,7 @@ export default function ModpackPipeline({ draft, published, settings, onPublishe
   const refreshConfigChanges = async () => {
     try {
       const selected = await resolveSyncedConfigFiles().catch(() => getSyncedConfigFiles());
-      const res = await window.electronAPI?.getConfigChanges?.({ selected, forced: getForcedConfigFiles() });
+      const res = await window.electronAPI?.getConfigChanges?.({ selected, forced: getForcedConfigFiles(), once: getOnceConfigFiles() });
       setConfigChanges(res?.success ? res.changes : []);
     } catch {
       setConfigChanges([]);
@@ -310,17 +310,20 @@ export default function ModpackPipeline({ draft, published, settings, onPublishe
     setIsPublishing(true);
     setPublishResult(null);
     const selectedConfigFiles = await resolveSyncedConfigFiles().catch(() => getSyncedConfigFiles());
+    const onceConfigFiles = getOnceConfigFiles().filter(p => selectedConfigFiles.includes(p));
     const res = await window.electronAPI.publishModpack({
       bumpType,
       customVersion: isCustom ? customVersion.trim() : '',
       changelog,
       title: changelogTitle,
       selectedConfigFiles,
-      forcedConfigFiles: getForcedConfigFiles()
+      forcedConfigFiles: getForcedConfigFiles(),
+      onceConfigFiles
     });
     setIsPublishing(false);
     setPublishResult(res);
     if (res.success) {
+      clearOnceConfigFiles(onceConfigFiles);
       setChangelog('');
       setChangelogTitle('');
       onPublished(res);
@@ -598,7 +601,8 @@ export default function ModpackPipeline({ draft, published, settings, onPublishe
             <div key={`cfg:${change.relPath}`} style={{ color: change.type === 'added' ? '#10b981' : change.type === 'removed' ? '#ef4444' : '#38bdf8' }}>
               {change.type === 'added' ? '+' : change.type === 'removed' ? '−' : '~'} {change.relPath} (Config
               {change.type === 'added' ? ', neu' : change.type === 'removed' ? ', wird nicht mehr geteilt' : change.type === 'mode' ? ', Überschreib-Einstellung' : ', geändert'}
-              {change.type !== 'removed' && change.forced ? ', immer überschreiben' : ''})
+              {change.type !== 'removed' && change.forced ? ', immer überschreiben' : ''}
+              {change.once ? ', einmal überschreiben' : ''})
             </div>
           ))}
           {diff.packs.map(pack => (
@@ -636,7 +640,7 @@ export default function ModpackPipeline({ draft, published, settings, onPublishe
 
         {/* Welche Configs mitgehen, wird im Reiter Entwurf > Configs festgelegt */}
         <p style={{ fontSize: '12.5px', color: 'var(--text-muted)', margin: '12px 0 4px 0', lineHeight: 1.4 }}>
-          Mitveröffentlichte Configs: <b>{getSyncedConfigFiles().length}</b>{getForcedConfigFiles().length > 0 && <> (<b>{getForcedConfigFiles().length}</b> davon bei jedem Start überschrieben)</>}. Die Auswahl änderst du unter <b>Entwurf, Configs</b>.
+          Mitveröffentlichte Configs: <b>{getSyncedConfigFiles().length}</b>{getForcedConfigFiles().length > 0 && <> (<b>{getForcedConfigFiles().length}</b> davon bei jedem Start überschrieben)</>}{getOnceConfigFiles().length > 0 && <> (<b>{getOnceConfigFiles().length}</b> einmalig überschrieben)</>}. Die Auswahl änderst du unter <b>Entwurf, Configs</b>.
         </p>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '16px', marginTop: '10px', fontSize: '13px', color: 'var(--text-main)', flexWrap: 'wrap' }}>

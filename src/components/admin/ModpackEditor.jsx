@@ -24,6 +24,10 @@ import ControlsView from '../ControlsView';
 import { Keyboard } from 'lucide-react';
 import { useConfigFocus } from '../../utils/configFocus';
 import ConfigSyncCard from './ConfigSyncCard';
+import LocalFileExplorer from '../LocalFileExplorer';
+import GraphicsSettings from '../common/GraphicsSettings';
+import { Monitor } from 'lucide-react';
+import { FolderTree } from 'lucide-react';
 
 const SIDE_OPTIONS = [
   { id: 'both', label: 'Beide' },
@@ -361,6 +365,28 @@ export default function ModpackEditor({ draft, published, warnings, onDraftChang
 
           <button
             type="button"
+            onClick={() => setActiveTab('graphics')}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '7px',
+              padding: '7px 14px',
+              borderRadius: '9px',
+              border: 'none',
+              cursor: 'pointer',
+              background: activeTab === 'graphics' ? 'var(--color-primary)' : 'var(--bg-well)',
+              color: activeTab === 'graphics' ? '#ffffff' : 'var(--text-muted)',
+              fontWeight: activeTab === 'graphics' ? 700 : 500,
+              fontSize: '13px',
+              transition: 'all 0.15s ease'
+            }}
+          >
+            <Monitor size={15} />
+            <span>Grafik</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setActiveTab('configs')}
             style={{
               display: 'flex',
@@ -400,6 +426,27 @@ export default function ModpackEditor({ draft, published, warnings, onDraftChang
           >
             <Keyboard size={15} />
             <span>Steuerung</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('files')}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '7px',
+              padding: '7px 14px',
+              borderRadius: '9px',
+              border: 'none',
+              cursor: 'pointer',
+              background: activeTab === 'files' ? 'var(--color-primary)' : 'var(--bg-well)',
+              color: activeTab === 'files' ? '#ffffff' : 'var(--text-muted)',
+              fontWeight: activeTab === 'files' ? 700 : 500,
+              fontSize: '13px',
+              transition: 'all 0.15s ease'
+            }}
+          >
+            <FolderTree size={15} />
+            <span>Dateien</span>
           </button>
         </div>
 
@@ -641,7 +688,7 @@ export default function ModpackEditor({ draft, published, warnings, onDraftChang
                             {mod.name}
                           </span>
                           {isDisabled && <StatusBadge color="#94a3b8">deaktiviert</StatusBadge>}
-                          {mod.required && <StatusBadge color="#8b5cf6" title="Pflicht-Mod: muss bei jedem Spieler aktiv sein">Pflicht</StatusBadge>}
+                          {mod.required && mod.side !== 'server' && <StatusBadge color="#8b5cf6" title="Pflicht-Mod: muss bei jedem Spieler aktiv sein">Pflicht</StatusBadge>}
                           {mod.custom && <StatusBadge color="#0ea5e9" title="Eigene Mod, liegt im Ordner custom-mods des Modpack-Repositorys">Eigene Mod</StatusBadge>}
                           {availableUpdates[`mods:${mod.slug}`] && <StatusBadge color="#f59e0b" title={`Neue Version verfügbar: ${mod.versionNumber} → ${availableUpdates[`mods:${mod.slug}`].versionNumber}`}>Update {availableUpdates[`mods:${mod.slug}`].versionNumber}</StatusBadge>}
                           {addedSlugs.has(mod.slug) && <StatusBadge color="#059669">neu</StatusBadge>}
@@ -680,7 +727,9 @@ export default function ModpackEditor({ draft, published, warnings, onDraftChang
                         padding: '6px 10px',
                         color: mod.required ? 'var(--color-primary)' : 'var(--text-muted)',
                         borderColor: mod.required ? 'var(--color-primary-border)' : undefined,
-                        background: mod.required ? 'var(--color-primary-soft)' : undefined
+                        background: mod.required ? 'var(--color-primary-soft)' : undefined,
+                        // Reine Server-Mod: kein Schloss, der Platz bleibt, damit die Spalten bündig stehen
+                        visibility: mod.side === 'server' ? 'hidden' : undefined
                       }}
                       disabled={Boolean(busyKey)}
                       aria-pressed={Boolean(mod.required)}
@@ -1087,6 +1136,18 @@ export default function ModpackEditor({ draft, published, warnings, onDraftChang
         {activeTab === 'controls' && (
           <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
             <ControlsView ownerKey="test" presets />
+          </div>
+        )}
+
+        {activeTab === 'graphics' && (
+          <div className="gfx-fill">
+            <GraphicsSettings ownerKey="test" />
+          </div>
+        )}
+
+        {activeTab === 'files' && (
+          <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
+            <LocalFileExplorer target="test" />
           </div>
         )}
 

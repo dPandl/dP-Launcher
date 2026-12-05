@@ -6,14 +6,18 @@ import Dropdown from './Dropdown';
 import { prettifyConfigKey } from '../../utils/configParser';
 import { requestConfigFocus } from '../../utils/configFocus';
 
-const TARGETS = [
-  { id: 'test', label: 'Modpack' },
-  { id: 'player', label: 'Meine Configs' }
+// Bereiche, die nur der Admin zur Auswahl hat. Spieler sehen allein ihre eigenen Instanzen.
+const AREAS = [
+  { id: 'player', label: 'Instanzen', Icon: User },
+  { id: 'test', label: 'Modpack', Icon: Package },
+  { id: 'server', label: 'Server', Icon: Server }
 ];
+const HOSTING = 'hosting'; // Log-Quelle des Servers (wie in main.js)
+const logArea = (key) => (key === HOSTING ? 'server' : key === 'test' ? 'test' : 'player');
 
 const MODES = [
   { id: 'config', label: 'Configs', Icon: SlidersHorizontal },
-  { id: 'log', label: 'Absturz', Icon: FileWarning }
+  { id: 'log', label: 'Log & Absturz', Icon: FileWarning }
 ];
 
 const LOG_EXAMPLES = [
@@ -26,6 +30,7 @@ const LOG_EXAMPLES = [
 // des Modpacks bzw. den eigenen. "both" bekommt beide Wege.
 const SIDE_LABEL = { server: 'Wirkt auf dem Server', client: 'Wirkt bei den Spielern', both: 'Server und Spieler' };
 const placesFor = (s, askTarget, isAdmin) => {
+  if (askTarget === 'server') return [{ target: 'server', label: 'Server', Icon: Server }];
   const local = askTarget === 'player' ? { target: 'player', label: 'Meine Config', Icon: User } : { target: 'test', label: 'Modpack', Icon: Package };
   const server = { target: 'server', label: 'Server', Icon: Server };
   if (!isAdmin) return [local];
@@ -62,14 +67,18 @@ export const AI_CONFIG_EVENT = 'dp-ai-config';
 export default function AiAssistant({ onNavigate, isAdmin = false, owners = [], defaultOwner = '', onOpenSettings, hidden = false, closeOnShow = false, autoShow = true, fitKeyboard = false }) {
   const [open, setOpen] = useState(false);
   const [config, setConfig] = useState(null); // { hasKey, model }
-  const targets = isAdmin ? ['test', 'player'] : ['player'];
   const [pickedTarget, setTarget] = useState(isAdmin ? 'test' : 'player');
-  const target = targets.includes(pickedTarget) ? pickedTarget : targets[0];
   const [pickedOwner, setOwner] = useState('');
   const ownerKey = [pickedOwner, defaultOwner, owners[0]?.key].find(k => owners.some(o => o.key === k)) || '';
   const [mode, setMode] = useState('config');
   const [sources, setSources] = useState(null); // Spielordner mit Log
-  const [logKey, setLogKey] = useState('');
+  const [pickedLog, setLogKey] = useState('');
+  // Den Server gibt es nur mit Zugang zum Server-Panel, dann taucht sein Log unter den Quellen auf
+  const hasServer = Boolean(sources?.some(s => s.key === HOSTING));
+  const targets = isAdmin ? ['player', 'test', ...(hasServer ? ['server'] : [])] : ['player'];
+  const target = targets.includes(pickedTarget) ? pickedTarget : 'player';
+  const areaSources = (sources || []).filter(s => !isAdmin || logArea(s.key) === target);
+  const logKey = areaSources.some(s => s.key === pickedLog) ? pickedLog : areaSources[0]?.key || '';
   const logAvailable = Boolean(window.electronAPI?.aiLogAssist);
   const [messages, setMessages] = useState([]); // { role, text, suggestions?, error? }
   const [input, setInput] = useState('');
@@ -123,14 +132,12 @@ export default function AiAssistant({ onNavigate, isAdmin = false, owners = [], 
     return () => window.removeEventListener(AI_CONFIG_EVENT, reload);
   }, []);
 
-  // Beim Öffnen des Log-Bereichs neu lesen, das zuletzt benutzte Spiel ist vorgewählt
+  // Beim Öffnen neu lesen, je Bereich ist das zuletzt benutzte Spiel vorgewählt
   useEffect(() => {
-    if (!open || mode !== 'log') return;
-    window.electronAPI.aiLogSources().then(res => {
-      const list = res?.success ? res.sources : [];
-      setSources(list);
-      setLogKey(prev => (list.some(s => s.key === prev) ? prev : list[0]?.key || ''));
-    }).catch(() => setSources([]));
+    if (!open || !window.electronAPI?.aiLogSources) return;
+    window.electronAPI.aiLogSources()
+      .then(res => setSources(res?.success ? res.sources : []))
+      .catch(() => setSources([]));
   }, [open, mode]);
 
   useEffect(() => {
@@ -164,8 +171,8 @@ export default function AiAssistant({ onNavigate, isAdmin = false, owners = [], 
     const askTarget = target;
     const askMode = mode;
     const askOwner = askTarget === 'player' ? ownerKey : '';
-    const history = [...messages.filter(m => !m.error && m.mode === askMode && (askMode === 'log' ? m.logKey === logKey : (m.askOwner || '') === askOwner)), { role: 'user', text: question }];
-    const tag = { mode: askMode, logKey, askOwner };
+    const history = [...messages.filter(m => !m.error && m.mode === askMode && (askMode === 'log' ? m.logKey === logKey : m.askTarget === askTarget && (m.askOwner || '') === askOwner)), { role: 'user', text: question }];
+    const tag = { mode: askMode, logKey, askOwner, askTarget };
     setMessages(prev => [...prev, { role: 'user', text: question, ...tag }]);
     setInput('');
     setProgress(null);
@@ -191,7 +198,7 @@ export default function AiAssistant({ onNavigate, isAdmin = false, owners = [], 
     }
   };
 
-  const shownTargets = TARGETS.filter(t => targets.includes(t.id));
+  const areas = AREAS.filter(t => targets.includes(t.id));
   const shown = messages.filter(m => m.mode === mode);
 
   if (hidden) return null;
@@ -234,6 +241,17 @@ export default function AiAssistant({ onNavigate, isAdmin = false, owners = [], 
             </div>
           ) : (
             <>
+              {areas.length > 1 && (
+                <div className="ai-target segmented-control" role="tablist" aria-label="Welcher Bereich">
+                  {areas.map(t => (
+                    <button key={t.id} type="button" role="tab" aria-selected={target === t.id} className={`segmented-control-btn ${target === t.id ? 'active' : ''}`} onClick={() => setTarget(t.id)} disabled={busy}>
+                      <t.Icon size={13} />
+                      <span>{t.label}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
               {logAvailable && (
                 <div className="ai-target segmented-control" role="tablist" aria-label="Wobei helfen">
                   {MODES.map(m => (
@@ -245,23 +263,15 @@ export default function AiAssistant({ onNavigate, isAdmin = false, owners = [], 
                 </div>
               )}
 
-              {mode === 'log' && sources?.length > 0 && (
+              {mode === 'log' && areaSources.length > (target === 'player' ? 0 : 1) && (
                 <div className="ai-log-source">
                   <Dropdown value={logKey} onChange={(e) => setLogKey(e.target.value)} aria-label="Welches Log" style={{ width: '100%', height: '34px', fontSize: '12.5px' }}>
-                    {sources.map(s => <option key={s.key} value={s.key}>{s.name} ({new Date(s.modified).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })})</option>)}
+                    {areaSources.map(s => <option key={s.key} value={s.key}>{s.modified ? `${s.name} (${new Date(s.modified).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })})` : s.name}</option>)}
                   </Dropdown>
                 </div>
               )}
 
-              {mode === 'config' && shownTargets.length > 1 && <div className="ai-target segmented-control" role="tablist" aria-label="Welche Configs">
-                {shownTargets.map(t => (
-                  <button key={t.id} type="button" role="tab" aria-selected={target === t.id} className={`segmented-control-btn ${target === t.id ? 'active' : ''}`} onClick={() => setTarget(t.id)}>
-                    {t.label}
-                  </button>
-                ))}
-              </div>}
-
-              {mode === 'config' && target === 'player' && owners.length > 1 && (
+              {mode === 'config' && target === 'player' && owners.length > 0 && (
                 <div className="ai-log-source">
                   <Dropdown value={ownerKey} onChange={(e) => setOwner(e.target.value)} aria-label="Welche Instanz" style={{ width: '100%', height: '34px', fontSize: '12.5px' }}>
                     {owners.map(o => <option key={o.key} value={o.key}>{o.name}</option>)}
@@ -272,8 +282,8 @@ export default function AiAssistant({ onNavigate, isAdmin = false, owners = [], 
               <div className="ai-panel-body" ref={listRef}>
                 {shown.length === 0 && (mode === 'log' ? (
                   <div className="ai-intro">
-                    <p>{sources && !sources.length ? 'Es gibt noch kein Log. Starte das Spiel einmal.' : 'Ich lese das Log und den letzten Absturzbericht und erkläre, was los ist. Tokens, Namen und IP-Adressen entferne ich vorher.'}</p>
-                    {sources?.length > 0 && <div className="ai-examples">
+                    <p>{sources && !areaSources.length ? 'Es gibt noch kein Log. Starte das Spiel einmal.' : target === 'server' ? 'Ich lese die Konsole (latest.log), den letzten Absturzbericht und die Mod-Liste vom Server. Tokens, Namen und IP-Adressen entferne ich vorher.' : 'Ich lese das Log und den letzten Absturzbericht und erkläre, was los ist. Tokens, Namen und IP-Adressen entferne ich vorher.'}</p>
+                    {areaSources.length > 0 && <div className="ai-examples">
                       {LOG_EXAMPLES.map(ex => (
                         <button key={ex} type="button" className="ai-example" onClick={() => send(ex)}>
                           <ArrowRight size={13} />
@@ -359,6 +369,8 @@ export default function AiAssistant({ onNavigate, isAdmin = false, owners = [], 
                       <span className="ai-typing-text">
                         {mode === 'log'
                           ? (progress?.stage === 'analyse' ? 'Werte das Log aus …' : 'Lese das Log …')
+                          : progress?.stage === 'server'
+                          ? 'Hole Configs vom Server, beim ersten Mal dauert das …'
                           : progress?.stage === 'settings'
                           ? `Lese Einstellungen in ${progress.files.map(f => f.split('/').pop()).slice(0, 3).join(', ')}${progress.files.length > 3 ? ' …' : ''}`
                           : 'Suche passende Configs …'}

@@ -12,6 +12,7 @@ import { appAlert, appPrompt } from '../utils/appDialog';
 import { getActiveServer, getServers } from '../utils/serverAddress';
 import { filterAndSortGuides } from '../utils/guideFilter.js';
 import { renderMarkdownContent } from '../utils/guideMarkdown.jsx';
+import { refreshGuideKeys } from '../utils/guideKeys.js';
 import GuideRichEditor from './common/GuideRichEditor';
 import GuideAiButton from './common/GuideAiDialog';
 
@@ -296,6 +297,7 @@ export default function GuidesView({ isAdmin = false, manifest = null, settings 
 
   // Serverwechsel: Auswahl zurücksetzen, die Anleitungen gehören zum Modpack des Servers
   useEffect(() => {
+    refreshGuideKeys(true);
     setGuides([]);
     setSelectedModId(null);
     setActiveChapterId(null);

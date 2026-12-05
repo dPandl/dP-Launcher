@@ -4,6 +4,7 @@ import { api } from '../api/index.js';
 import { useLoad } from '../hooks.js';
 import { Segmented, Switch, TopBar } from '../components/Common.jsx';
 import ThemeSection from './settings/ThemeSection.jsx';
+import PcSection from './settings/PcSection.jsx';
 
 const BEHAVIOR = [
   { id: 'hide', name: 'Pausieren & Ausblenden', hint: 'Der Launcher blendet sich aus und pausiert das Rendering. Öffnet sich nach Spielende wieder.' },
@@ -129,6 +130,8 @@ export default function SettingsScreen({ onBack, toast, settings, updateSettings
           </span>
           <Switch on={form.autoSyncOnStart} onChange={(v) => set('autoSyncOnStart', v)} label="Mods beim Start abgleichen" />
         </div>
+
+        <PcSection toast={toast} />
       </div>
 
       {dirty && (

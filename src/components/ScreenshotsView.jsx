@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useBackHandler } from '../utils/useBackHandler';
 import {
   ArrowDownUp, ArrowLeft, Box, Camera, ChevronLeft, ChevronRight, ClipboardCopy, Download, FolderOpen, Globe,
   Images, RefreshCw, Search, Share2, Trash2, X, Check
@@ -43,6 +44,8 @@ export default function ScreenshotsView({ onBack = null, toast = null }) {
   const [query, setQuery] = useState('');
   const [picked, setPicked] = useState({});
   const [previewId, setPreviewId] = useState(null);
+  // Am Handy liegt Zurück unten links statt oben
+  useBackHandler(phone && (album || onBack) ? () => (album ? setAlbum(null) : onBack()) : null);
   const notify = useCallback((msg) => (toast ? toast(msg) : appAlert(msg)), [toast]);
 
   useEffect(() => saveView({ mode, sortId, reverse }), [mode, sortId, reverse]);
@@ -136,7 +139,7 @@ export default function ScreenshotsView({ onBack = null, toast = null }) {
   return (
     <div className="shots-page">
       <div className="shots-head">
-        {(onBack || currentOwner) && (
+        {!phone && (onBack || currentOwner) && (
           <button type="button" className="btn-secondary shots-back" onClick={() => (currentOwner ? setAlbum(null) : onBack())}>
             <ArrowLeft size={16} />
             <span>{currentOwner ? 'Alle Instanzen' : 'Zurück'}</span>

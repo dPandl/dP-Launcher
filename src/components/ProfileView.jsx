@@ -43,7 +43,8 @@ const buildAccountSkin = (acc, info = null) => {
   };
 };
 
-export default function ProfileView({ account, onAccountChange, isAdmin = false }) {
+// remote: am Handy, an- und abmelden geht nur am PC
+export default function ProfileView({ account, onAccountChange, isAdmin = false, remote = false }) {
   // Sub-Tab Navigation: 'skins' (Standard) | 'account'
   const [subTab, setSubTab] = useState('skins');
 
@@ -253,7 +254,7 @@ export default function ProfileView({ account, onAccountChange, isAdmin = false 
         const localSkin = {
           id: 'custom-local-' + Date.now(),
           name: 'Eigener Skin',
-          description: 'Vom PC ausgewählt',
+          description: remote ? 'Vom Handy ausgewählt' : 'Vom PC ausgewählt',
           filePath: fileInfo.filePath,
           dataUrl: fileInfo.dataUrl,
           variant: modelVariant
@@ -506,7 +507,7 @@ export default function ProfileView({ account, onAccountChange, isAdmin = false 
 
           {/* Schnell-Aktionen rechts im Hero */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            {account ? (
+            {remote ? null : account ? (
               <button
                 type="button"
                 className="btn-secondary"
@@ -601,7 +602,7 @@ export default function ProfileView({ account, onAccountChange, isAdmin = false 
         )}
 
         {/* Reiterauswahl: Skin-Studio vs. Kontoverwaltung */}
-        <div style={{ marginTop: '18px', display: 'flex', alignItems: 'center', gap: '10px' }}>
+        {!remote && <div style={{ marginTop: '18px', display: 'flex', alignItems: 'center', gap: '10px' }}>
           <div className="segmented-control">
             <button
               type="button"
@@ -622,7 +623,7 @@ export default function ProfileView({ account, onAccountChange, isAdmin = false 
               <span>Konto & Sicherheit</span>
             </button>
           </div>
-        </div>
+        </div>}
       </div>
 
       {/* 2. INHALT JE NACH SUB-TAB */}

@@ -62,6 +62,8 @@ svg { flex-shrink: 0; }
 /* Umschalter: Aussehen aus der Launcher-CSS (.segmented-control mit gleitender Pille), hier nur Breite und Touch-Höhe */
 .segmented-control.seg { display: flex; width: 100%; margin-bottom: 14px; }
 .segmented-control.seg > button { flex: 1; justify-content: center; min-height: 40px; font-size: 13.5px; padding: 7px 8px; }
+/* Ab fünf Einträgen: Symbol über dem Wort, damit nichts aus dem Bildschirm ragt */
+.segmented-control.seg:has(> button:nth-of-type(5)) > button { flex: 1 1 0; min-width: 0; flex-direction: column; gap: 3px; font-size: 11px; padding: 7px 1px; }
 
 /* Karten und Listen */
 /* Karten wie .glass-card im Launcher */
@@ -316,3 +318,75 @@ html.ai-keyboard-open, html.ai-keyboard-open body { overflow: hidden; overscroll
 
 /* Screenshots auf dem Handy: die Seite scrollt mit, nicht in einem eigenen Bereich */
 .screen .shots-page { height: auto; overflow: visible; padding: 0; }
+
+/* Datei-Explorer des Server-Admins: schmal ohne Größe und Datum, dafür größere Tippflächen */
+@media (max-width: 640px) {
+  .admin-embed .sfx-row { grid-template-columns: minmax(0, 1fr) auto; gap: 4px; padding: 2px 4px; }
+  .admin-embed .sfx-meta { display: none; }
+  .admin-embed .sfx-name { padding: 10px 0; }
+  .admin-embed .sfx-name span { white-space: normal; overflow-wrap: anywhere; }
+  .admin-embed .sfx-actions { gap: 0; }
+  .admin-embed .sfx-actions button { padding: 10px 7px; }
+  .admin-embed .sfx-crumbs, .admin-embed .sfx-search { flex-basis: 100%; }
+  .admin-embed .sfx-search input { width: 100%; font-size: 16px; }
+  .admin-embed .sfx-editor { min-height: 55vh; font-size: 12px; }
+}
+
+/* Config-Editor: Dateiname und Knöpfe untereinander, nichts darf aus dem Bildschirm ragen */
+.admin-embed .cfg-editor-head { flex-wrap: wrap; gap: 10px; }
+.admin-embed .cfg-editor-head > div { min-width: 0; max-width: 100%; }
+.admin-embed .cfg-editor-head > div:first-child > div { min-width: 0; overflow-wrap: anywhere; }
+.admin-embed .cfg-editor-actions { flex-wrap: wrap; width: 100%; }
+/* Kopfzeilen mit Titel links und Knöpfen rechts brechen um, Knopfgruppen ebenfalls */
+.admin-embed [style*="justify-content: space-between"] { flex-wrap: wrap; }
+.admin-embed [style*="justify-content: space-between"] > div { max-width: 100%; min-width: 0; }
+.admin-embed [style*="justify-content: space-between"] > div[style*="display: flex"]:last-child { flex-wrap: wrap; }
+
+/* Steuerung am Handy: Tasten brechen um, nichts muss seitlich geschoben werden */
+.ctl-full { padding: 8px; }
+.ctl-full-panel { padding: 16px 12px 12px; }
+.ctl-full .app-back.ctl-full-back { left: 12px; bottom: 12px; }
+.ctl, .ctl-board { overflow-x: hidden; }
+.ctl-board { flex-direction: column; align-items: stretch; }
+.ctl-keyboard { flex: none; min-width: 0; flex-direction: column; align-items: stretch; padding: 8px; }
+.ctl-main, .ctl-block { flex: none; }
+.ctl-keyboard .ctl-row { flex-wrap: wrap; }
+.ctl-keyboard .ctl-key { flex: 1 0 40px !important; max-width: 100%; }
+.ctl-keyboard .ctl-key.empty { display: none; }
+.ctl-board .md { width: 100%; }
+.ctl-pad-board { display: none; }
+.ctl-pad { grid-template-columns: minmax(0, 1fr); }
+.ctl-action { flex-wrap: wrap; }
+.ctl-chooser { z-index: 9500; }
+.ctl-chooser .modal-content { max-height: 80vh; overflow-y: auto; padding: 16px; }
+.ctl-chooser-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.ctl-chooser h5 { margin: 12px 0 6px; color: var(--text-muted); }
+.ctl-chooser-keys { display: flex; flex-wrap: wrap; gap: 6px; }
+.ctl-chooser-keys .ctl-key { flex: 1 0 52px; height: 44px; }
+/* Eingabezeilen in den Verwaltungsseiten brechen um */
+.manage-embed form[style*="border-radius: 999px"] { flex-wrap: wrap; border-radius: 18px !important; padding: 10px 12px !important; }
+.manage-embed form[style*="border-radius: 999px"] input { flex: 1 1 140px; min-width: 0; }
+
+/* Zurück: immer der runde Knopf unten links, über der Navigation */
+.app > .app-back { left: 16px; bottom: calc(80px + env(safe-area-inset-bottom, 0px)); }
+.app:has(.dock) > .app-back { bottom: calc(158px + env(safe-area-inset-bottom, 0px)); }
+.app:has(> .app-back) .screen { padding-bottom: 96px; }
+html.ai-keyboard-open .app > .app-back { visibility: hidden; }
+
+/* Steuerung ist am Handy eine eigene, deckende Seite: nichts von darunter scheint durch */
+.ctl-full { top: 0; padding: 0; background: var(--bg); animation: none; backdrop-filter: none; }
+.ctl-full-panel { border-radius: 0; border: 0; box-shadow: none; background: var(--bg); padding: calc(16px + env(safe-area-inset-top, 0px)) 12px 0; }
+.ctl-full .app-back.ctl-full-back { left: 16px; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
+html:has(.ctl-full) .ai-fab { display: none; }
+/* Über Steuerung und Dialogen liegt deren eigener Knopf, der darunter darf nicht dazwischenfunken */
+html:has(.ctl-full) .app > .app-back, html:has(.modal-overlay) .app > .app-back, html:has(.confirm-modal-overlay) .app > .app-back { display: none !important; }
+
+/* Über allem erreichbar, auch über Steuerung und Dialogen */
+.app > .offline-banner { z-index: 9600; }
+
+/* Am Handy liegen unten die runden Knöpfe: Speichern bleibt am Ende der Liste */
+.manage-embed .gfx { padding-bottom: 70px; }
+.manage-embed .gfx-body { height: auto; overflow: visible; padding-right: 0; }
+.manage-embed .gfx-grid { grid-template-columns: minmax(0, 1fr); }
+.manage-embed .gfx-body { padding-bottom: 0; -webkit-mask-image: none; mask-image: none; }
+.manage-embed .gfx-body + .gfx-footer { margin-top: 0; }

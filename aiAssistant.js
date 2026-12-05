@@ -279,6 +279,7 @@ Ist eine Datei nur für den Server (Name enthält "server" oder "common" und es 
 
 // Zusatz, wenn nicht der Server-Admin fragt
 const AUDIENCE = {
+  server: '\n\nDiese Dateien stammen direkt vom Server (nicht aus der Client-Instanz). Änderungen werden auf dem Server gemacht.',
   player: '\n\nEs fragt ein Spieler, nicht der Admin. Er kann nur seine eigenen Dateien ändern. Wirkt etwas nur auf dem Server, sag ihm das (side server).',
   instance: '\n\nEs fragt ein Spieler zu seiner eigenen Instanz, nicht der Admin eines Servers. Im Einzelspieler wirken alle diese Dateien.'
 };
@@ -291,8 +292,9 @@ export function historyContents(messages, redact) {
 }
 
 // files: [{ path, name }], readFile(path) -> Text
-export async function configAssist({ apiKey, model, quickModel, fallbackModels = [], messages, files, readFile, secrets, audience = 'admin', onProgress = () => {} }) {
-  const system = `${SYSTEM}${AUDIENCE[audience] || ''}`;
+export async function configAssist({ apiKey, model, quickModel, fallbackModels = [], messages, files, readFile, secrets, mods = [], audience = 'admin', onProgress = () => {} }) {
+  const modList = mods.length ? `\n\nInstallierte Mods (Dateinamen): ${mods.join(', ').slice(0, 12000)}` : '';
+  const system = `${SYSTEM}${AUDIENCE[audience] || ''}${modList}`;
   if (!apiKey) throw new Error('Es ist noch kein API-Key eingetragen.');
   const redact = redactor(secrets);
   const question = messages?.[messages.length - 1]?.text || '';

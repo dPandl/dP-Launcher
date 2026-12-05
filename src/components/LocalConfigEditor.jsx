@@ -9,7 +9,7 @@ import { appConfirm, appAlert } from '../utils/appDialog';
 import ConfigVisualEditor from './common/ConfigVisualEditor';
 import ConfigCleanupDialog from './common/ConfigCleanupDialog';
 import { ConfigShareToggles, useConfigShareStatus } from './admin/ConfigSyncCard';
-import { CircleCheck, CircleDashed, Circle, Share2, Repeat } from 'lucide-react';
+import { CircleCheck, CircleDashed, Circle, Share2, Repeat, Repeat1 } from 'lucide-react';
 import { BrushCleaning } from 'lucide-react';
 
 // target 'test': Configs der Testinstanz (Server-Admin). Ohne Angabe: Configs des Spielers.
@@ -196,7 +196,7 @@ export default function LocalConfigEditor({ target, ownerKey } = {}) {
   // Config löschen (kommt in den Papierkorb). Die Mod legt sie beim nächsten Start neu an, wenn sie sie braucht.
   const handleDelete = async () => {
     if (!selectedFile || !window.electronAPI?.deleteLocalConfigFile) return;
-    const ok = await appConfirm(`"${selectedFile.path}" löschen? Die Datei kommt in den Papierkorb. Ist die Mod noch installiert, legt sie die Config beim nächsten Start mit Standardwerten neu an.`, {
+    const ok = await appConfirm(`"${selectedFile.path}" löschen? Die Datei kommt in den Papierkorb (zu sehen unter „Dateien“). Ist die Mod noch installiert, legt sie die Config beim nächsten Start mit Standardwerten neu an.`, {
       title: 'Config löschen?',
       confirmLabel: 'Löschen',
       cancelLabel: 'Abbrechen',
@@ -208,6 +208,7 @@ export default function LocalConfigEditor({ target, ownerKey } = {}) {
       appAlert(res?.error || 'Die Datei konnte nicht gelöscht werden.', { warning: true });
       return;
     }
+    setConfigFiles(prev => prev.filter(f => f.path !== selectedFile.path));
     setSelectedFile(null);
     setFileContent('');
     setInitialContent('');
@@ -305,7 +306,7 @@ export default function LocalConfigEditor({ target, ownerKey } = {}) {
           <ConfigCleanupDialog
             scan={() => window.electronAPI.scanOrphanConfigs(target)}
             remove={(items) => window.electronAPI.deleteOrphanConfigs(items.map(i => i.name), target)}
-            deleteHint="Gelöschtes kommt in den Papierkorb."
+            deleteHint="Gelöschtes kommt in den Papierkorb, zu sehen unter „Dateien“."
             onClose={() => setCleaning(false)}
             onDone={() => { setSelectedFile(null); setFileContent(''); setInitialContent(''); setMobileView('list'); loadFileList(false); }}
           />
@@ -616,6 +617,7 @@ function FileShareMark({ state }) {
   if (!state) return null;
   const [Icon, color, label] = state.forced
     ? [Repeat, '#f59e0b', 'Wird geteilt und bei jedem Start überschrieben']
+    : state.once ? [Repeat1, '#38bdf8', 'Wird beim nächsten Hochladen einmalig überschrieben']
     : state.shared ? [Share2, '#10b981', 'Wird geteilt'] : [Circle, 'var(--text-muted)', 'Wird nicht geteilt'];
   return (
     <span className="lce-share-mark" style={{ color, opacity: state.shared ? 1 : 0.45 }} title={label} aria-label={label}>

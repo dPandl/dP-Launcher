@@ -9,6 +9,8 @@
 //   </details>
 import React from 'react';
 import { Sparkles } from 'lucide-react';
+import KeyCap from '../components/common/KeyCap.jsx';
+import { KEY_TOKEN_SOURCE } from './guideKeys.js';
 
 // Ein Textabschnitt ohne Spoiler, Zeile für Zeile
 function renderBlocks(text, onImageClick) {
@@ -50,7 +52,7 @@ function renderBlocks(text, onImageClick) {
 
   const formatInline = (str) => {
     const tokens = [];
-    const inlineRegex = /(!?\[([^\]]*)\]\(([^)]+)\)|\*\*([^*]+)\*\*|\*([^*]+)\*|`([^`]+)`)/g;
+    const inlineRegex = new RegExp(`${/(!?\[([^\]]*)\]\(([^)]+)\)|\*\*([^*]+)\*\*|\*([^*]+)\*|`([^`]+)`)/.source}|${KEY_TOKEN_SOURCE}`, 'g');
     let match;
     let lastIndex = 0;
     let idx = 0;
@@ -61,7 +63,9 @@ function renderBlocks(text, onImageClick) {
       }
 
       const full = match[0];
-      if (full.startsWith('![')) {
+      if (full.startsWith('{{')) {
+        tokens.push(<KeyCap key={`k-${idx++}`} keyId={match[7]} padId={match[8] || ''} />);
+      } else if (full.startsWith('![')) {
         const alt = match[2];
         const src = match[3];
         tokens.push(
@@ -79,9 +83,9 @@ function renderBlocks(text, onImageClick) {
           </a>
         );
       } else if (full.startsWith('**')) {
-        tokens.push(<strong key={`b-${idx++}`}>{match[4]}</strong>);
+        tokens.push(<strong key={`b-${idx++}`}>{formatInline(match[4])}</strong>);
       } else if (full.startsWith('*')) {
-        tokens.push(<em key={`i-${idx++}`}>{match[5]}</em>);
+        tokens.push(<em key={`i-${idx++}`}>{formatInline(match[5])}</em>);
       } else if (full.startsWith('`')) {
         tokens.push(<code key={`c-${idx++}`} className="guide-code">{match[6]}</code>);
       }

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowDownUp, BookOpen, ChevronRight, Pencil, Plus, Search, UploadCloud, X } from 'lucide-react';
+import { ArrowDownUp, BookOpen, ChevronRight, Download, FileUp, Pencil, Plus, Search, UploadCloud, X } from 'lucide-react';
 import { api } from '../api/index.js';
 import { useLoad } from '../hooks.js';
 // Dieselbe Suche und Sortierung wie im Launcher
@@ -9,6 +9,9 @@ import { Empty, Skeletons, TopBar } from '../components/Common.jsx';
 import { renderMarkdownContent } from '../../../src/utils/guideMarkdown.jsx';
 import Sheet from '../components/Sheet.jsx';
 import GuideEditor from './guides/GuideEditor.jsx';
+import { setGuideKeyFetcher } from '../../../src/utils/guideKeys.js';
+
+setGuideKeyFetcher(() => api.getGuideKeys?.());
 
 // Bilder eines Kapitels: der Launcher speichert Adressen oder Objekte mit "url"
 const imageUrls = (chapter) =>
@@ -58,6 +61,25 @@ export default function GuidesScreen({ settings, toast }) {
     const res = await api.publishGuides().catch(err => ({ success: false, error: err.message }));
     setPublishing(false);
     toast(res?.success === false ? (res.error || 'Veröffentlichen fehlgeschlagen') : 'Anleitungen veröffentlicht');
+  }
+
+  async function exportAll() {
+    const res = await api.exportGuides([]).catch(err => ({ success: false, error: err.message }));
+    toast(res?.success ? `${res.count} Anleitungen gespeichert: ${res.filePath}` : (res?.error || 'Export fehlgeschlagen'));
+  }
+
+  // Wie im Launcher: gleiche ID ersetzt, neue werden hinzugefügt
+  async function importFile() {
+    const res = await api.importGuides();
+    if (res?.canceled) return;
+    if (!res?.success) { toast(res?.error || 'Import fehlgeschlagen'); return; }
+    const current = guides || [];
+    const known = new Set(current.map(g => g.id));
+    const imported = new Map(res.guides.map(g => [g.id, g]));
+    const replaced = res.guides.filter(g => known.has(g.id)).length;
+    if (replaced && !window.confirm(`${replaced} vorhandene Anleitungen werden durch die aus der Datei ersetzt. Fortfahren?`)) return;
+    const ok = await saveAll([...current.map(g => imported.get(g.id) || g), ...res.guides.filter(g => !known.has(g.id))]);
+    if (ok) toast(`${res.guides.length - replaced} neu, ${replaced} ersetzt`);
   }
 
   if (editing) {
@@ -146,6 +168,12 @@ export default function GuidesScreen({ settings, toast }) {
         <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
           <button className="btn-primary" style={{ flex: 1 }} onClick={() => setEditing({ guide: null, isNew: true })}><Plus size={16} />Neue Anleitung</button>
           <button className="btn-secondary" style={{ flex: 1 }} disabled={publishing} onClick={publish}><UploadCloud size={16} />{publishing ? 'Lädt hoch ...' : 'Veröffentlichen'}</button>
+        </div>
+      )}
+      {isAdmin && (
+        <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+          <button className="btn-secondary" style={{ flex: 1 }} onClick={importFile} disabled={loading}><FileUp size={16} />Importieren</button>
+          <button className="btn-secondary" style={{ flex: 1 }} onClick={exportAll} disabled={!guides?.length}><Download size={16} />Exportieren</button>
         </div>
       )}
 

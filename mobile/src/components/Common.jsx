@@ -1,10 +1,11 @@
 import React from 'react';
-import { ChevronLeft } from 'lucide-react';
+import { useBackHandler } from '../../../src/utils/useBackHandler.js';
 
+// Zurück liegt am Handy immer unten links (schwebender Knopf), dort kommt der Daumen hin
 export function TopBar({ title, onBack, right }) {
+  useBackHandler(onBack);
   return (
     <div className="top">
-      {onBack && <button className="back" onClick={onBack} aria-label="Zurück"><ChevronLeft size={22} /></button>}
       <h1>{title}</h1>
       {right}
     </div>

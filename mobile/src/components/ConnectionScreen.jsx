@@ -39,7 +39,7 @@ export default function ConnectionScreen({ kind }) {
         </ol>
       )}
       {kind !== 'connecting' && (
-        <button className="btn-primary wide" style={{ marginTop: 20, maxWidth: 320 }} onClick={() => api.companion.retry()}>
+        <button className="btn-primary wide" style={{ marginTop: 20, maxWidth: 320 }} onClick={() => (kind === 'offline' ? api.companion.reconnect() : api.companion.retry())}>
           <RefreshCw size={18} />Erneut versuchen
         </button>
       )}

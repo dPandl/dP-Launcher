@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
+import OnlinePlayers from './common/OnlinePlayers';
 import {
   Server, Shield, RotateCcw, Play, Square, Skull, Cpu, HardDrive,
   Trash2, CheckCircle2, RefreshCw, LogOut, Upload, Sparkles,
-  Box, Check, Activity, HelpCircle, Package, Search, Rocket, GitBranch, Sliders, Terminal, Settings, FileText, AlertCircle
+  Box, Check, Activity, HelpCircle, Package, Search, Rocket, GitBranch, Sliders, Terminal, Settings, FileText, AlertCircle, FolderOpen
 } from 'lucide-react';
 import { BisectService } from '../services/bisectService';
 import { createDraftFromManifest } from '../services/modpackService';
@@ -16,6 +17,8 @@ import { useConfigFocus } from '../utils/configFocus';
 import ServerPresentationCard from './admin/ServerPresentationCard';
 import ServerChangelog from './ServerChangelog';
 import ServerConfigEditor from './admin/ServerConfigEditor';
+import ServerFileExplorer from './admin/ServerFileExplorer';
+import ServerListingCard from './admin/ServerListingCard';
 import ServerConsoleView from './admin/ServerConsoleView';
 import { appConfirm, appAlert } from '../utils/appDialog';
 import { resolveServerAddress, getAdminServer } from '../utils/serverAddress';
@@ -827,7 +830,7 @@ export default function AdminPanelView({
         </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden' }}>
-          {/* Sub-Navigation: Status & Mods vs. Live-Konsole vs. Config-Editor */}
+          {/* Sub-Navigation: Status, Mods, Live-Konsole, Config-Editor */}
           <div className="mr-type-tabs" style={{ marginBottom: '12px', flexShrink: 0 }}>
             <button
               type="button"
@@ -835,7 +838,15 @@ export default function AdminPanelView({
               onClick={() => setServerSubView('overview')}
             >
               <Server size={15} />
-              <span>Status & Mods</span>
+              <span>Status</span>
+            </button>
+            <button
+              type="button"
+              className={`mr-type-tab ${serverSubView === 'mods' ? 'active' : ''}`}
+              onClick={() => setServerSubView('mods')}
+            >
+              <Box size={15} />
+              <span>Mods</span>
             </button>
             <button
               type="button"
@@ -853,11 +864,29 @@ export default function AdminPanelView({
               <Sliders size={15} />
               <span>Config-Editor</span>
             </button>
+            {window.electronAPI?.serverFileRead && (
+              <button
+                type="button"
+                className={`mr-type-tab ${serverSubView === 'files' ? 'active' : ''}`}
+                onClick={() => setServerSubView('files')}
+              >
+                <FolderOpen size={15} />
+                <span>Dateien</span>
+              </button>
+            )}
           </div>
 
           {serverSubView === 'console' ? (
             <div style={{ flex: 1, minHeight: 0, paddingRight: '6px', paddingBottom: 0 }}>
               <ServerConsoleView
+                selectedServer={selectedServer}
+                bisectConfig={bisectConfig}
+                isConnected={isConnected}
+              />
+            </div>
+          ) : serverSubView === 'files' ? (
+            <div style={{ flex: 1, minHeight: 0, paddingRight: '6px', display: 'flex', flexDirection: 'column' }}>
+              <ServerFileExplorer
                 selectedServer={selectedServer}
                 bisectConfig={bisectConfig}
                 isConnected={isConnected}
@@ -875,409 +904,402 @@ export default function AdminPanelView({
           ) : (
             <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', paddingRight: '6px', paddingBottom: '20px', display: 'flex', flexDirection: 'column', gap: '20px' }}>
               {/* Live Server Dashboard & Schnell-Controls */}
-              <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: '20px' }}>
-                {/* Server Übersicht & Power */}
-                <div className="glass-card">
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                      <Server size={20} style={{ color: 'var(--color-primary)' }} />
-                      <div>
-                        <h2 style={{ fontSize: '16.5px', fontWeight: 700, color: 'var(--text-main)' }}>
-                          {selectedServer?.attributes?.name || 'Minecraft Server'}
-                        </h2>
-                        <span style={{ fontSize: '12px', color: 'var(--text-muted)', fontFamily: 'monospace' }}>
-                          ID: {selectedServer?.attributes?.identifier} · IP: {getAdminServer(settings)?.address || resolveServerAddress(settings, manifest) || 'nicht festgelegt'}
-                        </span>
+              {serverSubView === 'overview' && (
+                <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: '20px' }}>
+                  {/* Server Übersicht & Power */}
+                  <div className="glass-card">
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                        <Server size={20} style={{ color: 'var(--color-primary)' }} />
+                        <div>
+                          <h2 style={{ fontSize: '16.5px', fontWeight: 700, color: 'var(--text-main)' }}>
+                            {selectedServer?.attributes?.name || 'Minecraft Server'}
+                          </h2>
+                          <span style={{ fontSize: '12px', color: 'var(--text-muted)', fontFamily: 'monospace' }}>
+                            ID: {selectedServer?.attributes?.identifier} · IP: {getAdminServer(settings)?.address || resolveServerAddress(settings, manifest) || 'nicht festgelegt'}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        {serverStats?.current_state === 'running' ? (
+                          <span className="badge" style={{ background: 'rgba(16, 185, 129, 0.15)', color: '#10b981', border: '1px solid rgba(16, 185, 129, 0.4)' }}>
+                            <Activity size={13} /> Läuft
+                          </span>
+                        ) : serverStats?.current_state === 'starting' ? (
+                          <span className="badge badge-accent">
+                            <RefreshCw size={13} className="spin" /> Startet
+                          </span>
+                        ) : (
+                          <span className="badge" style={{ background: 'rgba(239, 68, 68, 0.15)', color: '#ef4444', border: '1px solid rgba(239, 68, 68, 0.4)' }}>
+                            <Square size={13} /> Offline
+                          </span>
+                        )}
                       </div>
                     </div>
 
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      {serverStats?.current_state === 'running' ? (
-                        <span className="badge" style={{ background: 'rgba(16, 185, 129, 0.15)', color: '#10b981', border: '1px solid rgba(16, 185, 129, 0.4)' }}>
-                          <Activity size={13} /> Läuft
-                        </span>
-                      ) : serverStats?.current_state === 'starting' ? (
-                        <span className="badge badge-accent">
-                          <RefreshCw size={13} className="spin" /> Startet
-                        </span>
-                      ) : (
-                        <span className="badge" style={{ background: 'rgba(239, 68, 68, 0.15)', color: '#ef4444', border: '1px solid rgba(239, 68, 68, 0.4)' }}>
-                          <Square size={13} /> Offline
-                        </span>
-                      )}
+                    {/* Power Control Buttons */}
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '10px', marginBottom: '20px' }}>
+                      <button
+                        className="btn-secondary"
+                        onClick={() => handlePowerAction('start')}
+                        style={{ justifyContent: 'center', color: '#059669' }}
+                        title="Server starten"
+                      >
+                        <Play size={15} fill="currentColor" /> Start
+                      </button>
+                      <button
+                        className="btn-secondary"
+                        onClick={() => handlePowerAction('restart')}
+                        style={{ justifyContent: 'center', color: 'var(--color-primary)' }}
+                        title="Server neu starten"
+                      >
+                        <RotateCcw size={15} /> Neustart
+                      </button>
+                      <button
+                        className="btn-secondary"
+                        onClick={() => handlePowerAction('stop')}
+                        style={{ justifyContent: 'center', color: '#d97706' }}
+                        title="Server regulär herunterfahren"
+                      >
+                        <Square size={15} fill="currentColor" /> Stopp
+                      </button>
+                      <button
+                        className="btn-secondary"
+                        onClick={() => handlePowerAction('kill')}
+                        style={{ justifyContent: 'center', color: '#dc2626' }}
+                        title="Server sofort abbrechen"
+                      >
+                        <Skull size={15} /> Kill
+                      </button>
+                    </div>
+
+                    {/* Live Ressourcen Gauges */}
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '12px' }}>
+                      <div style={{ background: 'var(--bg-well)', border: '1px solid var(--border-card)', padding: '14px', borderRadius: '16px' }}>
+                        <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                          <Cpu size={14} /> CPU Auslastung
+                        </div>
+                        <div style={{ fontSize: '18px', fontWeight: 800, color: 'var(--text-main)', marginTop: '6px' }}>
+                          {serverStats ? `${(serverStats.resources?.cpu_absolute || 0).toFixed(1)}%` : '--'}
+                        </div>
+                      </div>
+
+                      <div style={{ background: 'var(--bg-well)', border: '1px solid var(--border-card)', padding: '14px', borderRadius: '16px' }}>
+                        <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                          <HardDrive size={14} /> RAM Speicher
+                        </div>
+                        <div style={{ fontSize: '18px', fontWeight: 800, color: 'var(--text-main)', marginTop: '6px' }}>
+                          {serverStats ? formatBytes(serverStats.resources?.memory_bytes) : '--'}
+                        </div>
+                      </div>
+
+                      <div style={{ background: 'var(--bg-well)', border: '1px solid var(--border-card)', padding: '14px', borderRadius: '16px' }}>
+                        <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                          <Box size={14} /> Festplatte
+                        </div>
+                        <div style={{ fontSize: '18px', fontWeight: 800, color: 'var(--text-main)', marginTop: '6px' }}>
+                          {serverStats ? formatBytes(serverStats.resources?.disk_bytes) : '--'}
+                        </div>
+                      </div>
                     </div>
                   </div>
 
-                  {/* Power Control Buttons */}
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '10px', marginBottom: '20px' }}>
-                    <button
-                      className="btn-secondary"
-                      onClick={() => handlePowerAction('start')}
-                      style={{ justifyContent: 'center', color: '#059669' }}
-                      title="Server starten"
-                    >
-                      <Play size={15} fill="currentColor" /> Start
-                    </button>
-                    <button
-                      className="btn-secondary"
-                      onClick={() => handlePowerAction('restart')}
-                      style={{ justifyContent: 'center', color: 'var(--color-primary)' }}
-                      title="Server neu starten"
-                    >
-                      <RotateCcw size={15} /> Neustart
-                    </button>
-                    <button
-                      className="btn-secondary"
-                      onClick={() => handlePowerAction('stop')}
-                      style={{ justifyContent: 'center', color: '#d97706' }}
-                      title="Server regulär herunterfahren"
-                    >
-                      <Square size={15} fill="currentColor" /> Stopp
-                    </button>
-                    <button
-                      className="btn-secondary"
-                      onClick={() => handlePowerAction('kill')}
-                      style={{ justifyContent: 'center', color: '#dc2626' }}
-                      title="Server sofort abbrechen"
-                    >
-                      <Skull size={15} /> Kill
-                    </button>
-                  </div>
-
-                  {/* Live Ressourcen Gauges */}
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '12px' }}>
-                    <div style={{ background: 'var(--bg-well)', border: '1px solid var(--border-card)', padding: '14px', borderRadius: '16px' }}>
-                      <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <Cpu size={14} /> CPU Auslastung
-                      </div>
-                      <div style={{ fontSize: '18px', fontWeight: 800, color: 'var(--text-main)', marginTop: '6px' }}>
-                        {serverStats ? `${(serverStats.resources?.cpu_absolute || 0).toFixed(1)}%` : '--'}
-                      </div>
+                  {/* Minecraft Ping & Versions-Check */}
+                  <div className="glass-card">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '16px' }}>
+                      <Activity size={20} style={{ color: 'var(--color-primary)' }} />
+                      <h2 style={{ fontSize: '16px', fontWeight: 700, color: 'var(--text-main)' }}>Minecraft Status & Spielversion</h2>
                     </div>
 
-                    <div style={{ background: 'var(--bg-well)', border: '1px solid var(--border-card)', padding: '14px', borderRadius: '16px' }}>
-                      <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <HardDrive size={14} /> RAM Speicher
-                      </div>
-                      <div style={{ fontSize: '18px', fontWeight: 800, color: 'var(--text-main)', marginTop: '6px' }}>
-                        {serverStats ? formatBytes(serverStats.resources?.memory_bytes) : '--'}
-                      </div>
-                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', fontSize: '13.5px' }}>
+                      {(() => {
+                        const isRunning = Boolean(serverPing?.online || serverStats?.current_state === 'running');
+                        const isStarting = serverStats?.current_state === 'starting';
+                        const isStopping = serverStats?.current_state === 'stopping';
 
-                    <div style={{ background: 'var(--bg-well)', border: '1px solid var(--border-card)', padding: '14px', borderRadius: '16px' }}>
-                      <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <Box size={14} /> Festplatte
-                      </div>
-                      <div style={{ fontSize: '18px', fontWeight: 800, color: 'var(--text-main)', marginTop: '6px' }}>
-                        {serverStats ? formatBytes(serverStats.resources?.disk_bytes) : '--'}
-                      </div>
+                        // Version, die der Server selbst meldet. Ohne Antwort bleibt sie leer, es wird nichts erraten.
+                        const serverVersion = serverPing?.version || '';
+                        const packVersion = manifest?.gameVersion || '';
+                        const packLoader = manifest?.loader ? manifest.loader.charAt(0).toUpperCase() + manifest.loader.slice(1) : '';
+                        const versionsMatch = Boolean(serverVersion && packVersion && serverVersion.includes(packVersion));
+                        const pingFailed = isRunning && !serverPing?.version;
+
+                        return (
+                          <>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border-card)', paddingBottom: '8px' }}>
+                              <span style={{ color: 'var(--text-muted)' }}>Status:</span>
+                              <span style={{
+                                fontWeight: 700,
+                                color: isRunning ? '#059669' : isStarting ? 'var(--color-primary)' : isStopping ? '#d97706' : '#dc2626'
+                              }}>
+                                {isRunning
+                                  ? 'Online (Erreichbar & Läuft)'
+                                  : isStarting
+                                    ? 'Server startet...'
+                                    : isStopping
+                                      ? 'Wird heruntergefahren...'
+                                      : 'Offline / Nicht erreichbar'}
+                              </span>
+                            </div>
+
+                            <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border-card)', paddingBottom: '8px' }}>
+                              <span style={{ color: 'var(--text-muted)' }}>Server Version:</span>
+                              <span style={{ fontWeight: 700, color: 'var(--text-main)' }}>
+                                {serverVersion || (pingFailed ? 'nicht abrufbar' : '–')}
+                              </span>
+                            </div>
+
+                            <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border-card)', paddingBottom: '8px' }}>
+                              <span style={{ color: 'var(--text-muted)' }}>Modpack der Spieler:</span>
+                              <span style={{ fontWeight: 700, color: 'var(--text-main)' }}>
+                                {packVersion ? `${packVersion}${packLoader ? ` · ${packLoader}${manifest?.loaderVersion ? ` ${manifest.loaderVersion}` : ''}` : ''}` : '–'}
+                              </span>
+                            </div>
+
+                            <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border-card)', paddingBottom: '8px' }}>
+                              <span style={{ color: 'var(--text-muted)' }}>Kompatibilität:</span>
+                              {isRunning && versionsMatch ? (
+                                <span className="badge" style={{ background: 'rgba(16, 185, 129, 0.15)', color: '#10b981', border: '1px solid rgba(16, 185, 129, 0.4)' }}>
+                                  <Check size={12} /> Passt: Minecraft {packVersion}
+                                </span>
+                              ) : isRunning && serverVersion ? (
+                                <span className="badge" style={{ background: 'rgba(245, 158, 11, 0.15)', color: '#d97706', border: '1px solid rgba(245, 158, 11, 0.4)' }}>
+                                  <AlertCircle size={12} /> Server {serverVersion}, Modpack {packVersion || '?'}
+                                </span>
+                              ) : isRunning ? (
+                                <span style={{ color: 'var(--text-muted)', fontSize: '12px' }}>Server läuft, Version nicht abrufbar</span>
+                              ) : isStarting ? (
+                                <span className="badge badge-accent">
+                                  <RefreshCw size={12} className="spin" /> Server startet...
+                                </span>
+                              ) : (
+                                <span style={{ color: 'var(--text-muted)', fontSize: '12px' }}>Server offline</span>
+                              )}
+                            </div>
+
+                            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                              <span style={{ color: 'var(--text-muted)' }}>Spieler Online:</span>
+                              <span style={{ fontWeight: 700, color: 'var(--color-primary)' }}>
+                                {serverPing?.players ? `${serverPing.players.online} / ${serverPing.players.max} Spieler` : '–'}
+                              </span>
+                            </div>
+                            <OnlinePlayers players={serverPing?.players} />
+                          </>
+                        );
+                      })()}
                     </div>
                   </div>
                 </div>
+              )}
 
-                {/* Minecraft Ping & Versions-Check */}
-                <div className="glass-card">
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '16px' }}>
-                    <Activity size={20} style={{ color: 'var(--color-primary)' }} />
-                    <h2 style={{ fontSize: '16px', fontWeight: 700, color: 'var(--text-main)' }}>Minecraft Status & Spielversion</h2>
-                  </div>
-
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', fontSize: '13.5px' }}>
-                    {(() => {
-                      const isRunning = Boolean(serverPing?.online || serverStats?.current_state === 'running');
-                      const isStarting = serverStats?.current_state === 'starting';
-                      const isStopping = serverStats?.current_state === 'stopping';
-
-                      // Version, die der Server selbst meldet. Ohne Antwort bleibt sie leer, es wird nichts erraten.
-                      const serverVersion = serverPing?.version || '';
-                      const packVersion = manifest?.gameVersion || '';
-                      const packLoader = manifest?.loader ? manifest.loader.charAt(0).toUpperCase() + manifest.loader.slice(1) : '';
-                      const versionsMatch = Boolean(serverVersion && packVersion && serverVersion.includes(packVersion));
-                      const pingFailed = isRunning && !serverPing?.version;
-
-                      return (
-                        <>
-                          <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border-card)', paddingBottom: '8px' }}>
-                            <span style={{ color: 'var(--text-muted)' }}>Status:</span>
-                            <span style={{
-                              fontWeight: 700,
-                              color: isRunning ? '#059669' : isStarting ? 'var(--color-primary)' : isStopping ? '#d97706' : '#dc2626'
-                            }}>
-                              {isRunning
-                                ? 'Online (Erreichbar & Läuft)'
-                                : isStarting
-                                  ? 'Server startet...'
-                                  : isStopping
-                                    ? 'Wird heruntergefahren...'
-                                    : 'Offline / Nicht erreichbar'}
-                            </span>
-                          </div>
-
-                          <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border-card)', paddingBottom: '8px' }}>
-                            <span style={{ color: 'var(--text-muted)' }}>Server Version:</span>
-                            <span style={{ fontWeight: 700, color: 'var(--text-main)' }}>
-                              {serverVersion || (pingFailed ? 'nicht abrufbar' : '–')}
-                            </span>
-                          </div>
-
-                          <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border-card)', paddingBottom: '8px' }}>
-                            <span style={{ color: 'var(--text-muted)' }}>Modpack der Spieler:</span>
-                            <span style={{ fontWeight: 700, color: 'var(--text-main)' }}>
-                              {packVersion ? `${packVersion}${packLoader ? ` · ${packLoader}${manifest?.loaderVersion ? ` ${manifest.loaderVersion}` : ''}` : ''}` : '–'}
-                            </span>
-                          </div>
-
-                          <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border-card)', paddingBottom: '8px' }}>
-                            <span style={{ color: 'var(--text-muted)' }}>Kompatibilität:</span>
-                            {isRunning && versionsMatch ? (
-                              <span className="badge" style={{ background: 'rgba(16, 185, 129, 0.15)', color: '#10b981', border: '1px solid rgba(16, 185, 129, 0.4)' }}>
-                                <Check size={12} /> Passt: Minecraft {packVersion}
-                              </span>
-                            ) : isRunning && serverVersion ? (
-                              <span className="badge" style={{ background: 'rgba(245, 158, 11, 0.15)', color: '#d97706', border: '1px solid rgba(245, 158, 11, 0.4)' }}>
-                                <AlertCircle size={12} /> Server {serverVersion}, Modpack {packVersion || '?'}
-                              </span>
-                            ) : isRunning ? (
-                              <span style={{ color: 'var(--text-muted)', fontSize: '12px' }}>Server läuft, Version nicht abrufbar</span>
-                            ) : isStarting ? (
-                              <span className="badge badge-accent">
-                                <RefreshCw size={12} className="spin" /> Server startet...
-                              </span>
-                            ) : (
-                              <span style={{ color: 'var(--text-muted)', fontSize: '12px' }}>Server offline</span>
-                            )}
-                          </div>
-
-                          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                            <span style={{ color: 'var(--text-muted)' }}>Spieler Online:</span>
-                            <span style={{ fontWeight: 700, color: 'var(--color-primary)' }}>
-                              {serverPing?.players ? `${serverPing.players.online} / ${serverPing.players.max} Spieler` : '–'}
-                            </span>
-                          </div>
-                        </>
-                      );
-                    })()}
-                  </div>
-                </div>
-              </div>
+              {serverSubView === 'overview' && (
+                <ServerListingCard selectedServer={selectedServer} bisectConfig={bisectConfig} isConnected={isConnected} />
+              )}
 
               {/* Auf dem Server installierte Mods */}
-              <div className="glass-card">
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px', flexWrap: 'wrap', gap: '10px' }}>
-                  <div>
-                    <h2 style={{ fontSize: '16px', fontWeight: 700, color: 'var(--text-main)', margin: 0 }}>Dateien im Server /mods Ordner</h2>
-                    <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px' }}>
-                      Lade reine Server-Mods (.jar) direkt hoch – ohne sie ins Modpack der Spieler aufnehmen zu müssen.
+              {serverSubView === 'mods' && (
+                <div className="glass-card">
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px', flexWrap: 'wrap', gap: '10px' }}>
+                    <div>
+                      <h2 style={{ fontSize: '16px', fontWeight: 700, color: 'var(--text-main)', margin: 0 }}>Dateien im Server /mods Ordner</h2>
+                      <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                        Lade reine Server-Mods (.jar) direkt hoch – ohne sie ins Modpack der Spieler aufnehmen zu müssen.
+                      </div>
                     </div>
-                  </div>
 
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                    {installedServerMods.some(f => f.name.toLowerCase().includes('kokoto')) && (
-                      <>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      {installedServerMods.some(f => f.name.toLowerCase().includes('kokoto')) && (
+                        <>
+                          <button
+                            type="button"
+                            className="btn-secondary"
+                            onClick={handleEnableKokoto}
+                            disabled={isEnablingKokoto}
+                            style={{
+                              padding: '8px 16px',
+                              fontSize: '13px',
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '6px',
+                              color: '#16a34a',
+                              borderColor: 'rgba(34, 197, 94, 0.4)',
+                              background: 'rgba(34, 197, 94, 0.12)'
+                            }}
+                            title="Schaltet enabled: true in config/KOKOTO-WebChat/config.yml und führt /kchat reload aus"
+                          >
+                            <Sparkles size={14} className={isEnablingKokoto ? 'spin' : ''} />
+                            <span>{isEnablingKokoto ? 'Wird aktiviert...' : 'WebChat aktivieren'}</span>
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        className="btn-primary"
+                        onClick={() => {
+                          setSection('modpack');
+                          setModpackView('discover');
+                        }}
+                        style={{ padding: '8px 16px', fontSize: '13px', display: 'flex', alignItems: 'center', gap: '6px' }}
+                      >
+                        <Search size={14} />
+                        <span>Mod aus Modrinth installieren</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        onClick={() => handleUploadLocalMod()}
+                        disabled={isUploadingMod}
+                        style={{ padding: '8px 16px', fontSize: '13px' }}
+                      >
+                        <Upload size={14} className={isUploadingMod ? 'spin' : ''} />
+                        <span>{isUploadingMod ? 'Wird hochgeladen...' : '+ Mod (.jar) hochladen'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        onClick={() => loadServerMods()}
+                        disabled={isLoadingMods}
+                        style={{ padding: '8px 14px', fontSize: '13px' }}
+                      >
+                        <RefreshCw size={14} className={isLoadingMods ? 'spin' : ''} />
+                        <span>Aktualisieren</span>
+                      </button>
+                      {backupInfo.active && (
                         <button
                           type="button"
                           className="btn-secondary"
-                          onClick={handleEnableKokoto}
-                          disabled={isEnablingKokoto}
-                          style={{
-                            padding: '8px 16px',
-                            fontSize: '13px',
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '6px',
-                            color: '#16a34a',
-                            borderColor: 'rgba(34, 197, 94, 0.4)',
-                            background: 'rgba(34, 197, 94, 0.12)'
-                          }}
-                          title="Schaltet enabled: true in config/KOKOTO-WebChat/config.yml und führt /kchat reload aus"
-                        >
-                          <Sparkles size={14} className={isEnablingKokoto ? 'spin' : ''} />
-                          <span>{isEnablingKokoto ? 'Wird aktiviert...' : 'WebChat aktivieren'}</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-secondary"
-                          onClick={() => setServerSubView('configs')}
+                          onClick={handleRestoreServerToLive}
+                          disabled={isRestoringLive}
                           style={{
                             padding: '8px 14px',
                             fontSize: '13px',
                             display: 'flex',
                             alignItems: 'center',
-                            gap: '6px'
+                            gap: '6px',
+                            color: '#f59e0b',
+                            borderColor: 'rgba(245, 158, 11, 0.4)'
                           }}
-                          title="Öffnet den visuellen Config-Editor für KOKOTO WebChat"
+                          title="Löscht alle Test-Mods und stellt das vor dem Test gesicherte Server-Backup wieder her (inklusive aller Server-Only Mods)"
                         >
-                          <Sliders size={14} />
-                          <span>Config bearbeiten</span>
+                          <RotateCcw size={14} className={isRestoringLive ? 'spin' : ''} />
+                          <span>{isRestoringLive ? 'Wird wiederhergestellt...' : 'Test beenden & Backup wiederherstellen'}</span>
                         </button>
-                      </>
-                    )}
-                    <button
-                      type="button"
-                      className="btn-primary"
-                      onClick={() => {
-                        setSection('modpack');
-                        setModpackView('discover');
-                      }}
-                      style={{ padding: '8px 16px', fontSize: '13px', display: 'flex', alignItems: 'center', gap: '6px' }}
-                    >
-                      <Search size={14} />
-                      <span>Mod aus Modrinth installieren</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      onClick={() => handleUploadLocalMod()}
-                      disabled={isUploadingMod}
-                      style={{ padding: '8px 16px', fontSize: '13px' }}
-                    >
-                      <Upload size={14} className={isUploadingMod ? 'spin' : ''} />
-                      <span>{isUploadingMod ? 'Wird hochgeladen...' : '+ Mod (.jar) hochladen'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      onClick={() => loadServerMods()}
-                      disabled={isLoadingMods}
-                      style={{ padding: '8px 14px', fontSize: '13px' }}
-                    >
-                      <RefreshCw size={14} className={isLoadingMods ? 'spin' : ''} />
-                      <span>Aktualisieren</span>
-                    </button>
-                    {backupInfo.active && (
+                      )}
+                    </div>
+                  </div>
+
+                  {isLoadingMods ? (
+                    <div style={{ textAlign: 'center', padding: '36px', color: 'var(--text-muted)' }}>
+                      <RefreshCw size={18} className="spin" style={{ display: 'block', margin: '0 auto 8px', color: 'var(--color-primary)' }} />
+                      <span>Lade Server-Dateien...</span>
+                    </div>
+                  ) : loadModsError ? (
+                    <div style={{ textAlign: 'center', padding: '28px', color: '#ef4444', background: 'rgba(239, 68, 68, 0.12)', borderRadius: '12px', border: '1px solid rgba(239, 68, 68, 0.3)' }}>
+                      <div style={{ fontWeight: 600, marginBottom: '6px' }}>Fehler beim Abruf der Server-Dateien</div>
+                      <div style={{ fontSize: '13px', marginBottom: '12px', opacity: 0.9 }}>{loadModsError}</div>
                       <button
                         type="button"
                         className="btn-secondary"
-                        onClick={handleRestoreServerToLive}
-                        disabled={isRestoringLive}
-                        style={{
-                          padding: '8px 14px',
-                          fontSize: '13px',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '6px',
-                          color: '#f59e0b',
-                          borderColor: 'rgba(245, 158, 11, 0.4)'
-                        }}
-                        title="Löscht alle Test-Mods und stellt das vor dem Test gesicherte Server-Backup wieder her (inklusive aller Server-Only Mods)"
+                        onClick={() => loadServerMods()}
+                        style={{ fontSize: '12px', padding: '6px 14px' }}
                       >
-                        <RotateCcw size={14} className={isRestoringLive ? 'spin' : ''} />
-                        <span>{isRestoringLive ? 'Wird wiederhergestellt...' : 'Test beenden & Backup wiederherstellen'}</span>
+                        Erneut versuchen
                       </button>
-                    )}
-                  </div>
-                </div>
+                    </div>
+                  ) : installedServerMods.length === 0 ? (
+                    <div style={{ textAlign: 'center', padding: '36px', color: 'var(--text-muted)' }}>
+                      Keine Mod-Dateien im Server-Verzeichnis gefunden.
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                      {installedServerMods.map(file => {
+                        const meta = serverModMeta[file.name] || {};
+                        const iconUrl = meta.iconUrl || null;
+                        const displayName = meta.name || file.name;
+                        const slug = meta.slug || null;
 
-                {isLoadingMods ? (
-                  <div style={{ textAlign: 'center', padding: '36px', color: 'var(--text-muted)' }}>
-                    <RefreshCw size={18} className="spin" style={{ display: 'block', margin: '0 auto 8px', color: 'var(--color-primary)' }} />
-                    <span>Lade Server-Dateien...</span>
-                  </div>
-                ) : loadModsError ? (
-                  <div style={{ textAlign: 'center', padding: '28px', color: '#ef4444', background: 'rgba(239, 68, 68, 0.12)', borderRadius: '12px', border: '1px solid rgba(239, 68, 68, 0.3)' }}>
-                    <div style={{ fontWeight: 600, marginBottom: '6px' }}>Fehler beim Abruf der Server-Dateien</div>
-                    <div style={{ fontSize: '13px', marginBottom: '12px', opacity: 0.9 }}>{loadModsError}</div>
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      onClick={() => loadServerMods()}
-                      style={{ fontSize: '12px', padding: '6px 14px' }}
-                    >
-                      Erneut versuchen
-                    </button>
-                  </div>
-                ) : installedServerMods.length === 0 ? (
-                  <div style={{ textAlign: 'center', padding: '36px', color: 'var(--text-muted)' }}>
-                    Keine Mod-Dateien im Server-Verzeichnis gefunden.
-                  </div>
-                ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                    {installedServerMods.map(file => {
-                      const meta = serverModMeta[file.name] || {};
-                      const iconUrl = meta.iconUrl || null;
-                      const displayName = meta.name || file.name;
-                      const slug = meta.slug || null;
+                        return (
+                          <div
+                            key={file.name}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              padding: '10px 16px',
+                              background: 'var(--bg-well)',
+                              borderRadius: '12px',
+                              border: '1px solid var(--border-card)',
+                              gap: '12px'
+                            }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0, flex: 1 }}>
+                              <div
+                                style={{
+                                  width: '38px',
+                                  height: '38px',
+                                  borderRadius: '10px',
+                                  overflow: 'hidden',
+                                  flexShrink: 0,
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  background: 'rgba(255, 255, 255, 0.04)',
+                                  border: '1px solid rgba(255, 255, 255, 0.08)',
+                                  cursor: slug ? 'pointer' : 'default'
+                                }}
+                                onClick={() => slug && handleOpenModrinthProject(slug)}
+                                title={slug ? `${displayName} auf Modrinth öffnen` : displayName}
+                              >
+                                <ProjectIcon url={iconUrl} size={38} />
+                              </div>
 
-                      return (
-                        <div
-                          key={file.name}
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            padding: '10px 16px',
-                            background: 'var(--bg-well)',
-                            borderRadius: '12px',
-                            border: '1px solid var(--border-card)',
-                            gap: '12px'
-                          }}
-                        >
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0, flex: 1 }}>
-                            <div
-                              style={{
-                                width: '38px',
-                                height: '38px',
-                                borderRadius: '10px',
-                                overflow: 'hidden',
-                                flexShrink: 0,
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                background: 'rgba(255, 255, 255, 0.04)',
-                                border: '1px solid rgba(255, 255, 255, 0.08)',
-                                cursor: slug ? 'pointer' : 'default'
-                              }}
-                              onClick={() => slug && handleOpenModrinthProject(slug)}
-                              title={slug ? `${displayName} auf Modrinth öffnen` : displayName}
-                            >
-                              <ProjectIcon url={iconUrl} size={38} />
-                            </div>
-
-                            <div style={{ minWidth: 0, flex: 1 }}>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                                {slug ? (
-                                  <button
-                                    type="button"
-                                    className="mr-link-title"
-                                    style={{ fontSize: '13.5px', fontWeight: 700, padding: 0, border: 'none', background: 'none', textAlign: 'left', cursor: 'pointer' }}
-                                    onClick={() => handleOpenModrinthProject(slug)}
-                                    title="Detailseite öffnen"
-                                  >
-                                    {displayName}
-                                  </button>
-                                ) : (
-                                  <span style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--text-main)' }}>
-                                    {displayName}
-                                  </span>
-                                )}
-                                {file.size && (
-                                  <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                                    {formatBytes(file.size)}
-                                  </span>
+                              <div style={{ minWidth: 0, flex: 1 }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                  {slug ? (
+                                    <button
+                                      type="button"
+                                      className="mr-link-title"
+                                      style={{ fontSize: '13.5px', fontWeight: 700, padding: 0, border: 'none', background: 'none', textAlign: 'left', cursor: 'pointer' }}
+                                      onClick={() => handleOpenModrinthProject(slug)}
+                                      title="Detailseite öffnen"
+                                    >
+                                      {displayName}
+                                    </button>
+                                  ) : (
+                                    <span style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--text-main)' }}>
+                                      {displayName}
+                                    </span>
+                                  )}
+                                  {file.size && (
+                                    <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                                      {formatBytes(file.size)}
+                                    </span>
+                                  )}
+                                </div>
+                                {displayName !== file.name && (
+                                  <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', fontFamily: 'monospace', marginTop: '1px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                    {file.name}
+                                  </div>
                                 )}
                               </div>
-                              {displayName !== file.name && (
-                                <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', fontFamily: 'monospace', marginTop: '1px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                  {file.name}
-                                </div>
-                              )}
                             </div>
-                          </div>
 
-                          <button
-                            className="btn-secondary"
-                            onClick={() => handleDeleteServerMod(file.name)}
-                            style={{ padding: '6px 12px', color: '#dc2626' }}
-                            title="Vom Server entfernen"
-                          >
-                            <Trash2 size={13} />
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
+                            <button
+                              className="btn-secondary"
+                              onClick={() => handleDeleteServerMod(file.name)}
+                              style={{ padding: '6px 12px', color: '#dc2626' }}
+                              title="Vom Server entfernen"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>

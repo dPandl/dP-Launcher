@@ -1,4 +1,8 @@
 import { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, nativeImage, nativeTheme, safeStorage, protocol, clipboard } from 'electron';
+import { SHARED_CONFIG_FOLDERS } from './configCleanup.js';
+import { takeServerSnapshot } from './serverSnapshot.js';
+import { runFileOp, moveToLocalTrash, cleanRel, validName } from './localFiles.js';
+import { readGraphics, writeGraphics, activatePreset, presetForPlayers, applyPublishedPreset, savePreset, deletePreset, modpackChanges, tabValues, optionsVersion, applyPublishedGraphics, ownGraphics } from './graphics.js';
 import path from 'path';
 import fs from 'fs';
 import https from 'https';
@@ -16,7 +20,7 @@ const { Client: MCLCClient } = pkgMCLC;
 import net from 'net';
 import { getSteamInfo, addToSteam } from './steamIntegration.js';
 import dns from 'dns';
-import { unzipSync, strFromU8 } from 'fflate';
+import { unzipSync, strFromU8, zipSync } from 'fflate';
 import {
   SERVER_FILE_EXTENSION,
   sanitizeServerInput,
@@ -1613,6 +1617,26 @@ function controlsDir(ownerKey) {
   return owner.dir;
 }
 
+// Tasten in den Anleitungen: Belegung der Instanz des aktiven Servers. Wurde dort noch nie gespielt, gelten die Vorgaben des Modpacks.
+async function readGuideKeys() {
+  try {
+    const dir = getInstanceDir();
+    const presets = readJsonFile(path.join(serverDataDir(), 'manifest-cache.json'), {})?.controls?.keys || {};
+    const fallbackText = Object.entries(presets).map(([id, preset]) => `key_${id}:${preset.value}`).join('\n');
+    const result = await new Promise((resolve, reject) => {
+      const worker = new Worker(new URL('./keybindsWorker.js', import.meta.url), { workerData: { optionsFile: path.join(dir, 'options.txt'), modsDir: path.join(dir, 'mods'), gameDir, fallbackText } });
+      worker.once('message', resolve);
+      worker.once('error', reject);
+      worker.once('exit', (code) => { if (code !== 0) reject(new Error('Das Lesen wurde abgebrochen.')); });
+    });
+    const controller = result.controller ? { platform: result.controller.platform, actions: result.controller.actions.map(({ id, name, mod, input }) => ({ id, name, mod, input })) } : null;
+    return { success: true, bindings: (result.bindings || []).map(({ id, key, name, group }) => ({ id, key, name, group })), controller };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+ipcMain.handle('guide-keys-get', () => readGuideKeys());
+
 ipcMain.handle('keybinds-get', async (event, ownerKey) => {
   try {
     const dir = controlsDir(ownerKey);
@@ -1646,6 +1670,139 @@ ipcMain.handle('controller-radial-set', (event, { ownerKey, actions } = {}) => {
     if (gameBusyForControls()) throw new Error(BUSY_TEXT);
     if (!writeRadialActions(controlsDir(ownerKey), actions)) throw new Error('Controlify hat hier noch kein Profil. Starte das Spiel einmal mit angeschlossenem Controller.');
     return { success: true };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
+// Grafikeinstellungen eines Spielordners (Starteinstellungen, Reiter Grafik)
+// Was das Modpack dieses Servers vorgibt (Stand der letzten Abfrage). Nur Server-Ordner haben Vorgaben.
+function graphicsManifest(ownerKey) {
+  const server = getServers().find(s => ownerKey === `server:${s.id}`);
+  return server ? readJsonFile(path.join(serverDataDir(server), 'manifest-cache.json')) : null;
+}
+
+ipcMain.handle('graphics-get', (event, ownerKey) => {
+  try {
+    const dir = controlsDir(ownerKey);
+    const manifest = graphicsManifest(ownerKey);
+    // reset: Anzahl der Werte, die vom Modpack abweichen. null: es gibt keine Vorgaben
+    return { success: true, ...readGraphics(dir), reset: manifest ? Object.keys(modpackChanges(dir, manifest)).length : null };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
+ipcMain.handle('graphics-set', (event, { ownerKey, changes } = {}) => {
+  try {
+    // Läuft das Spiel, überschreibt es die Werte beim Beenden wieder
+    if (gameBusyForControls()) throw new Error('Beende zuerst Minecraft, sonst überschreibt das Spiel die Änderungen.');
+    writeGraphics(controlsDir(ownerKey), changes);
+    return { success: true };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
+ipcMain.handle('graphics-preset', (event, { ownerKey, id } = {}) => {
+  try {
+    if (gameBusyForControls()) throw new Error('Beende zuerst Minecraft, sonst überschreibt das Spiel die Änderungen.');
+    activatePreset(controlsDir(ownerKey), String(id));
+    return { success: true };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
+ipcMain.handle('graphics-reset', (event, ownerKey) => {
+  try {
+    if (gameBusyForControls()) throw new Error('Beende zuerst Minecraft, sonst überschreibt das Spiel die Änderungen.');
+    const manifest = graphicsManifest(ownerKey);
+    if (!manifest) throw new Error('Für diesen Ordner gibt es keine Vorgaben.');
+    const dir = controlsDir(ownerKey);
+    const changes = modpackChanges(dir, manifest);
+    writeGraphics(dir, changes);
+    return { success: true, count: Object.keys(changes).length };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
+handleAdmin('graphics-published', async () => {
+  const remote = await fetchPublishedForGraphics().catch(() => null);
+  return { success: true, tabs: (remote || readJsonFile(manifestCachePath()))?.graphics?.tabs || {} };
+});
+
+async function fetchPublishedForGraphics() {
+  const config = getGithubConfig();
+  if (!config.token) return null;
+  const current = await githubRequest(`/repos/${config.owner}/${config.repo}/contents/${MANIFEST_FILE}?ref=${encodeURIComponent(config.branch)}`);
+  return current.ok ? JSON.parse(Buffer.from(current.data.content, 'base64').toString('utf8')) : null;
+}
+
+// Nur die Grafikwerte eines Reiters ins veröffentlichte Manifest. mode: 'first' | 'once' | 'always' | 'off'
+handleAdmin('graphics-publish', async (event, { tab, mode } = {}) => {
+  const config = getGithubConfig();
+  try {
+    if (!['first', 'once', 'always', 'off'].includes(mode)) throw new Error('Unbekannte Sendeart.');
+    if (!config.token) throw new Error('Es ist noch kein GitHub-Token hinterlegt.');
+    const dir = path.join(gameDir, testInstanceSubDir);
+    const endpoint = `/repos/${config.owner}/${config.repo}/contents/${MANIFEST_FILE}`;
+    const current = await githubRequest(`${endpoint}?ref=${encodeURIComponent(config.branch)}`);
+    if (current.status === 404) throw new Error('Im Repository gibt es noch kein Manifest. Veröffentliche zuerst das Modpack.');
+    if (!current.ok) throw new Error(describeGithubError(current, config));
+    const remote = JSON.parse(Buffer.from(current.data.content, 'base64').toString('utf8'));
+    const tabs = { ...(remote.graphics?.tabs || {}) };
+    if (mode === 'off') delete tabs[String(tab)];
+    else tabs[String(tab)] = { values: tabValues(dir, String(tab)), mode, stamp: new Date().toISOString() };
+    const manifest = { ...remote, graphics: { optionsVersion: optionsVersion(dir) || remote.graphics?.optionsVersion || '', tabs } };
+    const put = await githubRequest(endpoint, { method: 'PUT', body: { message: 'server: Grafikeinstellungen', content: Buffer.from(JSON.stringify(manifest, null, 2) + '\n', 'utf8').toString('base64'), branch: config.branch, sha: current.data.sha } });
+    if (!put.ok) throw new Error(describeGithubError(put, config));
+    try { writeJsonFile(manifestCachePath(), manifest); } catch (_e) { /* Cache ist nur eine Zugabe */ }
+    return { success: true, tabs };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
+ipcMain.handle('graphics-preset-save', (event, { ownerKey, preset } = {}) => {
+  try {
+    // In der Testinstanz entstehen die Presets des Servers
+    return { success: true, id: savePreset(controlsDir(ownerKey), preset, { server: ownerKey === 'test' }) };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
+ipcMain.handle('graphics-preset-delete', (event, { ownerKey, id } = {}) => {
+  try {
+    deletePreset(controlsDir(ownerKey), String(id));
+    return { success: true };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
+// Preset an alle Spieler: Die Datei kommt einmal (auch als neue Fassung) an, auf Wunsch wird das Preset einmal aktiviert
+handleAdmin('graphics-preset-publish', async (event, { id, activate } = {}) => {
+  const config = getGithubConfig();
+  try {
+    if (!config.token) throw new Error('Es ist noch kein GitHub-Token hinterlegt.');
+    const { preset, relPath, content } = presetForPlayers(path.join(gameDir, testInstanceSubDir), String(id));
+    const endpoint = `/repos/${config.owner}/${config.repo}/contents/${MANIFEST_FILE}`;
+    const current = await githubRequest(`${endpoint}?ref=${encodeURIComponent(config.branch)}`);
+    if (current.status === 404) throw new Error('Im Repository gibt es noch kein Manifest. Veröffentliche zuerst das Modpack.');
+    if (!current.ok) throw new Error(describeGithubError(current, config));
+    const remote = JSON.parse(Buffer.from(current.data.content, 'base64').toString('utf8'));
+    const published = (remote.resourcepacks || []).map(p => `file/${p.filename}`);
+    const unknown = preset.packs.filter(p => p.startsWith('file/') && !published.includes(p));
+    if (unknown.length) throw new Error(`Diese Packs sind noch nicht veröffentlicht: ${unknown.map(p => p.slice(5)).join(', ')}`);
+    const manifest = { ...remote, configs: { ...(remote.configs || {}), [relPath]: content }, configOnce: { ...(remote.configOnce || {}), [relPath]: preset.stamp } };
+    if (activate) manifest.packPreset = preset;
+    const put = await githubRequest(endpoint, { method: 'PUT', body: { message: 'server: Resourcepack-Preset', content: Buffer.from(JSON.stringify(manifest, null, 2) + '\n', 'utf8').toString('base64'), branch: config.branch, sha: current.data.sha } });
+    if (!put.ok) throw new Error(describeGithubError(put, config));
+    try { writeJsonFile(manifestCachePath(), manifest); } catch (_e) { /* Cache ist nur eine Zugabe */ }
+    return { success: true, relPath };
   } catch (err) {
     return { success: false, error: err.message };
   }
@@ -1785,9 +1942,242 @@ async function aiRequestContext() {
 // Spielordner, deren Logs die KI lesen darf (auch die Testinstanz des Modpacks)
 const logOwners = () => [...screenshotOwners(), ...(getSettings().enableAdminMode ? [{ key: 'test', name: 'Modpack (Lokal testen)', dir: path.join(gameDir, testInstanceSubDir) }] : [])];
 
+// Log des Hosting-Servers (BisectHosting), nur für den Admin mit hinterlegten Zugangsdaten
+const HOSTING_LOG_KEY = 'hosting';
+function hostingLogAvailable() {
+  const settings = getSettings();
+  return Boolean(settings.enableAdminMode && settings.bisectConfig?.apiKey && settings.bisectConfig?.serverId);
+}
+
+async function fetchHostingLogs() {
+  if (!hostingLogAvailable()) throw new Error('Für das Server-Log fehlen die Zugangsdaten zum Server-Panel.');
+  const serverId = getSettings().bisectConfig.serverId;
+  const dir = path.join(app.getPath('userData'), 'ai-server-log');
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(path.join(dir, 'mods'), { recursive: true });
+  const list = async (folder) => {
+    const res = await bisectRequest({ endpoint: `/api/client/servers/${serverId}/files/list?directory=${encodeURIComponent(folder)}` });
+    if (res.status === 404) return [];
+    if (!res.success) throw new Error(res.error || 'Der Server antwortet nicht.');
+    return (res.data?.data || []).map(item => item.attributes).filter(a => a?.is_file !== false);
+  };
+  const copy = async (folder, file) => {
+    const target = path.join(dir, folder, path.basename(file.name));
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, await downloadServerFile(serverId, `/${folder}/${file.name}`));
+    const time = new Date(file.modified_at || Date.now());
+    fs.utimesSync(target, time, time);
+  };
+  const log = (await list('/logs')).find(f => f.name === 'latest.log');
+  if (log) await copy('logs', log);
+  const crash = (await list('/crash-reports')).filter(f => f.name.endsWith('.txt'))
+    .sort((a, b) => new Date(b.modified_at) - new Date(a.modified_at))[0];
+  if (crash) await copy('crash-reports', crash);
+  // Von den Mods braucht die KI nur die Namen
+  for (const mod of await list('/mods')) if (mod.name.endsWith('.jar')) fs.writeFileSync(path.join(dir, 'mods', path.basename(mod.name)), '');
+  return { key: HOSTING_LOG_KEY, name: 'Hosting-Server (Log des Servers, nicht eines Spielers)', dir };
+}
+
+// Configs und Mod-Namen des Hosting-Servers. Das Holen dauert, deshalb gilt eine Kopie ein paar Minuten.
+const SERVER_SNAPSHOT_TTL = 10 * 60 * 1000;
+let serverSnapshot = null; // { serverId, time, promise }
+function getServerSnapshot({ serverId = getSettings().bisectConfig?.serverId, fresh = false, onProgress } = {}) {
+  if (!hostingLogAvailable()) throw new Error('Für den Server fehlen die Zugangsdaten zum Server-Panel.');
+  if (!/^[\w-]+$/.test(String(serverId))) throw new Error('Unbekannter Server.');
+  if (!fresh && serverSnapshot?.serverId === serverId && Date.now() - serverSnapshot.time < SERVER_SNAPSHOT_TTL) return serverSnapshot.promise;
+  const dir = path.join(app.getPath('userData'), 'server-snapshot', serverId);
+  const list = async (folder) => {
+    const res = await bisectRequest({ endpoint: `/api/client/servers/${serverId}/files/list?directory=${encodeURIComponent(folder)}` });
+    if (res.status === 404) return [];
+    if (!res.success) throw new Error(res.error || 'Der Server antwortet nicht.');
+    return (res.data?.data || []).map(item => item.attributes).filter(Boolean);
+  };
+  const promise = takeServerSnapshot({ list, download: (remote) => downloadServerFile(serverId, remote), dir, onProgress })
+    .then(result => ({ ...result, dir }));
+  const entry = { serverId, time: Date.now(), promise };
+  serverSnapshot = entry;
+  promise.catch(() => { if (serverSnapshot === entry) serverSnapshot = null; });
+  return promise;
+}
+
+handleAdmin('server-config-export', async (event, { serverId } = {}) => {
+  try {
+    const day = new Date().toLocaleDateString('sv-SE') /* JJJJ-MM-TT in Ortszeit */;
+    const target = await dialog.showSaveDialog(mainWindow, { title: 'Server-Configs speichern', defaultPath: path.join(app.getPath('downloads'), `ServerConfig-${day}.zip`), filters: [{ name: 'ZIP-Datei', extensions: ['zip'] }] });
+    if (target.canceled || !target.filePath) return { success: false, canceled: true };
+    const snapshot = await getServerSnapshot({ serverId, fresh: true, onProgress: (done, total) => { try { event.sender.send('server-export-progress', { done, total }); } catch (_e) { /* Fenster zu */ } } });
+    const entries = {};
+    for (const file of [...snapshot.files, 'mods.txt']) entries[file] = fs.readFileSync(path.join(snapshot.dir, ...file.split('/')));
+    fs.writeFileSync(target.filePath, zipSync(entries));
+    shell.showItemInFolder(target.filePath);
+    return { success: true, filePath: target.filePath, count: snapshot.files.length, failed: snapshot.failed };
+  } catch (err) {
+    console.error('Server-Export:', err.message);
+    return { success: false, error: err.message };
+  }
+});
+
+// ─── Server-Dateien (Datei-Explorer, Server-Bild) ────────────────────────────
+const SERVER_TEXT_MAX = 1024 * 1024;
+let pendingServerUpload = []; // nur selbst ausgewählte Dateien werden hochgeladen
+
+function cleanServerPath(value) {
+  const parts = String(value || '').split('/').filter(Boolean);
+  if (parts.some(p => p === '..' || p === '.' || p.includes('\\'))) throw new Error('Ungültiger Pfad.');
+  return parts.join('/');
+}
+
+const serverAdminHandler = (channel, run) => handleAdmin(channel, async (event, payload = {}) => {
+  try {
+    if (!getSettings().enableAdminMode) throw new Error('Dafür muss der Admin-Modus eingeschaltet sein.');
+    return { success: true, ...(await run(payload)) };
+  } catch (err) {
+    console.error(`${channel}:`, err.message);
+    return { success: false, error: err.message };
+  }
+});
+
+serverAdminHandler('server-file-read', async ({ serverId, path: remote }) => {
+  const buffer = await downloadServerFile(serverId, `/${cleanServerPath(remote)}`);
+  if (buffer.length > SERVER_TEXT_MAX || buffer.includes(0)) return { text: null };
+  return { text: buffer.toString('utf8') };
+});
+
+serverAdminHandler('server-file-download', async ({ serverId, path: remote }) => {
+  const file = cleanServerPath(remote);
+  const target = await dialog.showSaveDialog(mainWindow, { title: 'Datei speichern', defaultPath: path.join(app.getPath('downloads'), path.posix.basename(file)) });
+  if (target.canceled || !target.filePath) return { canceled: true };
+  fs.writeFileSync(target.filePath, await downloadServerFile(serverId, `/${file}`));
+  shell.showItemInFolder(target.filePath);
+  return {};
+});
+
+serverAdminHandler('server-file-pick', async () => {
+  const result = await dialog.showOpenDialog(mainWindow, { title: 'Dateien für den Server auswählen', properties: ['openFile', 'multiSelections'] });
+  pendingServerUpload = result.canceled ? [] : result.filePaths;
+  return { names: pendingServerUpload.map(file => path.basename(file)) };
+});
+
+serverAdminHandler('server-file-upload', async ({ serverId, dir }) => {
+  const picked = pendingServerUpload;
+  pendingServerUpload = [];
+  if (!picked.length) throw new Error('Es ist keine Datei ausgewählt.');
+  if (picked.reduce((sum, file) => sum + fs.statSync(file).size, 0) > 200 * 1024 * 1024) throw new Error('Zusammen höchstens 200 MB auf einmal.');
+  const files = picked.map(file => ({ name: path.basename(file), data: fs.readFileSync(file) }));
+  const res = await uploadFilesToBisect(files, serverId, `/${cleanServerPath(dir)}`);
+  if (!res.success) throw new Error(res.error);
+  return { count: files.length };
+});
+
+// Am Handy gibt es keine Dateifenster: Der Inhalt geht als Base64 hin und her
+const PHONE_FILE_MAX = 80 * 1024 * 1024;
+
+serverAdminHandler('server-file-data', async ({ serverId, path: remote }) => {
+  const file = cleanServerPath(remote);
+  const buffer = await downloadServerFile(serverId, `/${file}`);
+  if (buffer.length > PHONE_FILE_MAX) throw new Error('Die Datei ist größer als 80 MB. Lade sie am PC herunter.');
+  return { name: path.posix.basename(file), data: buffer.toString('base64') };
+});
+
+serverAdminHandler('server-file-upload-data', async ({ serverId, dir, files }) => {
+  const list = (Array.isArray(files) ? files : []).map(f => {
+    const name = String(f?.name || '');
+    if (!name || name === '.' || name === '..' || /[\\/"\r\n]/.test(name)) throw new Error(`Ungültiger Dateiname: ${name}`);
+    return { name, data: Buffer.from(String(f.data || ''), 'base64') };
+  });
+  if (!list.length) throw new Error('Es ist keine Datei ausgewählt.');
+  const res = await uploadFilesToBisect(list, serverId, `/${cleanServerPath(dir)}`);
+  if (!res.success) throw new Error(res.error);
+  return { count: list.length };
+});
+
+serverAdminHandler('server-config-export-data', async ({ serverId }) => {
+  const snapshot = await getServerSnapshot({ serverId, fresh: true, onProgress: (done, total) => companionBroadcast('server-export-progress', { done, total }) });
+  const entries = {};
+  for (const file of [...snapshot.files, 'mods.txt']) entries[file] = fs.readFileSync(path.join(snapshot.dir, ...file.split('/')));
+  const day = new Date().toLocaleDateString('sv-SE');
+  return { name: `ServerConfig-${day}.zip`, data: Buffer.from(zipSync(entries)).toString('base64'), count: snapshot.files.length, failed: snapshot.failed };
+});
+
+serverAdminHandler('server-icon-set', async ({ serverId, dataUrl }) => {
+  const buffer = Buffer.from(String(dataUrl || '').replace(/^data:image\/png;base64,/, ''), 'base64');
+  const size = isPngBuffer(buffer) ? nativeImage.createFromBuffer(buffer).getSize() : null;
+  if (size?.width !== 64 || size?.height !== 64) throw new Error('Das Server-Bild muss ein PNG mit 64 x 64 Pixeln sein.');
+  const res = await uploadFilesToBisect([{ name: 'server-icon.png', data: buffer }], serverId, '/');
+  if (!res.success) throw new Error(res.error);
+  return {};
+});
+
+serverAdminHandler('server-icon-get', async ({ serverId }) => {
+  const res = await bisectRequest({ endpoint: `/api/client/servers/${serverId}/files/list?directory=%2F` });
+  if (!res.success) throw new Error(res.error || 'Der Server antwortet nicht.');
+  if (!(res.data?.data || []).some(item => item.attributes?.name === 'server-icon.png')) return { dataUrl: '' };
+  const buffer = await downloadServerFile(serverId, '/server-icon.png');
+  return { dataUrl: `data:image/png;base64,${buffer.toString('base64')}` };
+});
+
+// ─── Datei-Explorer der Spielordner auf diesem PC ────────────────────────────
+// target 'test': Testinstanz (Server-Admin), sonst der Ordner, den die Mods-Seite bearbeitet
+const localFileHandler = (channel, run) => ipcMain.handle(channel, async (event, payload = {}) => {
+  try {
+    if (payload.target === 'test' && !getSettings().enableAdminMode) throw new Error('Dafür muss der Admin-Modus eingeschaltet sein.');
+    return { success: true, ...(await run(payload, getConfigBaseDir(payload.target))) };
+  } catch (err) {
+    console.error(`${channel}:`, err.message);
+    return { success: false, error: err.message };
+  }
+});
+
+let pendingLocalUpload = []; // nur selbst ausgewählte Dateien werden kopiert
+
+localFileHandler('local-files', (payload, base) => runFileOp(base, payload));
+
+localFileHandler('local-files-pick', async () => {
+  const result = await dialog.showOpenDialog(mainWindow, { title: 'Dateien auswählen', properties: ['openFile', 'multiSelections'] });
+  pendingLocalUpload = result.canceled ? [] : result.filePaths;
+  return { names: pendingLocalUpload.map(file => path.basename(file)) };
+});
+
+localFileHandler('local-files-upload', ({ dir }, base) => {
+  const picked = pendingLocalUpload;
+  pendingLocalUpload = [];
+  if (!picked.length) throw new Error('Es ist keine Datei ausgewählt.');
+  const folder = path.join(base, cleanRel(dir));
+  fs.mkdirSync(folder, { recursive: true });
+  for (const file of picked) fs.copyFileSync(file, path.join(folder, path.basename(file)));
+  return { count: picked.length };
+});
+
+localFileHandler('local-files-download', async ({ path: rel }, base) => {
+  const file = path.join(base, cleanRel(rel));
+  const target = await dialog.showSaveDialog(mainWindow, { title: 'Datei speichern', defaultPath: path.join(app.getPath('downloads'), path.basename(file)) });
+  if (target.canceled || !target.filePath) return { canceled: true };
+  fs.copyFileSync(file, target.filePath);
+  shell.showItemInFolder(target.filePath);
+  return {};
+});
+
+// Am Handy gibt es keine Dateifenster: Der Inhalt geht als Base64 hin und her
+localFileHandler('local-files-data', ({ path: rel }, base) => {
+  const file = path.join(base, cleanRel(rel));
+  if (fs.statSync(file).size > PHONE_FILE_MAX) throw new Error('Die Datei ist größer als 80 MB. Kopiere sie am PC.');
+  return { name: path.basename(file), data: fs.readFileSync(file).toString('base64') };
+});
+
+localFileHandler('local-files-upload-data', ({ dir, files }, base) => {
+  const list = (Array.isArray(files) ? files : []).map(f => ({ name: validName(f?.name), data: Buffer.from(String(f?.data || ''), 'base64') }));
+  if (!list.length) throw new Error('Es ist keine Datei ausgewählt.');
+  const folder = path.join(base, cleanRel(dir));
+  fs.mkdirSync(folder, { recursive: true });
+  for (const file of list) fs.writeFileSync(path.join(folder, file.name), file.data);
+  return { count: list.length };
+});
+
 ipcMain.handle('ai-log-sources', () => {
   try {
-    return { success: true, sources: listLogSources(logOwners()) };
+    const sources = listLogSources(logOwners());
+    if (hostingLogAvailable()) sources.push({ key: HOSTING_LOG_KEY, name: 'Hosting-Server', modified: 0 });
+    return { success: true, sources };
   } catch (err) {
     return { success: false, error: err.message };
   }
@@ -1795,12 +2185,14 @@ ipcMain.handle('ai-log-sources', () => {
 
 ipcMain.handle('ai-log-assist', async (event, { messages, ownerKey } = {}) => {
   try {
-    const owner = logOwners().find(o => o.key === ownerKey);
+    const hosting = ownerKey === HOSTING_LOG_KEY;
+    const owner = hosting ? await fetchHostingLogs() : logOwners().find(o => o.key === ownerKey);
     if (!owner) throw new Error('Wähle zuerst, welches Log ich lesen soll.');
     const fromPhone = Boolean(phoneContext.getStore());
     const result = await logAssist({
       ...(await aiRequestContext()),
       owner,
+      server: hosting,
       messages: Array.isArray(messages) ? messages.map(m => ({ role: m?.role === 'assistant' ? 'assistant' : 'user', text: String(m?.text || '') })) : [],
       onProgress: (stage, files) => {
         const data = { stage, files: files || [] };
@@ -1826,7 +2218,8 @@ ipcMain.handle('ai-guide-write', async (event, payload = {}) => {
       guideTitle: text(payload.guideTitle, 200),
       chapterTitle: text(payload.chapterTitle, 200),
       modSlug: text(payload.modSlug, 80),
-      content: String(payload.content || '')
+      content: String(payload.content || ''),
+      keys: await readGuideKeys()
     });
     return { success: true, ...result };
   } catch (err) {
@@ -1841,13 +2234,28 @@ ipcMain.handle('ai-config-assist', async (event, { messages, target, ownerKey } 
   try {
     const { apiKey, model } = getAiConfig();
     const fromPhone = Boolean(phoneContext.getStore());
+    const onServer = target === 'server';
     const cfgTarget = target === 'test' ? 'test' : undefined;
     const isAdmin = Boolean(getSettings().enableAdminMode);
-    if (cfgTarget === 'test' && !isAdmin) throw new Error('Die Modpack-Configs gibt es nur im Admin-Modus.');
+    if ((cfgTarget === 'test' || onServer) && !isAdmin) throw new Error('Die Modpack- und Server-Configs gibt es nur im Admin-Modus.');
+    const sendProgress = (stage, files) => {
+      const data = { stage, files: files || [] };
+      if (phoneContext.getStore()) companionBroadcast('ai-progress', data);
+      else try { event.sender.send('ai-progress', data); } catch (_e) { /* Fenster zu */ }
+    };
     const owner = !cfgTarget && ownerKey ? screenshotOwners().find(o => o.key === ownerKey) : null;
     if (!cfgTarget && ownerKey && !owner) throw new Error('Instanz nicht gefunden.');
-    const baseDir = owner ? owner.dir : getConfigBaseDir(cfgTarget);
-    const files = listLocalConfigFiles(cfgTarget, baseDir).map(f => ({ path: f.path, name: f.name }));
+    let snapshot = null;
+    if (onServer) {
+      sendProgress('server');
+      snapshot = await adminContext.run({}, () => getServerSnapshot());
+    }
+    const baseDir = snapshot ? snapshot.dir : owner ? owner.dir : getConfigBaseDir(cfgTarget);
+    const files = snapshot
+      ? snapshot.files.map(file => ({ path: file, name: path.basename(file) }))
+      : listLocalConfigFiles(cfgTarget, baseDir).map(f => ({ path: f.path, name: f.name }));
+    let mods = snapshot?.mods;
+    if (!mods) try { mods = fs.readdirSync(path.join(baseDir, 'mods')).filter(n => n.endsWith('.jar')); } catch { mods = []; }
     const settings = getSettings();
     const secrets = [settings.account?.token?.access_token, settings.account?.token?.refresh_token, settings.account?.token?.meta?.refresh, settings.bisectConfig?.apiKey, settings.githubConfig?.token, settings.companion?.token, apiKey]
       .filter(s => typeof s === 'string');
@@ -1866,9 +2274,11 @@ ipcMain.handle('ai-config-assist', async (event, { messages, target, ownerKey } 
       },
       messages: Array.isArray(messages) ? messages.map(m => ({ role: m?.role === 'assistant' ? 'assistant' : 'user', text: String(m?.text || '') })) : [],
       files,
-      readFile: async (rel) => fs.promises.readFile(safeResolveLocalConfigPath(rel, cfgTarget, baseDir), 'utf8'),
+      mods,
+      // Die Server-Kopie liest nur Pfade aus ihrer eigenen Liste
+      readFile: async (rel) => fs.promises.readFile(snapshot ? path.join(baseDir, ...rel.split('/')) : safeResolveLocalConfigPath(rel, cfgTarget, baseDir), 'utf8'),
       secrets,
-      audience: cfgTarget || isAdmin ? 'admin' : owner?.kind === 'instance' ? 'instance' : 'player'
+      audience: onServer ? 'server' : cfgTarget || isAdmin ? 'admin' : owner?.kind === 'instance' ? 'instance' : 'player'
     });
     return { success: true, ...result };
   } catch (err) {
@@ -1891,16 +2301,13 @@ ipcMain.handle('local-config-read', async (event, relPath, target) => {
   }
 });
 
-// Config löschen (Spieler und Server-Admin). Sie landet im Papierkorb, damit man sie zurückholen kann.
+// Config löschen (Spieler und Server-Admin). Sie landet im Ordner Papierkorb des Spielordners, sichtbar unter „Dateien“.
 ipcMain.handle('local-config-delete', async (event, relPath, target) => {
   try {
     const targetPath = safeResolveLocalConfigPath(relPath, target);
     if (!fs.existsSync(targetPath) || !fs.statSync(targetPath).isFile()) throw new Error(`Datei nicht gefunden: ${relPath}`);
-    try {
-      await shell.trashItem(targetPath);
-    } catch (_e) {
-      fs.unlinkSync(targetPath);
-    }
+    const baseDir = getConfigBaseDir(target);
+    moveToLocalTrash(baseDir, [path.relative(baseDir, targetPath)]);
     return { success: true };
   } catch (err) {
     console.error(`Fehler beim Löschen von ${relPath}:`, err);
@@ -1995,8 +2402,9 @@ ipcMain.handle('config-orphans-delete', async (event, { names, target } = {}) =>
     let deleted = 0;
     for (const name of Array.isArray(names) ? names : []) {
       const file = path.resolve(configDir, String(name));
-      if (path.dirname(file) !== configDir || !fs.existsSync(file)) continue;
-      await shell.trashItem(file);
+      const parents = [configDir, ...SHARED_CONFIG_FOLDERS.map(f => path.join(configDir, f))];
+      if (!parents.includes(path.dirname(file)) || parents.includes(file) || !fs.existsSync(file)) continue;
+      moveToLocalTrash(getConfigBaseDir(target), [path.relative(getConfigBaseDir(target), file)]);
       deleted++;
     }
     return { success: true, deleted };
@@ -2005,18 +2413,63 @@ ipcMain.handle('config-orphans-delete', async (event, { names, target } = {}) =>
   }
 });
 
-// Server: Namen kommen vom Panel. Geprüft wird mit der Modliste und den gleichnamigen Mod-Dateien der Testinstanz.
+// Reine Server-Mods liegen nicht in der Testinstanz. Ohne ihren Inhalt gälten ihre Configs als verwaist,
+// deshalb werden sie aus dem Modpack-Entwurf geholt (eigene Mods lokal, sonst heruntergeladen und gemerkt).
+const serverJarDownloads = new Map(); // Zieldatei -> laufender Download
+
+// Zwei Prüfungen gleichzeitig dürfen nicht in dieselbe Datei laden: Die zweite wartet auf die erste
+function cacheServerJar(url, target, sha1) {
+  if (fs.existsSync(target)) return Promise.resolve();
+  if (!serverJarDownloads.has(target)) {
+    serverJarDownloads.set(target, downloadVerified(url, target, sha1).finally(() => serverJarDownloads.delete(target)));
+  }
+  return serverJarDownloads.get(target);
+}
+
+async function serverOnlyJars(files, testModsDir) {
+  const draft = getManifestMods(readJsonFile(modpackDraftPath()) || {});
+  const cacheDir = path.join(app.getPath('userData'), 'server-jar-cache');
+  const jars = [];
+  const unchecked = [];
+  for (const name of files) {
+    if (!isSafeModFilename(name.replace(/\.disabled$/i, '')) || fs.existsSync(path.join(testModsDir, name))) continue;
+    const mod = draft.find(m => m.filename === name.replace(/\.disabled$/i, ''));
+    try {
+      if (!mod) throw new Error('nicht im Modpack');
+      const custom = path.join(customModsDir(), mod.filename);
+      const cached = path.join(cacheDir, `${getModSha1(mod)}.jar`);
+      if (fs.existsSync(custom)) jars.push(custom);
+      else {
+        if (!getModSha1(mod) || !mod.downloadUrl) throw new Error('keine Download-Angabe');
+        fs.mkdirSync(cacheDir, { recursive: true });
+        await cacheServerJar(mod.downloadUrl, cached, getModSha1(mod));
+        jars.push(cached);
+      }
+    } catch (err) {
+      console.warn(`[Config] Server-Mod ${name} nicht prüfbar:`, err.message);
+      unchecked.push(name);
+    }
+  }
+  return { jars, unchecked };
+}
+
+// Server: Namen kommen vom Panel. Geprüft wird mit den gleichnamigen Mod-Dateien der Testinstanz und den Server-Mods.
 handleAdmin('config-orphans-server', async (event, { entries, modFiles } = {}) => {
   try {
     const files = (Array.isArray(modFiles) ? modFiles : []).map(String);
     if (!files.length) throw new Error('Auf dem Server wurden keine Mods gefunden, deshalb lässt sich nichts zuordnen.');
+    const modsDir = path.join(gameDir, testInstanceSubDir, 'mods');
+    const extra = await serverOnlyJars(files, modsDir);
+    // Nur was wirklich auf dem Server liegt, zählt: Der Entwurf kann Mods nennen, die dort schon entfernt sind
+    const onServer = getManifestMods(readJsonFile(modpackDraftPath()) || {}).filter(m => files.includes(m.filename));
     const result = await scanConfigsInThread({
-      modsDir: path.join(gameDir, testInstanceSubDir, 'mods'),
+      modsDir,
       onlyJars: files,
+      extraJars: extra.jars,
       units: (Array.isArray(entries) ? entries : []).map(e => ({ name: String(e?.name || ''), isDir: Boolean(e?.isDir) })).filter(e => e.name),
-      knownMods: [...files, ...modNames(readJsonFile(modpackDraftPath()))]
+      knownMods: [...files, ...modNames({ mods: onServer })]
     });
-    return result.error ? { success: false, error: result.error, orphans: [] } : { success: true, orphans: result.orphans };
+    return result.error ? { success: false, error: result.error, orphans: [] } : { success: true, orphans: result.orphans, unchecked: extra.unchecked };
   } catch (err) {
     return { success: false, error: err.message, orphans: [] };
   }
@@ -2482,7 +2935,8 @@ function collectModpackConfigs(configDir) {
     /username-cache\.json$/i,
     /usercache\.json$/i,
     /voicechat[\\/].*/i,
-    /crash_assistant[\\/].*/i,
+    // Von Crash Assistant geht nur die Einstellungsdatei mit (Hilfe-Link, Texte)
+    /crash_assistant[\\/](?!config\.toml$).*/i,
     /\.log$/i,
     /\.tmp$/i,
     /\.bak$/i
@@ -2524,8 +2978,6 @@ function collectModpackConfigs(configDir) {
   return configs;
 }
 
-// Configs werden nur geschrieben, wenn es die Datei noch nicht gibt (erster Start).
-// Dateien in forced werden bei jedem Start überschrieben.
 // Steht in der Datei ein Passwort, Token o. Ä.? Solche Configs werden nie von selbst geteilt (das Repository ist öffentlich lesbar).
 function containsSecret(file, size) {
   if (size > 1024 * 1024) return false;
@@ -2536,13 +2988,19 @@ function containsSecret(file, size) {
   }
 }
 
-function applyModpackConfigs(configs, targetConfigDir, targetGameDir = null, forced = new Set()) {
+// Configs werden nur geschrieben, wenn es die Datei noch nicht gibt (erster Start).
+// Dateien in forced werden bei jedem Start überschrieben. once = { Pfad: Marke }: jede neue Marke
+// überschreibt genau einmal, welche schon angewendet sind, merkt sich die Instanz.
+function applyModpackConfigs(configs, targetConfigDir, targetGameDir = null, forced = new Set(), once = {}) {
   if (!configs || typeof configs !== 'object') return;
   try {
     const gameBase = targetGameDir || path.resolve(targetConfigDir, '..');
     if (!fs.existsSync(targetConfigDir)) {
       fs.mkdirSync(targetConfigDir, { recursive: true });
     }
+    const onceFile = path.join(gameBase, '.dp-config-once.json');
+    const applied = readJsonFile(onceFile) || {};
+    let appliedChanged = false;
     for (const [relPath, content] of Object.entries(configs)) {
       if (!relPath || typeof content !== 'string') continue;
       const safeRel = path.normalize(relPath).replace(/^(\.\.[\/\\])+/, '');
@@ -2557,9 +3015,13 @@ function applyModpackConfigs(configs, targetConfigDir, targetGameDir = null, for
       if (!fs.existsSync(parentDir)) {
         fs.mkdirSync(parentDir, { recursive: true });
       }
-      if (fs.existsSync(targetFile) && !forced.has(relPath) && !forced.has(normalized)) continue;
+      const stamp = once?.[relPath] || once?.[normalized];
+      const onceDue = Boolean(stamp) && applied[normalized] !== stamp;
+      if (fs.existsSync(targetFile) && !onceDue && !forced.has(relPath) && !forced.has(normalized)) continue;
       fs.writeFileSync(targetFile, content, 'utf8');
+      if (onceDue) { applied[normalized] = stamp; appliedChanged = true; }
     }
+    if (appliedChanged) writeJsonFile(onceFile, applied);
     ensureWoverWelcomeDisabled(targetConfigDir);
   } catch (e) {
     console.error('Fehler beim Anwenden der Modpack-Configs:', e);
@@ -3315,7 +3777,7 @@ handleAdmin('modpack-get-available-configs', async () => {
       /username-cache/i,
       /usercache/i,
       /voicechat/i,
-      /crash_assistant/i,
+      /crash_assistant[\/](?!config\.toml$).*/i,
       /\.log$/i,
       /\.tmp$/i,
       /\.bak$/i
@@ -3410,7 +3872,22 @@ handleAdmin('modpack-get-available-configs', async () => {
   }
 });
 
-handleAdmin('modpack-publish', async (event, { bumpType = 'patch', customVersion = '', changelog = '', title = '', selectedConfigFiles = null, forcedConfigFiles = [] } = {}) => {
+// Marken für „einmal überschreiben“: bisherige bleiben (für Spieler, die seither nicht gestartet haben),
+// neu angehakte Dateien bekommen eine neue
+function buildConfigOnce(previous, requested, collected) {
+  const result = {};
+  for (const [rel, stamp] of Object.entries(previous || {})) {
+    if (Object.prototype.hasOwnProperty.call(collected, rel)) result[rel] = stamp;
+  }
+  const stamp = new Date().toISOString();
+  for (const entry of Array.isArray(requested) ? requested : []) {
+    const rel = String(entry).replace(/\\/g, '/');
+    if (Object.prototype.hasOwnProperty.call(collected, rel)) result[rel] = stamp;
+  }
+  return result;
+}
+
+handleAdmin('modpack-publish', async (event, { bumpType = 'patch', customVersion = '', changelog = '', title = '', selectedConfigFiles = null, forcedConfigFiles = [], onceConfigFiles = [] } = {}) => {
   const config = getGithubConfig();
   try {
     if (!config.token) throw new Error('Es ist noch kein GitHub-Token hinterlegt.');
@@ -3559,6 +4036,8 @@ handleAdmin('modpack-publish', async (event, { bumpType = 'patch', customVersion
       .map(rel => String(rel).replace(/\\/g, '/'))
       .filter(rel => Object.prototype.hasOwnProperty.call(collectedConfigs, rel));
 
+    const configOnce = buildConfigOnce(remote?.configOnce, onceConfigFiles, collectedConfigs);
+
     const manifest = {
       schemaVersion: 2,
       serverName: remote?.serverName ?? draft.serverName,
@@ -3577,7 +4056,10 @@ handleAdmin('modpack-publish', async (event, { bumpType = 'patch', customVersion
       cleanOldMods: draft.cleanOldMods !== false,
       configs: collectedConfigs,
       ...(configForce.length > 0 ? { configForce } : {}),
+      ...(Object.keys(configOnce).length > 0 ? { configOnce } : {}),
       ...(draft.controls ? { controls: draft.controls } : {}),
+      ...(remote?.packPreset ? { packPreset: remote.packPreset } : {}),
+      ...(remote?.graphics ? { graphics: remote.graphics } : {}),
       mods: activeMods,
       resourcepacks: (draft.resourcepacks || []).filter(r => !r.disabled),
       shaderpacks: (draft.shaderpacks || []).filter(s => !s.disabled),
@@ -4088,6 +4570,14 @@ ipcMain.handle('guides-export', async (event, ids) => {
 
     const single = guides.length === 1;
     const baseName = single ? (guides[0].id || 'anleitung') : 'anleitungen';
+    const payload = {
+      format: GUIDES_EXPORT_FORMAT,
+      version: 1,
+      hinweis: 'Anleitungen für den dP-Launcher. "chapters[].content" ist Markdown (## Überschrift, **fett**, *kursiv*, - Liste, 1. Liste, > Infobox, [Text](url), ![Bildtitel](url)). Beim Import wird eine Anleitung mit gleicher "id" ersetzt, neue "id"s werden hinzugefügt.',
+      guides
+    };
+    const json = JSON.stringify(payload, null, 2) + '\n';
+    if (phoneContext.getStore()) return { success: true, count: guides.length, fileName: `${baseName}.json`, data: json };
     const result = await dialog.showSaveDialog(mainWindow, {
       title: single ? 'Anleitung exportieren' : 'Alle Anleitungen exportieren',
       defaultPath: `${baseName}.json`,
@@ -4095,13 +4585,7 @@ ipcMain.handle('guides-export', async (event, ids) => {
     });
     if (result.canceled || !result.filePath) return { success: false, canceled: true };
 
-    const payload = {
-      format: GUIDES_EXPORT_FORMAT,
-      version: 1,
-      hinweis: 'Anleitungen für den dP-Launcher. "chapters[].content" ist Markdown (## Überschrift, **fett**, *kursiv*, - Liste, 1. Liste, > Infobox, [Text](url), ![Bildtitel](url)). Beim Import wird eine Anleitung mit gleicher "id" ersetzt, neue "id"s werden hinzugefügt.',
-      guides
-    };
-    fs.writeFileSync(result.filePath, JSON.stringify(payload, null, 2) + '\n', 'utf8');
+    fs.writeFileSync(result.filePath, json, 'utf8');
     return { success: true, count: guides.length, filePath: result.filePath };
   } catch (err) {
     console.error('Fehler beim Export der Anleitungen:', err);
@@ -4110,18 +4594,23 @@ ipcMain.handle('guides-export', async (event, ids) => {
 });
 
 // Import: liest eine JSON-Datei und gibt die geprüften Anleitungen zurück (Zusammenführen macht die Oberfläche)
-ipcMain.handle('guides-import', async () => {
+ipcMain.handle('guides-import', async (event, upload) => {
   try {
-    const result = await dialog.showOpenDialog(mainWindow, {
-      title: 'Anleitungen importieren',
-      properties: ['openFile'],
-      filters: [{ name: 'JSON (*.json)', extensions: ['json'] }]
-    });
-    if (result.canceled || !result.filePaths.length) return { success: false, canceled: true };
+    let text;
+    if (phoneContext.getStore()) text = String(upload?.text || '');
+    else {
+      const result = await dialog.showOpenDialog(mainWindow, {
+        title: 'Anleitungen importieren',
+        properties: ['openFile'],
+        filters: [{ name: 'JSON (*.json)', extensions: ['json'] }]
+      });
+      if (result.canceled || !result.filePaths.length) return { success: false, canceled: true };
+      text = fs.readFileSync(result.filePaths[0], 'utf8');
+    }
 
     let parsed;
     try {
-      parsed = JSON.parse(fs.readFileSync(result.filePaths[0], 'utf8'));
+      parsed = JSON.parse(text);
     } catch (e) {
       throw new Error(`Die Datei ist kein gültiges JSON (${e.message}).`);
     }
@@ -4883,6 +5372,15 @@ function readVarIntFromBuffer(buf, offset = 0) {
   return { value, size };
 }
 
+// Namen aus der Spielerliste des Server-Pings. Manche Server schreiben dort Werbezeilen hinein,
+// deshalb zählen nur gültige Spielernamen.
+function playerNames(entries) {
+  const names = (Array.isArray(entries) ? entries : [])
+    .map(entry => String(entry?.name ?? entry ?? ''))
+    .filter(name => /^\.?[A-Za-z0-9_]{2,16}$/.test(name) && name !== 'Anonymous_Player');
+  return [...new Set(names)].sort((a, b) => a.localeCompare(b, 'de', { sensitivity: 'base' }));
+}
+
 function formatServerPingResult(parsed) {
   const rawName = parsed.version?.name ? String(parsed.version.name).trim() : '';
   const proto = parsed.version?.protocol;
@@ -4896,7 +5394,8 @@ function formatServerPingResult(parsed) {
     protocol: proto,
     players: {
       online: parsed.players?.online || 0,
-      max: parsed.players?.max || 20
+      max: parsed.players?.max || 20,
+      names: playerNames(parsed.players?.sample)
     },
     motd: typeof parsed.description === 'string'
       ? [parsed.description]
@@ -5313,6 +5812,7 @@ ipcMain.handle('servers-export', async (event, { id, name, description, banner }
     } catch (_e) { /* ohne Banner weiter */ }
   }
   const fileName = `${folderNameFor(name || server.name, [], [])}.${SERVER_FILE_EXTENSION}`;
+  if (phoneContext.getStore()) return { success: true, fileName, data: buildServerFile(server, name, server.description, fileBanner) };
   const result = await dialog.showSaveDialog(mainWindow, {
     title: 'Server-Datei speichern',
     defaultPath: path.join(app.getPath('documents'), fileName),
@@ -5363,7 +5863,14 @@ function prepareBannerPng(buffer) {
   return { ok: false, error: `Das Bild ist auch verkleinert größer als ${Math.round(BANNER_MAX_BYTES / (1024 * 1024))} MB. Nimm ein einfacheres Bild mit weniger Verläufen.` };
 }
 
-ipcMain.handle('server-banner-pick', async () => {
+ipcMain.handle('server-banner-pick', async (event, upload) => {
+  if (phoneContext.getStore()) {
+    // Das Handy schickt das Bild selbst, geprüft wird wie am PC
+    const prepared = prepareBannerPng(Buffer.from(String(upload?.data || ''), 'base64'));
+    return prepared.ok
+      ? { success: true, dataUrl: prepared.dataUrl, width: prepared.width, height: prepared.height, bytes: prepared.bytes, originalWidth: prepared.originalWidth }
+      : { success: false, error: prepared.error };
+  }
   const result = await dialog.showOpenDialog(mainWindow, {
     title: 'Server-Banner wählen (PNG, 30:10)',
     properties: ['openFile'],
@@ -5394,7 +5901,15 @@ function readServerFile(filePath) {
 }
 
 // Wählt eine Datei aus und liefert die geprüften Daten. Hinzugefügt wird erst nach der Bestätigung im Fenster.
-ipcMain.handle('servers-import-pick', async () => {
+ipcMain.handle('servers-import-pick', async (event, upload) => {
+  if (phoneContext.getStore()) {
+    const text = String(upload?.text || '');
+    if (!text || text.length > SERVER_FILE_MAX_CHARS) return { success: false, error: 'Die Datei ist zu groß für eine Serverdatei.' };
+    const parsed = parseServerFile(text);
+    return parsed.ok
+      ? { success: true, server: parsed.server, fileName: String(upload?.fileName || '') }
+      : { success: false, error: parsed.error };
+  }
   const result = await dialog.showOpenDialog(mainWindow, {
     title: 'Server-Datei öffnen',
     properties: ['openFile'],
@@ -5785,7 +6300,7 @@ ipcMain.handle('check-server-status', async (event, targetAddress) => {
           rawVersion: rawVersion,
           protocol: protoVer,
           software: data.software || '',
-          players: data.players || null,
+          players: data.players ? { online: data.players.online || 0, max: data.players.max || 0, names: playerNames(data.players.list) } : null,
           motd: data.motd ? (data.motd.clean || data.motd.raw || []) : []
         };
       }
@@ -6532,14 +7047,21 @@ async function syncModsToDir(manifest, modsDir, keepFiles = new Set()) {
       await syncPacksToDir(shaderpacks, spDir, 'Shader');
     }
 
+    // Welche Grafikwerte der Spieler schon selbst hat, muss vor den Modpack-Configs feststehen
+    let ownValues;
+    try { ownValues = ownGraphics(gameBaseDir); } catch (e) { console.warn('[Grafik]', e.message); }
+
     // Config-Sync: Vordefinierte Mod-Konfigurationen schreiben & Wover Welcome-Screen deaktivieren
     const targetConfigDir = path.resolve(modsDir, '..', 'config');
     if (manifest.configs && typeof manifest.configs === 'object' && Object.keys(manifest.configs).length > 0) {
       setGameStatus('preparing', 'Mod-Konfigurationen werden abgeglichen...', 94);
-      applyModpackConfigs(manifest.configs, targetConfigDir, gameBaseDir, new Set(Array.isArray(manifest.configForce) ? manifest.configForce : []));
+      applyModpackConfigs(manifest.configs, targetConfigDir, gameBaseDir, new Set(Array.isArray(manifest.configForce) ? manifest.configForce : []), manifest.configOnce || {});
     } else {
       ensureWoverWelcomeDisabled(targetConfigDir);
     }
+
+    try { applyPublishedGraphics(gameBaseDir, manifest.graphics, ownValues); } catch (e) { console.warn('[Grafik] Vorgaben fehlgeschlagen:', e.message); }
+    try { applyPublishedPreset(gameBaseDir, manifest.packPreset); } catch (e) { console.warn('[Preset] Aktivieren fehlgeschlagen:', e.message); }
 
     // Der Standard-Shader gilt nur beim ersten Start und nur, wenn die Configs keine iris.properties mitbringen.
     // Danach gehört die Shader-Auswahl dem Spieler.
@@ -7251,7 +7773,7 @@ function testConfigTarget(instanceDir, relPath) {
 
 // Configs direkt im Manifest aktualisieren, ohne neue Modpack-Version und ohne Changelog.
 // Die Spieler bekommen sie beim nächsten Start (Regel: nur beim ersten Mal, außer „immer überschreiben“).
-handleAdmin('modpack-update-configs', async (event, { selected = [], forced = [] } = {}) => {
+handleAdmin('modpack-update-configs', async (event, { selected = [], forced = [], once = [] } = {}) => {
   const config = getGithubConfig();
   try {
     if (!config.token) throw new Error('Es ist noch kein GitHub-Token hinterlegt.');
@@ -7278,6 +7800,8 @@ handleAdmin('modpack-update-configs', async (event, { selected = [], forced = []
 
     const manifest = { ...remote, configs: collected };
     if (configForce.length > 0) manifest.configForce = configForce; else delete manifest.configForce;
+    const configOnce = buildConfigOnce(remote.configOnce, once, collected);
+    if (Object.keys(configOnce).length > 0) manifest.configOnce = configOnce; else delete manifest.configOnce;
     const put = await githubRequest(endpoint, {
       method: 'PUT',
       body: {
@@ -7289,7 +7813,7 @@ handleAdmin('modpack-update-configs', async (event, { selected = [], forced = []
     });
     if (!put.ok) throw new Error(describeGithubError(put, config));
     try { writeJsonFile(manifestCachePath(), manifest); } catch (_e) { /* Cache ist nur eine Zugabe */ }
-    return { success: true, count: Object.keys(collected).length, forced: configForce.length };
+    return { success: true, count: Object.keys(collected).length, forced: configForce.length, once: once.filter(rel => String(rel).replace(/\\/g, '/') in collected).length };
   } catch (err) {
     console.error('Configs veröffentlichen fehlgeschlagen:', err);
     return { success: false, error: err.message };
@@ -7305,7 +7829,7 @@ function normalizeConfigForCompare(key, text) {
 }
 
 // Welche ausgewählten Configs gegenüber dem veröffentlichten Stand neu, geändert oder entfernt sind
-handleAdmin('modpack-config-changes', async (event, { selected = [], forced = [] } = {}) => {
+handleAdmin('modpack-config-changes', async (event, { selected = [], forced = [], once = [] } = {}) => {
   try {
     const published = readJsonFile(manifestCachePath()) || {};
     const pubConfigs = published.configs && typeof published.configs === 'object' ? published.configs : {};
@@ -7323,9 +7847,11 @@ handleAdmin('modpack-config-changes', async (event, { selected = [], forced = []
       let content;
       try { content = fs.readFileSync(file, 'utf8'); } catch (_e) { continue; }
       const nowForced = (Array.isArray(forced) ? forced : []).includes(rel);
-      if (!(key in pubConfigs)) changes.push({ relPath: key, type: 'added', forced: nowForced });
-      else if (normalizeConfigForCompare(key, pubConfigs[key]) !== normalizeConfigForCompare(key, content)) changes.push({ relPath: key, type: 'changed', forced: nowForced });
-      else if (pubForce.has(key) !== nowForced) changes.push({ relPath: key, type: 'mode', forced: nowForced });
+      const nowOnce = (Array.isArray(once) ? once : []).includes(rel);
+      const entry = { relPath: key, forced: nowForced, once: nowOnce };
+      if (!(key in pubConfigs)) changes.push({ ...entry, type: 'added' });
+      else if (normalizeConfigForCompare(key, pubConfigs[key]) !== normalizeConfigForCompare(key, content)) changes.push({ ...entry, type: 'changed' });
+      else if (nowOnce || pubForce.has(key) !== nowForced) changes.push({ ...entry, type: 'mode' });
     }
     for (const key of Object.keys(pubConfigs)) {
       if (!handled.has(key) && !(Array.isArray(selected) ? selected : []).some(rel => String(rel).replace(/\\/g, '/') === key)) {
@@ -7609,7 +8135,7 @@ async function launchMinecraftNow(launchConfig = {}) {
       quickPlay: quickPlayOpt,
       ...(launchOptions.windowMode === 'fullscreen' ? { window: { fullscreen: true } } : {}),
       ...(launchOptions.windowMode === 'custom' ? { window: { width: launchOptions.windowWidth, height: launchOptions.windowHeight } } : {}),
-      ...(launchConfig.instanceDir ? { overrides: { gameDirectory: launchConfig.instanceDir } } : {})
+      ...(launchConfig.instanceDir ? { overrides: { gameDirectory: launchConfig.instanceDir, cwd: launchConfig.instanceDir } } : {})
     };
 
     setGameStatus('starting', 'Minecraft wird gestartet...', 95);
@@ -7831,6 +8357,15 @@ ipcMain.handle('show-message', async (event, { type = 'info', message, title = '
   return await dialog.showMessageBox(mainWindow, { type, message, title, buttons: ['OK'] });
 });
 
+// Update vom Handy aus: Das Handy schickt keine Adresse, der Launcher sucht das Update selbst
+ipcMain.handle('companion-update-check', () => invokeIpc('check-for-update', app.getVersion()).then(info => ({ ...info, currentVersion: app.getVersion() })));
+ipcMain.handle('companion-update-install', async () => {
+  const info = await invokeIpc('check-for-update', app.getVersion());
+  if (!info?.hasUpdate) return { success: false, error: 'Es gibt kein neues Update.' };
+  if (serverBusyError()) return { success: false, error: serverBusyError() };
+  return invokeIpc('download-and-install-update', info.downloadUrl);
+});
+
 // ─── Handy-Anbindung (Companion) ───────────────────────────────────────────
 // Ein kleiner Webserver im Hauptprozess: er liefert die Handy-Seite aus und nimmt Befehle an.
 // Er läuft nur, wenn man ihn im Launcher einschaltet, und jede Anfrage braucht das Token aus dem QR-Code.
@@ -7841,7 +8376,7 @@ function companionBroadcast(event, data) {
 }
 
 // Fenster-Ereignisse, die auch die Handys bekommen. Admin-Ereignisse nur im Admin-Modus.
-const PHONE_EVENTS = new Set(['game-status', 'game-log', 'sync-progress', 'servers-changed', 'instances-changed', 'screenshots-changed']);
+const PHONE_EVENTS = new Set(['game-status', 'game-log', 'sync-progress', 'servers-changed', 'instances-changed', 'screenshots-changed', 'instance-install-progress', 'update-progress']);
 const PHONE_ADMIN_EVENTS = new Set(['server-console-line', 'server-console-status', 'admin-server-changed', 'modpack-server-log', 'modpack-server-progress', 'modpack-draft-updated']);
 
 function companionForward(channel, data) {

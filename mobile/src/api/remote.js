@@ -46,6 +46,17 @@ export function createRemoteApi() {
     connectionBus.emit(next);
   }
 
+  // Nach dem Aufwachen des Handys hängen Anfragen manchmal an einer toten Verbindung, deshalb mit Zeitlimit
+  async function fetchWithin(ms, url, options = {}) {
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), ms);
+    try {
+      return await fetch(url, { ...options, signal: abort.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function rpc(method, ...args) {
     if (!token) {
       setConnection('unauthorized');
@@ -53,7 +64,9 @@ export function createRemoteApi() {
     }
     let res;
     try {
-      res = await fetch('/api/rpc', {
+      // Nur der Verbindungstest hat ein Zeitlimit, echte Aufgaben (Modpack, Upload) dürfen dauern
+      const send = method === 'getInfo' ? (url, options) => fetchWithin(6000, url, options) : fetch;
+      res = await send('/api/rpc', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ method, args })
@@ -96,7 +109,7 @@ export function createRemoteApi() {
     });
     ['game-status', 'game-log', 'sync-progress', 'servers-changed', 'instances-changed', 'settings-changed', 'companion-notice',
       'server-console-line', 'server-console-status', 'admin-server-changed',
-      'modpack-server-log', 'modpack-server-progress', 'modpack-draft-updated', 'ai-progress', 'screenshots-changed'].forEach(forward);
+      'modpack-server-log', 'modpack-server-progress', 'modpack-draft-updated', 'ai-progress', 'screenshots-changed', 'server-export-progress', 'instance-install-progress', 'update-progress'].forEach(forward);
     es.onerror = () => {
       if (es.readyState === EventSource.CLOSED) {
         // Ein 401 schließt den Stream endgültig. Ein Aufruf zeigt, ob das Token nicht mehr gilt.
@@ -128,20 +141,207 @@ export function createRemoteApi() {
     reader.readAsDataURL(file);
   });
 
+  // Dateien zwischen Handy und Server: auswählen aus dem Handy, speichern in dessen Downloads
+  let pickedFiles = [];
+  const pickFiles = () => new Promise((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.multiple = true;
+    input.onchange = () => resolve(Array.from(input.files || []));
+    input.oncancel = () => resolve([]);
+    input.click();
+  });
+  const readData = (file) => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve({ name: file.name, data: String(reader.result).split(',')[1] || '' });
+    reader.onerror = () => reject(new Error(`${file.name} konnte nicht gelesen werden.`));
+    reader.readAsDataURL(file);
+  });
+  const saveToPhone = ({ name, data }) => {
+    const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
+    const url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = name;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  };
+  const saveText = (name, text) => {
+    const url = URL.createObjectURL(new Blob([text], { type: 'application/octet-stream' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = name;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  };
+  // Eine Datei vom Handy wählen und lesen (null = abgebrochen)
+  const pickOne = (accept, as, maxBytes) => new Promise((resolve, reject) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    if (accept) input.accept = accept;
+    input.onchange = () => {
+      const file = input.files?.[0];
+      if (!file) return resolve(null);
+      if (file.size > maxBytes) return reject(new Error('Die Datei ist zu groß.'));
+      const reader = new FileReader();
+      reader.onload = () => resolve({ name: file.name, content: String(reader.result) });
+      reader.onerror = () => reject(new Error('Die Datei konnte nicht gelesen werden.'));
+      if (as === 'text') reader.readAsText(file);
+      else reader.readAsDataURL(file);
+    };
+    input.oncancel = () => resolve(null);
+    input.click();
+  });
+  // Wählen, an den PC schicken, Fehler als Antwort wie am PC
+  const withPicked = async (accept, as, maxBytes, run) => {
+    try {
+      const file = await pickOne(accept, as, maxBytes);
+      return file ? await run(file) : { success: false, canceled: true };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  };
+  // Der PC liefert den Dateiinhalt, gespeichert wird am Handy
+  const exportText = async (channel, payload) => {
+    const res = await invoke(channel, payload);
+    if (!res?.success) return res;
+    saveText(res.fileName, res.data);
+    const { data, ...info } = res;
+    return { ...info, filePath: res.fileName };
+  };
+
+  const management = {
+    // Konto: Skins (an- und abmelden bleibt am PC)
+    listCustomSkins: () => invoke('custom-skins-list'),
+    addCustomSkin: (options) => invoke('custom-skin-add', options),
+    updateCustomSkin: (options) => invoke('custom-skin-update', options),
+    deleteCustomSkin: (id) => invoke('custom-skin-delete', id),
+    changeSkin: (options) => invoke('change-minecraft-skin', options),
+    async selectSkinFile() {
+      const file = await pickOne('image/png', 'data', 1024 * 1024);
+      return file ? { filePath: file.name, dataUrl: file.content.replace(/^data:[^;]*;/, 'data:image/png;') } : null;
+    },
+    getSkinHistory: () => invoke('get-skin-history'),
+    getCurrentSkin: () => invoke('get-current-skin'),
+    deleteSkinHistoryItem: (id) => invoke('delete-skin-history-item', id),
+
+    // Instanzen
+    createInstance: (input) => invoke('instances-create', input),
+    updateInstance: (id, data) => invoke('instances-update', { id, data }),
+    removeInstance: (id, deleteFiles) => invoke('instances-remove', { id, deleteFiles }),
+    installMrpack: (options) => invoke('modpack-install-mrpack', options),
+    onInstanceInstallProgress: on('instance-install-progress'),
+
+    // Server
+    addServer: (input) => invoke('servers-add', input),
+    removeServer: (id, deleteFiles) => invoke('servers-remove', { id, deleteFiles }),
+    resetServer: (id, parts) => invoke('servers-reset', { id, parts }),
+    exportServer: (id, name, description, banner) => exportText('servers-export', { id, name, description, banner }),
+    pickServerFile: () => withPicked('', 'text', 5 * 1024 * 1024, (file) => invoke('servers-import-pick', { fileName: file.name, text: file.content })),
+    pickServerBanner: () => withPicked('image/png', 'data', 20 * 1024 * 1024, (file) => invoke('server-banner-pick', { data: file.content.split(',')[1] || '' })),
+
+    // Steuerung
+    activatePreset: (ownerKey, id) => invoke('graphics-preset', { ownerKey, id }),
+    publishPreset: (id, activate) => invoke('graphics-preset-publish', { id, activate }),
+    getPublishedGraphics: () => invoke('graphics-published'),
+    publishGraphics: (tab, mode) => invoke('graphics-publish', { tab, mode }),
+    resetGraphics: (ownerKey) => invoke('graphics-reset', ownerKey),
+    savePreset: (ownerKey, preset) => invoke('graphics-preset-save', { ownerKey, preset }),
+    deletePreset: (ownerKey, id) => invoke('graphics-preset-delete', { ownerKey, id }),
+    getGraphics: (ownerKey) => invoke('graphics-get', ownerKey),
+    setGraphics: (ownerKey, changes) => invoke('graphics-set', { ownerKey, changes }),
+    getKeybinds: (ownerKey) => invoke('keybinds-get', ownerKey),
+    setKeybind: (ownerKey, id, key) => invoke('keybinds-set', { ownerKey, id, key }),
+    setControllerBind: (ownerKey, id, input) => invoke('controller-set', { ownerKey, id, input }),
+    setControllerRadial: (ownerKey, actions) => invoke('controller-radial-set', { ownerKey, actions }),
+    getControlPresets: () => invoke('controls-presets-get'),
+    setControlPresets: (area, changes) => invoke('controls-presets-set', { area, changes }),
+    uploadControlPresets: () => invoke('controls-presets-upload'),
+
+    // Anleitungen als Datei
+    exportGuides: (ids) => exportText('guides-export', ids),
+    importGuides: () => withPicked('.json,application/json', 'text', 20 * 1024 * 1024, (file) => invoke('guides-import', { text: file.content })),
+
+    // Launcher-Update und Steam (beides läuft am PC)
+    checkForUpdate: () => invoke('companion-update-check'),
+    downloadAndInstallUpdate: () => invoke('companion-update-install'),
+    onUpdateProgress: on('update-progress'),
+    getSteamInfo: () => invoke('steam-info'),
+    addToSteam: () => invoke('steam-add')
+  };
+
+  const serverFiles = {
+    serverFileRead: (serverId, path) => invoke('server-file-read', { serverId, path }),
+    async serverFileDownload(serverId, path) {
+      const res = await invoke('server-file-data', { serverId, path });
+      if (res?.success) saveToPhone(res);
+      return res;
+    },
+    async serverFilePick() {
+      pickedFiles = await pickFiles();
+      if (pickedFiles.reduce((sum, f) => sum + f.size, 0) > 80 * 1024 * 1024) {
+        pickedFiles = [];
+        return { success: false, names: [], error: 'Zusammen höchstens 80 MB auf einmal.' };
+      }
+      return { success: true, names: pickedFiles.map(f => f.name) };
+    },
+    async serverFileUpload(serverId, dir) {
+      const files = await Promise.all(pickedFiles.map(readData));
+      pickedFiles = [];
+      return invoke('server-file-upload-data', { serverId, dir, files });
+    },
+    localFiles: (payload) => invoke('local-files', payload),
+    async localFilesDownload(payload) {
+      const res = await invoke('local-files-data', payload);
+      if (res?.success) saveToPhone(res);
+      return res;
+    },
+    localFilesPick: () => serverFiles.serverFilePick(),
+    async localFilesUpload(payload) {
+      const files = await Promise.all(pickedFiles.map(readData));
+      pickedFiles = [];
+      return invoke('local-files-upload-data', { ...payload, files });
+    },
+    serverIconGet: (serverId) => invoke('server-icon-get', { serverId }),
+    serverIconSet: (serverId, dataUrl) => invoke('server-icon-set', { serverId, dataUrl }),
+    async exportServerConfigs(serverId) {
+      const res = await invoke('server-config-export-data', { serverId });
+      if (res?.success) saveToPhone(res);
+      return res;
+    },
+    onServerExportProgress: on('server-export-progress')
+  };
+
   const companion = {
     get connection() { return connection; },
     get pcName() { return pcName; },
     hasToken: () => Boolean(token),
     onConnection: (cb) => connectionBus.on(cb),
     async connect() {
-      if (!token) return;
+      if (!token) return false;
       try {
         const info = await rpc('getInfo');
         pcName = info?.name || pcName;
         openEvents();
-      } catch { /* der Zustand ist gesetzt, die Oberfläche zeigt ihn */ }
+        return true;
+      } catch { return false; /* der Zustand ist gesetzt, die Oberfläche zeigt ihn */ }
     },
     retry() { events?.close(); events = null; return companion.connect(); },
+    // Von Hand wiederholen: klappt der neue Versuch nicht, obwohl der PC die Seite ausliefert, hilft nur neu laden
+    async reconnect() {
+      if (await companion.retry()) return true;
+      try {
+        await fetchWithin(4000, `/api/ping`, { cache: 'no-store' });
+      } catch {
+        return false;
+      }
+      location.reload();
+      return true;
+    },
     // Wird der QR-Code erneut gescannt, während die Seite offen ist, ändert sich nur der Teil hinter dem #
     adoptNewToken() {
       const fresh = loadToken();
@@ -208,6 +408,7 @@ export function createRemoteApi() {
 
     // Anleitungen
     getGuides: (opts) => invoke('guides-get', opts),
+    getGuideKeys: () => invoke('guide-keys-get'),
 
     // Server-Admin (nur, wenn am PC der Admin-Modus an ist)
     saveGuides: (guides) => invoke('guides-save', guides),
@@ -218,6 +419,9 @@ export function createRemoteApi() {
     onServerConsoleLine: on('server-console-line'),
     onServerConsoleStatus: on('server-console-status'),
     onAdminServerChanged: on('admin-server-changed'),
+
+    ...serverFiles,
+    ...management,
 
     // Server-Panel
     bisectApi: (options) => invoke('bisect-api', options),
@@ -307,8 +511,6 @@ export function createRemoteApi() {
         return { success: false, error: err.message };
       }
     },
-    pickServerBanner: pcOnly,
-    exportServer: pcOnly,
     openTestInstanceDir: pcOnly,
     uploadGuideImage: pcOnly,
     // Links öffnet das Handy selbst
@@ -322,5 +524,15 @@ export function createRemoteApi() {
   };
 
   window.addEventListener('hashchange', () => companion.adoptNewToken());
+  // Selbst wieder verbinden: beim Zurückkehren zur Seite, wenn das WLAN wieder da ist und alle paar Sekunden
+  let healing = false;
+  const heal = async () => {
+    if (healing || connection !== 'offline' || document.visibilityState !== 'visible') return;
+    healing = true;
+    try { await companion.retry(); } finally { healing = false; }
+  };
+  document.addEventListener('visibilitychange', heal);
+  window.addEventListener('online', heal);
+  setInterval(heal, 5000);
   return api;
 }

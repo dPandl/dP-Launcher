@@ -11,6 +11,7 @@ export default function ConfigCleanupDialog({ scan, remove, deleteHint, onClose,
   const [orphans, setOrphans] = useState(null);
   const [picked, setPicked] = useState({});
   const [error, setError] = useState(null);
+  const [unchecked, setUnchecked] = useState([]);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -20,6 +21,7 @@ export default function ConfigCleanupDialog({ scan, remove, deleteHint, onClose,
         if (!alive) return;
         if (!res?.success) setError(res?.error || 'Die Prüfung ist fehlgeschlagen.');
         setOrphans(res?.orphans || []);
+        setUnchecked(res?.unchecked || []);
       })
       .catch(err => { if (alive) { setError(err.message); setOrphans([]); } });
     return () => { alive = false; };
@@ -72,6 +74,12 @@ export default function ConfigCleanupDialog({ scan, remove, deleteHint, onClose,
                 </div>
               </>
             ) : !error && <div className="cleanup-state"><span>Alle Configs gehören zu einer Mod. Nichts aufzuräumen.</span></div>}
+            {unchecked.length > 0 && (
+              <details className="cleanup-unchecked">
+                <summary>{unchecked.length === 1 ? 'Eine Mod ließ' : `${unchecked.length} Mods ließen`} sich nicht prüfen. Ihre Configs können fälschlich in der Liste stehen.</summary>
+                <ul>{unchecked.map(name => <li key={name}>{name}</li>)}</ul>
+              </details>
+            )}
             {error && <div className="ai-error"><span>{error}</span></div>}
             <div className="cleanup-actions">
               <button type="button" className="btn-secondary" onClick={onClose} disabled={busy}>{orphans.length ? 'Abbrechen' : 'Schließen'}</button>

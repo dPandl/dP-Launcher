@@ -8,12 +8,16 @@ import { BisectService } from '../../services/bisectService';
 import { appConfirm, appAlert } from '../../utils/appDialog';
 import ConfigVisualEditor from '../common/ConfigVisualEditor';
 import ConfigCleanupDialog from '../common/ConfigCleanupDialog';
-import { BrushCleaning } from 'lucide-react';
+import { BrushCleaning, Download, Trash2 } from 'lucide-react';
+import { TRASH_FOLDER, moveToServerTrash } from '../../services/serverTrash';
 import { useConfigFocus } from '../../utils/configFocus';
 import { ownerHint, ownerIcon } from '../../utils/configOwner';
 
 // Zuletzt geladene Dateilisten, damit beim erneuten Öffnen sofort etwas da ist
 const configListCache = new Map();
+// Wann was gelöscht wurde: Eine Liste, die davor angefragt wurde, kennt die Datei noch und darf sie nicht zurückbringen
+const removedAt = new Map(); // "server|pfad" -> Zeitpunkt
+const isRemoved = (serverKey, path, since) => (removedAt.get(`${serverKey}|${path}`) || 0) >= since;
 
 export default function ServerConfigEditor({
   selectedServer,
@@ -32,11 +36,30 @@ export default function ServerConfigEditor({
   const [initialContent, setInitialContent] = useState('');
   const [isLoadingFile, setIsLoadingFile] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [editorMode, setEditorMode] = useState('visual'); // 'visual' | 'code'
   const [commandFeedback, setCommandFeedback] = useState(null);
   const [expandedCategories, setExpandedCategories] = useState({});
   const [cleaning, setCleaning] = useState(false);
+  const [exporting, setExporting] = useState(''); // '' | Fortschrittstext
+  const [exportNote, setExportNote] = useState('');
+
+  const exportConfigs = async () => {
+    setExportNote('');
+    setExporting('Wird vorbereitet …');
+    const stop = window.electronAPI.onServerExportProgress?.(({ done, total }) => setExporting(`${done} von ${total} Dateien …`));
+    try {
+      const res = await window.electronAPI.exportServerConfigs(selectedServer.attributes.identifier);
+      if (res?.success) setExportNote(`${res.count} Dateien gespeichert${res.failed?.length ? `, ${res.failed.length} nicht lesbar` : ''}.`);
+      else if (!res?.canceled) setExportNote(res?.error || 'Das hat nicht geklappt.');
+    } catch (err) {
+      setExportNote(err.message);
+    } finally {
+      stop?.();
+      setExporting('');
+    }
+  };
 
   const scanServer = async () => {
     const serverId = selectedServer.attributes.identifier;
@@ -44,8 +67,17 @@ export default function ServerConfigEditor({
       BisectService.listFiles(serverId, '/config', bisectConfig),
       BisectService.listFiles(serverId, '/mods', bisectConfig)
     ]);
+    const toEntry = (f, prefix = '') => ({ name: `${prefix}${f.name}`, isDir: Boolean(f.mode && f.mode.startsWith('d')) });
+    // Ordner, die sich mehrere Mods teilen (wie in configCleanup.js), Eintrag für Eintrag prüfen
+    const entries = [];
+    for (const f of configs) {
+      if (f.name === 'serilum' && toEntry(f).isDir) {
+        const children = await BisectService.listFiles(serverId, `/config/${f.name}`, bisectConfig);
+        entries.push(...children.map(c => toEntry(c, `${f.name}/`)));
+      } else entries.push(toEntry(f));
+    }
     return window.electronAPI.scanServerOrphanConfigs({
-      entries: configs.map(f => ({ name: f.name, isDir: Boolean(f.mode && f.mode.startsWith('d')) })),
+      entries,
       modFiles: mods.map(f => f.name).filter(n => /\.jar(\.disabled)?$/i.test(n))
     });
   };
@@ -85,14 +117,17 @@ export default function ServerConfigEditor({
     return () => { cancelled = true; ownersFor.current = ''; };
   }, [ownerServerId, isConnected]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Auf dem Server gibt es keinen Papierkorb: Ausgewähltes wird nach config-entfernt/ verschoben
+  // Auf dem Server gibt es keinen Papierkorb: Ausgewähltes wird in den Papierkorb-Ordner verschoben
   const removeOnServer = async (items) => {
-    const serverId = selectedServer.attributes.identifier;
-    const call = (method, action, body) => window.electronAPI.bisectApi({ method, endpoint: `/api/client/servers/${serverId}/files/${action}`, body });
-    await call('POST', 'create-folder', { root: '/', name: 'config-entfernt' }); // gibt es ihn schon, ist das egal
-    const stamp = Date.now();
-    const res = await call('PUT', 'rename', { root: '/', files: items.map(i => ({ from: `config/${i.name}`, to: `config-entfernt/${stamp}-${i.name}` })) });
-    return res?.success ? { success: true, deleted: items.length } : { success: false, error: res?.error || 'Der Server hat das Verschieben abgelehnt.' };
+    try {
+      const paths = items.map(i => `config/${i.name}`);
+      await moveToServerTrash(selectedServer.attributes.identifier, paths, bisectConfig);
+      // Auch Ordner: alles darunter verschwindet mit
+      forgetFiles(selectedServer.attributes.identifier, configFiles.filter(f => paths.some(p => f.path === p || f.path.startsWith(`${p}/`))).map(f => f.path));
+      return { success: true, deleted: items.length };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
   };
   // Vom KI-Assistenten gezeigte Einstellung: { file, id, value, reason }
   const [aiFocus, setAiFocus] = useState(null);
@@ -107,6 +142,16 @@ export default function ServerConfigEditor({
 
   const hasUnsavedChanges = fileContent !== initialContent;
 
+  // Gelöschtes sofort aus Liste und Zwischenspeicher nehmen
+  const forgetFiles = (serverKey, paths) => {
+    const now = Date.now();
+    paths.forEach(path => removedAt.set(`${serverKey}|${path}`, now));
+    const gone = new Set(paths);
+    const keep = (list) => list.filter(f => !gone.has(f.path));
+    setConfigFiles(keep);
+    if (configListCache.has(serverKey)) configListCache.set(serverKey, keep(configListCache.get(serverKey)));
+  };
+
   // Lädt die Liste aller Config-Dateien vom Server
   const loadFileList = async () => {
     if (!selectedServer || !isConnected) return;
@@ -116,9 +161,11 @@ export default function ServerConfigEditor({
     setIsLoadingList(!cached);
     setIsLoadingMore(true);
     let autoSelected = false;
+    const since = Date.now();
+    const current = (list) => list.filter(f => !isRemoved(serverKey, f.path, since));
     try {
       const files = await BisectService.listConfigFiles(serverKey, bisectConfig, (partial) => {
-        setConfigFiles(partial);
+        setConfigFiles(current(partial));
         setIsLoadingList(false);
         // Falls noch keine Datei ausgewählt ist, bevorzugt server.properties wählen
         if (!selectedFile && !autoSelected && !focusOpened.current && partial.length > 0) {
@@ -126,7 +173,7 @@ export default function ServerConfigEditor({
           loadFile(partial.find(f => f.name === 'server.properties') || partial[0]);
         }
       });
-      configListCache.set(serverKey, files.slice().sort((a, b) => (a.category || '').localeCompare(b.category || '', 'de') || a.name.localeCompare(b.name, 'de')));
+      configListCache.set(serverKey, current(files).sort((a, b) => (a.category || '').localeCompare(b.category || '', 'de') || a.name.localeCompare(b.name, 'de')));
       setConfigFiles(configListCache.get(serverKey));
     } catch (err) {
       console.error('Fehler beim Laden der Config-Liste:', err);
@@ -147,7 +194,7 @@ export default function ServerConfigEditor({
     setAiFocus({ file: focus.file, id: focus.id, value: focus.value, reason: focus.reason, seq: focus.seq });
     if (selectedFile?.path !== focus.file) {
       const known = configFiles.find(x => x.path === focus.file);
-      loadFile(known || { name: focus.file.split('/').pop(), path: focus.file, category: focus.file.split('/').length > 2 ? focus.file.split('/')[1] : 'Allgemeine Mod-Configs' }, { keepFocus: true });
+      loadFile(known || { name: focus.file.split('/').pop(), path: focus.file, category: focus.file.split('/').length > 2 ? focus.file.split('/').slice(1, -1).join('/') : 'Allgemeine Mod-Configs' }, { keepFocus: true });
     }
   }, (focus) => focus.target === 'server');
 
@@ -207,6 +254,27 @@ export default function ServerConfigEditor({
       appAlert(`Fehler beim Speichern: ${err.message}`, { warning: true });
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  // Offene Datei löschen: Sie wandert auf dem Server in den Papierkorb-Ordner
+  const handleDelete = async () => {
+    const file = selectedFile;
+    if (!file || !selectedServer) return;
+    const ok = await appConfirm(`Möchtest du ${file.path} löschen? Die Datei kommt in den ${TRASH_FOLDER}. Im Tab „Dateien“ kannst du sie zurückholen oder endgültig löschen.`, { title: 'Config löschen', confirmLabel: 'Löschen', danger: true });
+    if (!ok) return;
+    setIsDeleting(true);
+    try {
+      const serverId = selectedServer.attributes.identifier;
+      await moveToServerTrash(serverId, [file.path], bisectConfig);
+      forgetFiles(serverId, [file.path]);
+      setSelectedFile(null);
+      setFileContent('');
+      setInitialContent('');
+    } catch (err) {
+      appAlert(`Fehler beim Löschen: ${err.message}`, { warning: true });
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -326,6 +394,13 @@ export default function ServerConfigEditor({
               <BrushCleaning size={13} />
               <span>Aufräumen</span>
             </button>
+            {window.electronAPI?.exportServerConfigs && (
+              <button type="button" className="btn-secondary" onClick={exportConfigs} disabled={Boolean(exporting)} title="Alle Configs als ZIP speichern. Konten und Schlüsseldateien bleiben weg, Passwörter werden ersetzt." style={{ width: '100%', justifyContent: 'center', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', padding: '6px 10px', marginTop: '6px' }}>
+                {exporting ? <RefreshCw size={13} className="spin" /> : <Download size={13} />}
+                <span>{exporting || 'Als ZIP speichern'}</span>
+              </button>
+            )}
+            {exportNote && <div className="config-owner-status"><span>{exportNote}</span></div>}
             {ownersState && (
               <div className="config-owner-status" title={ownersState === 'loading' ? undefined : ownersState}>
                 {ownersState === 'loading' ? <RefreshCw size={11} className="spin" /> : <AlertCircle size={11} />}
@@ -338,7 +413,7 @@ export default function ServerConfigEditor({
           <ConfigCleanupDialog
             scan={scanServer}
             remove={removeOnServer}
-            deleteHint="Auf dem Server wird Ausgewähltes in den Ordner config-entfernt verschoben."
+            deleteHint={`Ausgewähltes kommt in den ${TRASH_FOLDER}. Im Tab „Dateien“ kannst du es zurückholen.`}
             onClose={() => setCleaning(false)}
             onDone={() => { configListCache.delete(selectedServer.attributes.identifier); setSelectedFile(null); setFileContent(''); setInitialContent(''); loadFileList(); }}
           />
@@ -432,6 +507,7 @@ export default function ServerConfigEditor({
         >
           {/* Editor-Header (bleibt fix oben) */}
           <div
+            className="cfg-editor-head"
             style={{
               padding: '12px 18px',
               borderBottom: '1px solid var(--border-card)',
@@ -467,7 +543,7 @@ export default function ServerConfigEditor({
             </div>
 
             {/* Modus-Umschalter & Speicher-Button */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <div className="cfg-editor-actions" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               {/* Umschalter: Visuell / Quelltext */}
               <div
                 style={{
@@ -522,6 +598,12 @@ export default function ServerConfigEditor({
                   <span>Quelltext</span>
                 </button>
               </div>
+
+              {selectedFile && selectedFile.path !== 'server.properties' && (
+                <button type="button" className="btn-secondary sfx-btn sfx-danger" onClick={handleDelete} disabled={isDeleting || isSaving || isLoadingFile} title="Datei löschen" aria-label="Datei löschen">
+                  {isDeleting ? <RefreshCw size={13} className="spin" /> : <Trash2 size={13} />}
+                </button>
+              )}
 
               {/* Speichern Button */}
               <button

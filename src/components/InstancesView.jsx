@@ -5,6 +5,8 @@ import { getServers, getActiveServer } from '../utils/serverAddress';
 import { ModrinthService } from '../services/modrinthService';
 import { registerBackHandler } from '../utils/navigation';
 import Dropdown from './common/Dropdown';
+import GraphicsSettings from './common/GraphicsSettings';
+import { Monitor } from 'lucide-react';
 import WindowFields, { JvmArgsField, launchFormValues, launchPayload } from './common/WindowFields';
 import { useServerBannerSrc } from './common/ServerHeading';
 import Dialog from './common/Dialog';
@@ -472,12 +474,17 @@ export default function InstancesView({ settings, onQuickStart, onOpenMods }) {
                     <Keyboard size={15} />
                   </button>
                 )}
+                <button type="button" className="btn-secondary" title="Grafikeinstellungen" aria-label="Grafikeinstellungen" onClick={() => setDialog({ type: 'graphics', instance })} style={{ padding: '9px 12px' }}>
+                  <Monitor size={15} />
+                </button>
                 <button type="button" className="btn-secondary" title="Bearbeiten" onClick={() => openEdit(instance)} style={{ padding: '9px 12px' }}>
                   <Pencil size={15} />
                 </button>
-                <button type="button" className="btn-secondary" title="Ordner öffnen" onClick={() => hasApp && window.electronAPI.openInstanceFolder(instance.id)} style={{ padding: '9px 12px' }}>
-                  <FolderOpen size={15} />
-                </button>
+                {(!hasApp || window.electronAPI.openInstanceFolder) && (
+                  <button type="button" className="btn-secondary" title="Ordner öffnen" onClick={() => hasApp && window.electronAPI.openInstanceFolder(instance.id)} style={{ padding: '9px 12px' }}>
+                    <FolderOpen size={15} />
+                  </button>
+                )}
                 <button type="button" className="btn-secondary" title="Entfernen" onClick={() => setDialog({ type: 'remove', instance, deleteFiles: false })} style={{ padding: '9px 12px', color: '#ef4444' }}>
                   <Trash2 size={15} />
                 </button>
@@ -488,6 +495,12 @@ export default function InstancesView({ settings, onQuickStart, onOpenMods }) {
       )}
 
       {/* Instanz erstellen oder bearbeiten */}
+      {dialog?.type === 'graphics' && (
+        <Dialog title={`Grafik: ${dialog.instance.name}`} icon={Monitor} onClose={() => setDialog(null)} maxWidth="860px">
+          <GraphicsSettings ownerKey={`instance:${dialog.instance.id}`} />
+        </Dialog>
+      )}
+
       {(dialog?.type === 'create' || dialog?.type === 'edit') && (
         <Dialog title={dialog.type === 'create' ? 'Instanz erstellen' : 'Instanz bearbeiten'} icon={Box} onClose={() => setDialog(null)} busy={busy}>
           <InstanceFields values={values} setValues={setValues} versions={versions} loadingVersions={loadingVersions} settings={settings} />

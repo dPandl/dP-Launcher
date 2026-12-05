@@ -11,6 +11,7 @@ function chapterPreview(content) {
   const text = String(content || '')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
     .replace(/<[^>]+>/g, ' ')
+    .replace(/\{\{taste:[^}]*\}\}/g, 'Taste')
     .replace(/[#*_`>]/g, '')
     .replace(/\s+/g, ' ')
     .trim();

@@ -26,7 +26,8 @@ function requireName(name) {
 // Nur Name und Art des Kontos, nie die Anmelde-Token
 function publicAccount(account) {
   if (!account) return null;
-  return { name: account.name || '', uuid: account.uuid || account.id || '', type: account.type || '' };
+  const skin = { ...(account.skinUrl ? { skinUrl: account.skinUrl } : {}), ...(account.skinVariant ? { skinVariant: account.skinVariant } : {}) };
+  return { name: account.name || '', uuid: account.uuid || account.id || '', type: account.type || '', ...skin };
 }
 
 // Platzhalter statt des echten Panel-Schlüssels: der Admin-Bereich sieht "ist eingerichtet",
@@ -52,6 +53,10 @@ function withoutOverride(args) {
   const { configOverride, ...clean } = options;
   return [clean, ...rest];
 }
+
+const safeId = (value) => String(value || '').replace(/[^\w-]/g, '');
+// Pfade prüft der Launcher selbst (cleanServerPath)
+const serverFileArgs = ([payload]) => [{ serverId: safeId(payload?.serverId), path: String(payload?.path || '') }];
 
 /**
  * @param {object} deps
@@ -143,6 +148,7 @@ export function createCompanionBridge(deps) {
     'get-game-status': {},
     'kill-game': {},
     'reset-game-status': {},
+    'guide-keys-get': {},
     'guides-get': { args: ([opts]) => [{ remote: Boolean(opts?.remote) }] },
     'modpack-fetch-published': {},
 
@@ -170,6 +176,21 @@ export function createCompanionBridge(deps) {
         return [options];
       }
     },
+    // Datei-Explorer, Server-Bild und Config-ZIP. Dateien gehen als Inhalt hin und her, nie als Pfad am PC.
+    'server-file-read': { admin: true, args: serverFileArgs },
+    'server-file-data': { admin: true, args: serverFileArgs },
+    'server-file-upload-data': {
+      admin: true,
+      args: ([payload]) => [{
+        serverId: safeId(payload?.serverId),
+        dir: String(payload?.dir || ''),
+        files: (Array.isArray(payload?.files) ? payload.files : []).slice(0, 50).map(f => ({ name: String(f?.name || ''), data: String(f?.data || '') }))
+      }]
+    },
+    'server-icon-get': { admin: true, args: serverFileArgs },
+    'server-icon-set': { admin: true, args: ([payload]) => [{ serverId: safeId(payload?.serverId), dataUrl: String(payload?.dataUrl || '').slice(0, 200000) }] },
+    'server-config-export-data': { admin: true, args: serverFileArgs },
+
     // Mods vom Handy kommen als Dateiinhalt, Pfade auf dem PC nimmt die Verbindung nicht an
     'custom-mod-upload': { admin: true, args: ([file]) => [{ fileName: String(file?.fileName || ''), data: String(file?.data || '') }] },
     'bisect-upload-mod-data': { admin: true, args: ([file]) => [{ fileName: String(file?.fileName || ''), data: String(file?.data || ''), serverId: String(file?.serverId || '').replace(/[^\w-]/g, '') }] },
@@ -206,11 +227,67 @@ export function createCompanionBridge(deps) {
     // Admin-Server und Darstellung
     'admin-server-save': { admin: true, pass: true },
     'admin-presentation-save': { admin: true, pass: true },
-    'servers-update': { admin: true, pass: true },
     'banner-read': { admin: true, pass: true },
     'server-detect-versions': { admin: true },
     'fabric-loader-versions': { admin: true, pass: true },
     'minecraft-versions': {},
+
+    // Eigene Server und Instanzen verwalten
+    'servers-add': { pass: true },
+    'servers-update': { pass: true },
+    'servers-remove': { pass: true },
+    'servers-reset': { pass: true },
+    'servers-export': { admin: ([options]) => options?.id === '_admin', pass: true },
+    'server-banner-pick': { args: ([upload]) => [{ data: String(upload?.data || '') }] },
+    'servers-import-pick': { args: ([upload]) => [{ fileName: String(upload?.fileName || '').slice(0, 200), text: String(upload?.text || '') }] },
+    'instances-create': { pass: true },
+    'instances-update': { pass: true },
+    'instances-remove': { pass: true },
+    'modpack-install-mrpack': { pass: true },
+
+    // Skins. Dateien kommen als Inhalt, nie als Pfad am PC.
+    'custom-skins-list': {},
+    'custom-skin-add': { pass: true },
+    'custom-skin-update': { pass: true },
+    'custom-skin-delete': { pass: true },
+    'get-skin-history': {},
+    'delete-skin-history-item': { pass: true },
+    'get-current-skin': {},
+    'change-minecraft-skin': {
+      args: ([options]) => {
+        const { filePath, ...clean } = options || {};
+        return [clean];
+      },
+      result: (res) => (res?.account ? { ...res, account: publicAccount(res.account) } : res)
+    },
+
+    // Steuerung: eigene Instanzen für alle, die Testinstanz und die Vorgaben des Modpacks nur im Admin-Modus
+    'graphics-preset': { admin: ([options]) => options?.ownerKey === 'test', pass: true },
+    'graphics-preset-publish': { admin: true, pass: true },
+    'graphics-reset': { pass: true },
+    'graphics-published': { admin: true, pass: true },
+    'graphics-publish': { admin: true, pass: true },
+    'graphics-preset-save': { admin: ([options]) => options?.ownerKey === 'test', pass: true },
+    'graphics-preset-delete': { admin: ([options]) => options?.ownerKey === 'test', pass: true },
+    'graphics-get': { admin: ([ownerKey]) => ownerKey === 'test', pass: true },
+    'graphics-set': { admin: ([options]) => options?.ownerKey === 'test', pass: true },
+    'keybinds-get': { admin: ([ownerKey]) => ownerKey === 'test', pass: true },
+    'keybinds-set': { admin: ([options]) => options?.ownerKey === 'test', pass: true },
+    'controller-set': { admin: ([options]) => options?.ownerKey === 'test', pass: true },
+    'controller-radial-set': { admin: ([options]) => options?.ownerKey === 'test', pass: true },
+    'controls-presets-get': { admin: true },
+    'controls-presets-set': { admin: true, pass: true },
+    'controls-presets-upload': { admin: true },
+
+    // Launcher-Update und Steam
+    'companion-update-check': {},
+    'companion-update-install': { background: true },
+    'steam-info': {},
+    'steam-add': {},
+
+    // Anleitungen als Datei
+    'guides-export': { admin: true, pass: true },
+    'guides-import': { admin: true, args: ([upload]) => [{ text: String(upload?.text || '') }] },
 
     // Config-Editor (die Pfade prüft der Launcher selbst, siehe safeResolveLocalConfigPath)
     // Eigene Configs darf jeder bearbeiten, die der Testinstanz (target 'test', das Modpack) nur der Admin
@@ -218,6 +295,9 @@ export function createCompanionBridge(deps) {
     'local-config-read': { admin: ([, target]) => target === 'test', pass: true },
     'local-config-write': { admin: ([options]) => options?.target === 'test', pass: true },
     'local-config-delete': { admin: ([, target]) => target === 'test', pass: true },
+    'local-files': { admin: ([p]) => p?.target === 'test', pass: true },
+    'local-files-data': { admin: ([p]) => p?.target === 'test', pass: true },
+    'local-files-upload-data': { admin: ([p]) => p?.target === 'test', pass: true },
 
     // Screenshots ansehen, speichern und löschen (Bilder kommen einzeln über /api/file)
     'screenshots-list': {
@@ -257,7 +337,7 @@ export function createCompanionBridge(deps) {
     'ai-config-assist': {
       admin: ([payload]) => payload?.target !== 'player',
       args: ([payload]) => [{
-        target: ['test', 'player'].includes(payload?.target) ? payload.target : 'test',
+        target: ['test', 'player', 'server'].includes(payload?.target) ? payload.target : 'test',
         ownerKey: String(payload?.ownerKey || '').slice(0, 100),
         messages: (Array.isArray(payload?.messages) ? payload.messages : []).slice(-12).map(m => ({
           role: m?.role === 'assistant' ? 'assistant' : 'user',

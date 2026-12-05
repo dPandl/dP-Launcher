@@ -1,15 +1,18 @@
 import React, { useState } from 'react';
-import { SlidersHorizontal, Check, RotateCcw } from 'lucide-react';
+import { SlidersHorizontal, Check, RotateCcw, Monitor } from 'lucide-react';
+import GraphicsSettings from './GraphicsSettings';
 import Dialog from './Dialog';
 import WindowFields, { JvmArgsField, launchFormValues, launchPayload } from './WindowFields';
 import useSystemMemory from './useSystemMemory';
 import RamSlider from './RamSlider';
 import { appAlert } from '../../utils/appDialog';
 
-// Spielstart-Einstellungen eines Servers: Arbeitsspeicher und Fenster. Leer = Einstellung des Launchers.
+// Einstellungen eines Servers in zwei Bereichen: Start (Arbeitsspeicher, Fenster, Java; leer = Einstellung des
+// Launchers) und Grafik (Werte in den Configs des Spielordners).
 export default function ServerLaunchSettings({ server, settings, onClose }) {
   const [values, setValues] = useState(() => launchFormValues(server));
   const [busy, setBusy] = useState(false);
+  const [tab, setTab] = useState('start');
   const memory = useSystemMemory();
   const globalRam = Math.min(settings?.ramMax || 6, memory.maxGb);
   const ownRam = values.ramMax !== '';
@@ -31,7 +34,17 @@ export default function ServerLaunchSettings({ server, settings, onClose }) {
   };
 
   return (
-    <Dialog title={`Starteinstellungen: ${server.name}`} icon={SlidersHorizontal} onClose={onClose} busy={busy}>
+    <Dialog title={`Einstellungen: ${server.name}`} icon={SlidersHorizontal} onClose={onClose} busy={busy} maxWidth={tab === 'graphics' ? '860px' : '560px'}>
+      <div className="gfx-tabs" role="tablist">
+        {[['start', 'Start', SlidersHorizontal], ['graphics', 'Grafik', Monitor]].map(([id, label, Icon]) => (
+          <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? 'btn-primary' : 'btn-secondary'} onClick={() => setTab(id)}>
+            <Icon size={15} />
+            <span>{label}</span>
+          </button>
+        ))}
+      </div>
+      {tab === 'graphics' && <GraphicsSettings ownerKey={`server:${server.id}`} />}
+      {tab === 'start' && <>
       <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
         <div>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', fontSize: '14px' }}>
@@ -74,6 +87,7 @@ export default function ServerLaunchSettings({ server, settings, onClose }) {
           <span>Speichern</span>
         </button>
       </div>
+      </>}
     </Dialog>
   );
 }

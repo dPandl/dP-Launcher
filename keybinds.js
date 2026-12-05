@@ -101,9 +101,10 @@ export function contextOf(id) {
   return 'game';
 }
 
-export function describeBindings({ optionsFile, modsDir, gameDir }) {
-  if (!fs.existsSync(optionsFile)) return { error: 'Hier gibt es noch keine Tastenbelegung. Starte das Spiel einmal, dann legt Minecraft sie an.' };
-  const bindings = readBindings(fs.readFileSync(optionsFile, 'utf8'));
+export function describeBindings({ optionsFile, modsDir, gameDir, fallbackText }) {
+  const exists = fs.existsSync(optionsFile);
+  if (!exists && !fallbackText) return { error: 'Hier gibt es noch keine Tastenbelegung. Starte das Spiel einmal, dann legt Minecraft sie an.' };
+  const bindings = readBindings(exists ? fs.readFileSync(optionsFile, 'utf8') : fallbackText);
   const wanted = bindings.map(b => b.id);
   const found = {};
   const icons = {};

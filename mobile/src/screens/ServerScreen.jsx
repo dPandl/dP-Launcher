@@ -64,6 +64,11 @@ export default function ServerScreen(props) {
                   <div className="sub">
                     {server.address}{sel && manifest?.modpackVersion ? ` · Modpack ${manifest.modpackVersion}` : ''}
                   </div>
+                  {players?.names?.length > 0 && (
+                    <div className="sub" style={{ whiteSpace: 'normal' }}>
+                      Online: {players.names.join(', ')}{players.online > players.names.length ? ` und ${players.online - players.names.length} weitere` : ''}
+                    </div>
+                  )}
                 </span>
                 {st && (
                   <span className={`chip ${st.online ? 'ok' : 'off'}`}>
