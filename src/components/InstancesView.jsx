@@ -11,7 +11,7 @@ import WindowFields, { JvmArgsField, launchFormValues, launchPayload } from './c
 import { useServerBannerSrc } from './common/ServerHeading';
 import Dialog from './common/Dialog';
 import { ControlsPage } from './ControlsView';
-import { Keyboard } from 'lucide-react';
+import { Gamepad2, Keyboard } from 'lucide-react';
 import ModrinthBrowser from './modrinth/ModrinthBrowser';
 
 const labelStyle = { display: 'block', fontSize: '12.5px', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '6px' };
@@ -471,7 +471,8 @@ export default function InstancesView({ settings, onQuickStart, onOpenMods }) {
                 </button>
                 {window.electronAPI?.getKeybinds && (
                   <button type="button" className="btn-secondary" title="Steuerung" aria-label="Steuerung" onClick={() => setControlsFor({ key: `instance:${instance.id}`, name: instance.name })} style={{ padding: '9px 12px' }}>
-                    <Keyboard size={15} />
+                    <Keyboard size={15} className="tv-hide" />
+                    <Gamepad2 size={15} className="tv-only" />
                   </button>
                 )}
                 <button type="button" className="btn-secondary" title="Grafikeinstellungen" aria-label="Grafikeinstellungen" onClick={() => setDialog({ type: 'graphics', instance })} style={{ padding: '9px 12px' }}>

@@ -693,7 +693,7 @@ export default function App() {
 
       {/* KI-Assistent (eigener Key, zeigt Configs, ändert nichts). Ohne Key nur im Admin-Modus sichtbar */}
       {settings?.aiButton !== false && (isAdmin || hasAiKey) && window.electronAPI?.aiConfigAssist && (
-        <AiAssistant hidden={currentTab === 'settings'} onOpenSettings={() => handleTabChange('settings')} isAdmin={isAdmin} owners={aiOwners(settings)} defaultOwner={`server:${settings?.activeServerId || ''}`} onNavigate={(target) => { const tab = target === 'player' ? 'mods' : 'admin'; if (currentTab !== tab) handleTabChange(tab); }} />
+        <AiAssistant hidden={tvMode || currentTab === 'settings'} onOpenSettings={() => handleTabChange('settings')} isAdmin={isAdmin} owners={aiOwners(settings)} defaultOwner={`server:${settings?.activeServerId || ''}`} onNavigate={(target) => { const tab = target === 'player' ? 'mods' : 'admin'; if (currentTab !== tab) handleTabChange(tab); }} />
       )}
 
       {/* Auto-Update Modal */}

@@ -1,6 +1,6 @@
 // TV-Modus: Bedienung der ganzen App mit Controller (Steam Deck, Gamepad) und Tastatur.
-// Pfeiltasten / Steuerkreuz / linker Stick wechseln den Fokus zum nächsten Element in dieser Richtung,
-// A / Enter wählt aus, B / Escape geht zurück, LB / RB wechseln den Hauptreiter, rechter Stick scrollt.
+// Pfeiltasten / Steuerkreuz wechseln den Fokus zum nächsten Element in dieser Richtung,
+// A / Enter wählt aus, B / Escape geht zurück, LB / RB wechseln den Hauptreiter, linker Stick ist die Maus, rechter scrollt.
 import { triggerBack, getCurrentBackInfo } from './navigation';
 import { reportKeyboard, reportGamepad, setPromptMode, setHintsVisible } from './controllerPrompts';
 
@@ -26,9 +26,9 @@ function activateTextField(el) {
   // War das Feld schon fokussiert, kommt kein neues Fokus-Ereignis: die Tastatur wird ausdrücklich angefordert
   window.dispatchEvent(new CustomEvent('tv-osk-request', { detail: el }));
 }
-const STICK_THRESHOLD = 0.55;
 const REPEAT_FIRST_MS = 380;
 const REPEAT_NEXT_MS = 120;
+const SCROLL_SPEED = 1800; // Pixel pro Sekunde bei vollem Ausschlag
 
 export const isTextField = (el) => !!el && (el.tagName === 'TEXTAREA' || el.isContentEditable
   || (el.tagName === 'INPUT' && TEXT_INPUT_TYPES.has((el.getAttribute('type') || '').toLowerCase())));
@@ -124,6 +124,8 @@ export function setTvFocus(el) {
   const previous = currentFocus();
   if (previous && previous !== el) previous.removeAttribute(FOCUS_ATTR);
   if (!el) return;
+  // Nur Elemente ohne eigene Positionierung dürfen für den Rahmen "relative" werden, schwebende Knöpfe würden sonst verrutschen
+  if (!el.hasAttribute(FOCUS_ATTR)) el.toggleAttribute('data-tv-static', getComputedStyle(el).position === 'static');
   el.setAttribute(FOCUS_ATTR, 'true');
   if (!el.matches(NATIVE_SELECTOR) && el.tabIndex < 0) el.setAttribute('tabindex', '-1');
   if (!isTextField(el)) {
@@ -363,8 +365,8 @@ function handleKeyDown(event) {
   if (event.key === 'PageUp') { event.preventDefault(); switchTab(-1); }
 }
 
-// ── Virtuelle Maus (rechter Stick bewegt, rechter Trigger klickt) ──────────────
-const CURSOR_SPEED = 1100; // Pixel pro Sekunde bei vollem Ausschlag
+// ── Virtuelle Maus (linker Stick bewegt, rechter Trigger klickt) ──────────────
+const CURSOR_SPEED = 750; // Pixel pro Sekunde bei vollem Ausschlag
 const CURSOR_DEADZONE = 0.16;
 const CURSOR_IDLE_MS = 4000;
 
@@ -861,10 +863,11 @@ function startGamepadLoop() {
       const [lx = 0, ly = 0, rx = 0, ry = 0] = pad.axes;
       // Sobald am Controller etwas passiert, zeigt die Hinweisleiste seine Tasten
       if (pad.buttons.some(button => button.pressed) || Math.hypot(lx, ly) > 0.5 || Math.hypot(rx, ry) > 0.5) reportGamepad(pad);
-      press('up', b(12) || ly < -STICK_THRESHOLD, () => moveFocus('up'), true);
-      press('down', b(13) || ly > STICK_THRESHOLD, () => moveFocus('down'), true);
-      press('left', b(14) || lx < -STICK_THRESHOLD, () => moveFocus('left'), true);
-      press('right', b(15) || lx > STICK_THRESHOLD, () => moveFocus('right'), true);
+      // Das Steuerkreuz wählt Elemente, der linke Stick ist die Maus, der rechte scrollt
+      press('up', b(12), () => moveFocus('up'), true);
+      press('down', b(13), () => moveFocus('down'), true);
+      press('left', b(14), () => moveFocus('left'), true);
+      press('right', b(15), () => moveFocus('right'), true);
       press('a', b(0), activateFocus);
       press('b', b(1), goBack);
       press('lb', b(4), () => (keyboardHandler ? keyboardHandler.button('caretLeft') : switchTab(-1)), !!keyboardHandler);
@@ -874,29 +877,27 @@ function startGamepadLoop() {
         press('y', b(3), () => keyboardHandler.button('space'), true);
       }
 
-      // Linker Trigger gedrückt: der rechte Stick scrollt, sonst bewegt er die Maus
-      const scrolling = b(6);
-      if (scrolling) {
-        const under = document.elementFromPoint(cursor.x, cursor.y);
-        if (Math.abs(ry) > 0.2) {
-          if (under?.tagName === 'WEBVIEW') {
-            // Über der eingebetteten Karte wird gezoomt: Mausrad an die Karte schicken
-            sendToWebview(under, 'mouseMove');
-            sendToWebview(under, 'mouseWheel', { deltaX: 0, deltaY: -ry * 40, wheelTicksX: 0, wheelTicksY: -Math.sign(ry), canScroll: true });
-          } else {
-            const area = scrollParent(under || currentFocus() || document.activeElement);
-            if (area) area.scrollBy({ top: ry * 24 });
-          }
+      const dx = stickValue(lx);
+      const dy = stickValue(ly);
+      if (dx || dy) moveCursor(dx, dy, dt);
+
+      if (Math.abs(ry) > 0.2) {
+        const under = cursor.placed ? document.elementFromPoint(cursor.x, cursor.y) : null;
+        if (under?.tagName === 'WEBVIEW') {
+          // Über der eingebetteten Karte wird gezoomt: Mausrad an die Karte schicken
+          sendToWebview(under, 'mouseMove');
+          sendToWebview(under, 'mouseWheel', { deltaX: 0, deltaY: -ry * 40, wheelTicksX: 0, wheelTicksY: -Math.sign(ry), canScroll: true });
+        } else {
+          const area = scrollParent(under || currentFocus() || document.activeElement);
+          // Sofort scrollen: mit weichem Scrollen (CSS) finge die Animation in jedem Bild neu an,
+          // und ein größerer Ausschlag käme dadurch langsamer voran. Tempo je Sekunde, unabhängig von der Bildrate.
+          if (area) area.scrollBy({ top: ry * Math.abs(ry) * SCROLL_SPEED * dt, behavior: 'instant' });
         }
-      } else {
-        const dx = stickValue(rx);
-        const dy = stickValue(ry);
-        if (dx || dy) moveCursor(dx, dy, dt);
       }
 
       // Rechter Trigger: Maustaste halten und loslassen (so lässt sich auch ziehen)
-      // Rechter Trigger oder Druck auf den rechten Stick (R3)
-      const triggerDown = b(7) || (pad.buttons[7]?.value || 0) > 0.5 || b(11);
+      // Rechter Trigger oder Druck auf den linken Stick (L3)
+      const triggerDown = b(7) || (pad.buttons[7]?.value || 0) > 0.5 || b(10);
       if (triggerDown && !cursor.down) {
         cursor.down = true;
         cursor.button = 'left';

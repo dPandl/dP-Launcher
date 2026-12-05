@@ -9,6 +9,7 @@ export default function GlobalBackButton() {
 
   useEffect(() => subscribeBack(() => setInfo(getCurrentBackInfo())), []);
 
-  if (!info) return null;
+  // label null: die Unteransicht bringt ihren eigenen Knopf mit
+  if (!info || info.label === null) return null;
   return <BackButton label={info.label} onClick={triggerBack} />;
 }

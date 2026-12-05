@@ -5,6 +5,7 @@ import { detectPlatform, getInputGlyph } from '../utils/controllerPrompts';
 import { appAlert, appConfirm } from '../utils/appDialog';
 import { createPortal } from 'react-dom';
 import BackButton from './common/BackButton';
+import { registerBackHandler } from '../utils/navigation';
 import SvgPadDiagram from './controls/SvgPadDiagram';
 import steamdeckSvg from '../assets/controller/steamdeck.svg?raw';
 import steamControllerSvg from '../assets/controller/steamcontroller.svg?raw';
@@ -119,6 +120,8 @@ export default function ControlsView({ ownerKey, presets = false }) {
   const [icons, setIcons] = useState({});
   const [device, setDevice] = useState('keys');
   const [selectedInput, setSelectedInput] = useState(null);
+  const [focusKey, setFocusKey] = useState(null);
+  const opened = useRef(false);
   const [padView, setPadView] = useState('binds'); // 'binds' oder 'radial'
   const [platform, setPlatform] = useState(null); // null = automatisch
   const connectedPad = useConnectedPad();
@@ -140,6 +143,9 @@ export default function ControlsView({ ownerKey, presets = false }) {
       if (!res?.success) throw new Error(res?.error || 'Die Steuerung konnte nicht gelesen werden.');
       setBindings(res.bindings);
       setController(res.controller || null);
+      // Im TV-Modus sitzt man mit dem Controller davor: beim Öffnen gleich dessen Belegung zeigen
+      if (!opened.current && res.controller && document.documentElement.classList.contains('tv-mode')) setDevice('controller');
+      opened.current = true;
       setIcons(res.icons || {});
       if (presets) {
         const saved = await window.electronAPI.getControlPresets();
@@ -191,11 +197,13 @@ export default function ControlsView({ ownerKey, presets = false }) {
     const res = await window.electronAPI.setControllerRadial(ownerKey, actions);
     if (!res?.success) { setNotice(res?.error || 'Speichern fehlgeschlagen.'); return false; }
     setController(c => ({ ...c, radial: { ...c.radial, actions } }));
+    // Eine bestehende Vorgabe folgt dem geänderten Rad
+    if (presets && controls.radial?.menu) savePresets('radial', { menu: { value: JSON.stringify(actions), force: Boolean(controls.radial.menu.force) } });
     return true;
   };
 
   const upload = async () => {
-    const count = Object.keys(controls.keys || {}).length + Object.keys(controls.controller || {}).length;
+    const count = ['keys', 'controller', 'radial'].reduce((n, a) => n + Object.keys(controls[a] || {}).length, 0);
     if (!count) {
       appAlert('Es gibt noch keine Vorgaben. Ändere eine Taste oder markiere Aktionen mit dem Knopf daneben, dann kannst du sie hochladen.', { warning: true });
       return;
@@ -245,7 +253,7 @@ export default function ControlsView({ ownerKey, presets = false }) {
   const conflictCount = bindings.filter(conflicts).length;
 
   const area = device === 'controller' ? 'controller' : 'keys';
-  const presetCount = Object.keys(controls.keys || {}).length + Object.keys(controls.controller || {}).length;
+  const presetCount = ['keys', 'controller', 'radial'].reduce((n, a) => n + Object.keys(controls[a] || {}).length, 0);
   // Selbst gewählt, sonst der angeschlossene Controller, sonst der zuletzt im Spiel benutzte
   const padPlatform = platform || connectedPad || controller?.platform || 'xbox';
   const label = (input) => padLabel(input, padPlatform);
@@ -343,6 +351,15 @@ export default function ControlsView({ ownerKey, presets = false }) {
           <button type="button" className="btn-secondary shots-icon-btn" onClick={load} title="Neu laden" aria-label="Neu laden"><RefreshCw size={15} /></button>
         </div>
         {padView === 'binds' && presetBar}
+        {presets && padView === 'radial' && (
+          <div className="ctl-presetbar">
+            <span>Auswahlrad fürs Modpack</span>
+            {presetFor('radial', 'menu', controller.radial?.actions ? JSON.stringify(controller.radial.actions) : null)}
+            <button type="button" className="btn-secondary ctl-chip" onClick={upload} disabled={uploading}>
+              {uploading ? <RefreshCw size={13} className="spin" /> : <UploadCloud size={13} />}<span>Jetzt hochladen</span>
+            </button>
+          </div>
+        )}
         {!controller.hasProfile && <div className="ai-error"><AlertTriangle size={14} /><span>Controlify hat hier noch kein Profil. Zum Ändern starte das Spiel einmal mit angeschlossenem Controller.</span></div>}
         {notice && <div className="ai-error"><AlertTriangle size={14} /><span>{notice}</span></div>}
         {padView === 'binds' && <div className="ctl-list">
@@ -388,6 +405,7 @@ export default function ControlsView({ ownerKey, presets = false }) {
         style={{ flexGrow: item.w, flexBasis: 0 }}
         title={used.length ? used.map(b => `${describe(b)} - ${b.group}`).join('\n') : 'Nicht belegt'}
         onClick={() => setSelectedKey(selectedKey === item.id ? null : item.id)}
+        onFocus={() => setFocusKey(item.id)}
       >
         <span>{item.label}</span>
         {used.length > 0 && <small>{used.length === 1 ? used[0].name : clash ? `${used.length} Aktionen` : `${used[0].name} +${used.length - 1}`}</small>}
@@ -404,6 +422,12 @@ export default function ControlsView({ ownerKey, presets = false }) {
           {BLOCKS.map((block, b) => <div key={b} className="ctl-block">{block.map((row, i) => <div key={i} className="ctl-row">{row.map(cap)}</div>)}</div>)}
         </div>
         <MouseDiagram byKey={byKey} selected={selectedKey} onSelect={setSelectedKey} nameOf={(b) => b.name} />
+      </div>
+      {/* Nur im TV-Modus sichtbar: auf den Tasten ist zu wenig Platz, und einen Tooltip gibt es mit dem Controller nicht */}
+      <div className="ctl-focusinfo" aria-live="polite">
+        {focusKey
+          ? <><strong>{keyLabel(focusKey)}</strong><span>{(byKey[focusKey] || []).map(b => `${describe(b)} (${b.group})`).join(', ') || 'Nicht belegt'}</span></>
+          : <span>Wähle eine Taste, um zu sehen, was darauf liegt.</span>}
       </div>
 
       <div className="ctl-toolbar">
@@ -467,6 +491,9 @@ export function ControlsPage({ ownerKey, name, onClose }) {
     setClosing(true);
     setTimeout(() => closeRef.current(), 220);
   }, []);
+  // B am Controller schließt diese Ebene, nicht die Seite dahinter
+  // Ohne Beschriftung: die Ebene hat ihren eigenen Zurück-Knopf, der globale bleibt weg
+  useEffect(() => registerBackHandler(close, null), [close]);
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape' && !e.defaultPrevented) close(); };
     window.addEventListener('keydown', onKey);
@@ -474,7 +501,7 @@ export function ControlsPage({ ownerKey, name, onClose }) {
   }, [close]);
   return createPortal(
     <div className={`ctl-full ${closing ? 'closing' : ''}`}>
-      <div className="ctl-full-panel" role="dialog" aria-label={`Steuerung ${name}`}>
+      <div className="ctl-full-panel" role="dialog" aria-modal="true" aria-label={`Steuerung ${name}`}>
         <div className="ctl-page-head">
           <h1 className="app-page-title" style={{ margin: 0 }}>Steuerung</h1>
           <p className="app-page-subtitle" style={{ margin: '2px 0 0' }}>{name}</p>

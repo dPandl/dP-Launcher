@@ -1,5 +1,25 @@
 export const releaseNotes = [
   {
+    version: '0.3.1',
+    date: '05.12.2026',
+    title: 'TV-Modus mit Controller verbessert, Auswahlrad als Vorgabe',
+    whatsNew: [
+      'Server-Admin: Das Auswahlrad lässt sich an Spieler senden, beim ersten Mal oder immer'
+    ],
+    bugFixes: [
+      'Die Liste der Controller-Tasten stimmt besser: Aktionen, die es im Spiel nicht gibt, sind weg, fehlende Tasten von Mods wie dem Sprachchat sind da',
+      'TV-Modus: In der Steuerung sieht man, wo man gerade ist, und die Titelleiste nimmt keinen Platz mehr weg',
+      'TV-Modus: Nur noch ein Zurück-Knopf, schwebende Knöpfe springen beim Anwählen nicht mehr',
+      'TV-Modus: Das Scrollen mit dem Stick wird bei stärkerem Ausschlag nicht mehr langsamer',
+      'Der Wechsel in den Vollbildmodus aus einem maximierten Fenster ist überarbeitet'
+    ],
+    adjustments: [
+      'TV-Modus: Der linke Stick bewegt die Maus, der rechte scrollt, geklickt wird mit RT oder L3. Die Maus ist etwas langsamer',
+      'TV-Modus: „Steuerung“ zeigt ein Controller-Symbol und öffnet direkt die Controller-Ansicht',
+      'TV-Modus: Der KI-Knopf ist ausgeblendet'
+    ]
+  },
+  {
     version: '0.3.0',
     date: '05.12.2026',
     title: 'Grafikeinstellungen, Pack-Presets, Datei-Explorer und alles auch am Handy',

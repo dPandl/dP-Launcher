@@ -7,7 +7,7 @@ import { getServers, getActiveServer } from '../utils/serverAddress';
 import Dropdown from './common/Dropdown';import PlayView from './PlayView';
 import ServerChangelog from './ServerChangelog';
 import { ControlsPage } from './ControlsView';
-import { Keyboard, RotateCcw } from 'lucide-react';
+import { Gamepad2, Keyboard, RotateCcw } from 'lucide-react';
 
 const labelStyle = { display: 'block', fontSize: '12.5px', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '6px' };
 
@@ -193,7 +193,8 @@ export default function ServersView({ settings, isAdmin = false, onImportFile, p
               </button>
               {window.electronAPI?.getKeybinds && (
                 <button type="button" className="btn-secondary" title="Steuerung" aria-label="Steuerung" onClick={() => setControlsFor({ key: `server:${activeServer.id}`, name: activeServer.name })} style={{ padding: '8px 10px' }}>
-                  <Keyboard size={15} />
+                  <Keyboard size={15} className="tv-hide" />
+                  <Gamepad2 size={15} className="tv-only" />
                 </button>
               )}
               {controlsFor && <ControlsPage ownerKey={controlsFor.key} name={controlsFor.name} onClose={() => setControlsFor(null)} />}

@@ -25,6 +25,15 @@ const RADIAL_NAMES = {
   'voicechat:mute_microphone': 'Mikrofon stummschalten'
 };
 
+// Was die Mods im Spiel wirklich anmelden, weicht von den Sprachdateien ab (geprüft an Controlify 3.5.3):
+// Diese Texte und Standardwerte gibt es, eine Aktion dazu aber nicht
+const NOT_REGISTERED = new Set(['controlify:gyro', 'controlify:vmouse_escape', 'controlify:clear_binding']);
+// Aktionen ohne eigenen Belegungstext
+const DEBUG_ACTIONS = Object.keys(RADIAL_NAMES).filter(id => id.startsWith('controlify:debug_'));
+const VOICECHAT_EXTRA = { 'voicechat:whisper_hold': 'Flüstern (halten)', 'voicechat:whisper_toggle': 'Flüstern ein/aus' };
+// Für diese Tasten hat Controlify eigene Aktionen, es legt sie nicht zusätzlich als Mod-Taste an
+const COVERED_KEYS = new Set(['key.push_to_talk', 'key.whisper', 'key.mute_microphone']);
+
 const EMPTY = 'empty';
 const INPUT_RE = /^controlify:(button|axis)\/[a-z0-9_]+$/;
 
@@ -108,7 +117,12 @@ export function describeController(dir) {
     custom = input.bindings || {};
     if (Array.isArray(input.radial_menu?.actions)) radialActions = input.radial_menu.actions.filter(a => typeof a === 'string');
   } catch { /* noch kein Profil */ }
-  const ids = [...new Set([...Object.keys(out.defaults), ...Object.keys(out.names), ...Object.keys(custom)])];
+  // Die Texte für Simple Voice Chat bringt Controlify selbst mit, auch wenn die Mod fehlt
+  const voicechat = jars.some(f => /^voicechat/i.test(f));
+  const exists = (id) => !NOT_REGISTERED.has(id) && !id.endsWith(':category') && (voicechat || !id.startsWith('voicechat:'));
+  for (const id of DEBUG_ACTIONS) { out.names[id] ||= { de: RADIAL_NAMES[id] }; }
+  if (voicechat) for (const [id, de] of Object.entries(VOICECHAT_EXTRA)) { out.names[id] ||= { de }; out.mods[id] ||= 'Simple Voice Chat'; }
+  const ids = [...new Set([...Object.keys(out.defaults), ...Object.keys(out.names), ...Object.keys(custom)])].filter(exists);
   const actions = ids.map(id => {
     const value = custom[id] || out.defaults[id];
     const help = explainControllerAction(id);
@@ -121,8 +135,8 @@ export function describeController(dir) {
       name: out.names[id]?.de || germanName(id) || out.names[id]?.en || id.split(/[:/]/).pop().replace(/_/g, ' '),
       // Controlify selbst nach Zweck sortiert, andere Mods nach ihrem Namen
       group: help ? help.section : mod,
-      // null: Die Mod legt ihren Standard erst im Spiel fest
-      input: value ? inputOf(value) : null,
+      // null: Die Mod legt ihren Standard erst im Spiel fest. Controlifys eigene Aktionen ohne Standard sind frei.
+      input: value ? inputOf(value) : ['controlify', 'voicechat'].includes(namespace) ? EMPTY : null,
       changed: Boolean(custom[id])
     };
   });
@@ -130,7 +144,8 @@ export function describeController(dir) {
   // Auswahlrad: Liste in Spielreihenfolge, Controlify teilt sie in Seiten zu je RADIAL_PAGE_SIZE
   const radial = {
     actions: radialActions,
-    candidates: [...new Set([...out.radial, ...(radialActions || [])])],
+    // Fahrzeug-Aktionen und die Karte melden sich im Code fürs Rad an, ohne Eintrag in radial_icons.json
+    candidates: [...new Set([...out.radial, ...ids.filter(id => id.startsWith('automobility:') || id === 'journeymap:radial_menu_open_map'), ...(radialActions || [])])].filter(exists),
     names: {},
     mods: {}
   };
@@ -142,6 +157,24 @@ export function describeController(dir) {
     radial.names[id] = RADIAL_NAMES[id] || out.names[id]?.de || out.names[id]?.en || id.split(/[:/]/).pop().replace(/_/g, ' ');
   }
   return { platform: controllerType(dir), hasProfile: profiles.length > 0, actions, radial, icons: Object.fromEntries(Object.entries(out.icons).filter(([name]) => used.has(name))) };
+}
+
+// Für jede Tastatur-Taste einer Mod legt Controlify zusätzlich eine eigene Aktion an
+// ("controlify_modded:<Tastenname>"), ohne Standardbelegung und auch fürs Auswahlrad.
+export function addModdedBindings(controller, bindings) {
+  for (const b of bindings) {
+    // "Andere": ohne Text in einer Mod, meist Reste entfernter Mods in options.txt
+    if (b.group === 'Minecraft' || b.group === 'Andere' || COVERED_KEYS.has(b.id)) continue;
+    const id = `controlify_modded:${String(b.id).toLowerCase().replace(/[^a-z0-9/._-]/g, '_').trim()}`;
+    const known = controller.actions.find(a => a.id === id);
+    const action = { id, mod: b.group, group: b.group, name: b.name, hint: 'Löst die Tastatur-Taste dieser Mod aus.', input: known?.input || EMPTY, changed: Boolean(known?.changed) };
+    if (known) Object.assign(known, action);
+    else controller.actions.push(action);
+    if (!controller.radial.candidates.includes(id)) controller.radial.candidates.push(id);
+    controller.radial.names[id] = b.name;
+    controller.radial.mods[id] = b.group;
+  }
+  return controller;
 }
 
 // Setzt Belegungen in allen Profilen des Spielordners

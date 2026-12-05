@@ -889,8 +889,18 @@ ipcMain.handle('set-zoom-factor', (event, factor) => {
   if (mainWindow && value >= 0.5 && value <= 3) mainWindow.webContents.setZoomFactor(value);
 });
 
+let maximizedBeforeFullscreen = false;
 ipcMain.handle('set-fullscreen', (event, enabled) => {
-  if (mainWindow) mainWindow.setFullScreen(!!enabled);
+  if (!mainWindow || mainWindow.isFullScreen() === !!enabled) return;
+  if (enabled) {
+    // Aus dem maximierten Zustand heraus bliebe unter Windows die Taskleiste über dem rahmenlosen Fenster
+    maximizedBeforeFullscreen = mainWindow.isMaximized();
+    if (maximizedBeforeFullscreen) mainWindow.unmaximize();
+    mainWindow.setFullScreen(true);
+  } else {
+    mainWindow.setFullScreen(false);
+    if (maximizedBeforeFullscreen) mainWindow.maximize();
+  }
 });
 
 // TV-Modus: virtuelle Maus. Echte Eingabe-Ereignisse, damit Hover, Klicken und Ziehen (Slider) wie bei einer Maus funktionieren
@@ -1813,7 +1823,7 @@ handleAdmin('controls-presets-get', () => ({ success: true, controls: readJsonFi
 
 handleAdmin('controls-presets-set', (event, { area, changes } = {}) => {
   try {
-    if (!['keys', 'controller'].includes(area)) throw new Error('Unbekannter Bereich.');
+    if (!['keys', 'controller', 'radial'].includes(area)) throw new Error('Unbekannter Bereich.');
     const draft = readJsonFile(modpackDraftPath());
     if (!draft) throw new Error('Es gibt noch keinen Entwurf.');
     const controls = { ...(draft.controls || {}) };
@@ -1850,7 +1860,7 @@ handleAdmin('controls-presets-upload', async () => {
     const put = await githubRequest(endpoint, { method: 'PUT', body: { message: 'server: Steuerung', content: Buffer.from(JSON.stringify(manifest, null, 2) + '\n', 'utf8').toString('base64'), branch: config.branch, sha: current.data.sha } });
     if (!put.ok) throw new Error(describeGithubError(put, config));
     try { writeJsonFile(manifestCachePath(), manifest); } catch (_e) { /* Cache ist nur eine Zugabe */ }
-    return { success: true, count: Object.keys(controls.keys || {}).length + Object.keys(controls.controller || {}).length };
+    return { success: true, count: ['keys', 'controller', 'radial'].reduce((n, area) => n + Object.keys(controls[area] || {}).length, 0) };
   } catch (err) {
     return { success: false, error: err.message };
   }

@@ -4,6 +4,7 @@
 //   optionsVersion: "4440",                       // "version:" aus der options.txt des Admins
 //   keys:       { "<aktion>": { value, force } }, // Tastatur/Maus (options.txt)
 //   controller: { "<aktion>": { value, force } }  // Controlify
+//   radial:     { menu: { value, force } }         // Auswahlrad, value: Aktionsliste als JSON-Text
 // }
 // force: bei jedem Start setzen. Sonst nur einmal; danach gehört die Taste dem Spieler.
 // Was schon gesetzt wurde, merkt sich .dp-controls.json im Spielordner. Fehlt die Zieldatei noch
@@ -12,12 +13,13 @@
 import fs from 'fs';
 import path from 'path';
 import { readBindings, writeBindings } from './keybinds.js';
-import { writeControllerBindings, profileFiles } from './controllerBinds.js';
+import { writeControllerBindings, writeRadialActions, profileFiles } from './controllerBinds.js';
 
 export function applyControlPresets(controls, dir) {
   const keys = Object.entries(controls?.keys || {});
   const pad = Object.entries(controls?.controller || {});
-  if (!keys.length && !pad.length) return { applied: 0 };
+  const radial = controls?.radial?.menu;
+  if (!keys.length && !pad.length && !radial) return { applied: 0 };
   const stateFile = path.join(dir, '.dp-controls.json');
   let done = {};
   try { done = JSON.parse(fs.readFileSync(stateFile, 'utf8')); } catch { /* erster Start */ }
@@ -50,6 +52,14 @@ export function applyControlPresets(controls, dir) {
   if (padDue.length && profileFiles(dir).length) {
     writeControllerBindings(dir, Object.fromEntries(padDue.map(([id, p]) => [id, p.value])));
     mark('c:', padDue);
+  }
+
+  // Auswahlrad, wie die Belegungen erst, wenn Controlify sein Profil angelegt hat
+  if (radial && due(['menu', radial], 'r:') && profileFiles(dir).length) {
+    try {
+      writeRadialActions(dir, JSON.parse(radial.value));
+      mark('r:', [['menu', radial]]);
+    } catch (err) { console.warn('[Controls] Auswahlrad:', err.message); }
   }
 
   if (applied) fs.writeFileSync(stateFile, JSON.stringify(done, null, 2));
