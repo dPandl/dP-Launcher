@@ -1,5 +1,15 @@
 export const releaseNotes = [
   {
+    version: '0.3.3',
+    date: '09.12.2026',
+    title: 'Mod-Prüfung erkennt mitgelieferte Platzhalter',
+    whatsNew: [],
+    bugFixes: [
+      'Mods mit eingebettetem Platzhalter (z. B. Voxy mit „Sodium 0.9.4“) werden nicht mehr auf eine unpassende Sodium-Version installiert, die Reparatur setzt sie auf eine passende Version zurück'
+    ],
+    adjustments: []
+  },
+  {
     version: '0.3.2',
     date: '09.12.2026',
     title: 'Mod-Updates verständlich, gesammelt und rückgängig',
