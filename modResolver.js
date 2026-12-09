@@ -228,11 +228,18 @@ function providersOf(id, env) {
   for (const entry of env) {
     for (const mod of entry.bundle) {
       if (mod.id === id || mod.provides.includes(id)) {
-        providers.push({ version: mod.version, owner: entry });
+        providers.push({ version: mod.version, owner: entry, nested: mod !== entry.bundle[0] });
       }
     }
   }
-  return providers;
+  return preferTopLevel(providers);
+}
+
+// Fabric ersetzt eingebettete Mods (Jar-in-Jar) durch eine richtig installierte Mod mit derselben ID.
+// Voxy bringt z. B. einen Platzhalter „sodiumprovider“ (gibt sich als Sodium 0.9.4 aus) mit,
+// der nicht zählt, sobald das echte Sodium installiert ist.
+function preferTopLevel(providers) {
+  return providers.some(p => !p.nested) ? providers.filter(p => !p.nested) : providers;
 }
 
 function findBreakConflict(entry, env) {
@@ -284,9 +291,9 @@ export function findConflictPairs(entries) {
     pairs.push({ owner, target, message });
   };
 
-  const providersOfId = (id) => entries.flatMap(entry => entry.mods
+  const providersOfId = (id) => preferTopLevel(entries.flatMap(entry => entry.mods
     .filter(mod => mod.id === id || mod.provides.includes(id))
-    .map(mod => ({ mod, file: entry.file })));
+    .map(mod => ({ mod, file: entry.file, nested: mod !== entry.mods[0] }))));
 
   for (const entry of entries) {
     for (const mod of entry.mods) {
