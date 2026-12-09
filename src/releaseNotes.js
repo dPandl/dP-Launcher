@@ -1,5 +1,26 @@
 export const releaseNotes = [
   {
+    version: '0.3.2',
+    date: '09.12.2026',
+    title: 'Mod-Updates verständlich, gesammelt und rückgängig',
+    whatsNew: [
+      'Server-Admin: Updates werden gleich geprüft. Rot heißt, das Update geht gerade nicht, ein Klick zeigt warum',
+      'Server-Admin: Blockiert eine andere Mod ein Update, bietet der Launcher an, sie mitzuaktualisieren, und prüft vorher alles zusammen',
+      'Server-Admin, Mods & Addons und Handy: „Alle aktualisieren“ und „Letzte Updates zurücksetzen“',
+      'Handy: Installierte Dateien zeigen verfügbare Updates und lassen sich direkt aktualisieren'
+    ],
+    bugFixes: [
+      'Universal-Mods für Fabric und NeoForge (z. B. Zoomify) verlangen keine Abhängigkeiten des anderen Loaders mehr',
+      'Quilt findet auch Fabric-Versionen, NeoForge scheitert nicht mehr an Angaben aus Fabric-Dateien',
+      '„Nur Updates“ und die Scrollposition bleiben nach dem Zurückkommen von einer Mod-Seite erhalten',
+      'Lange Listen in Dialogen sind scrollbar, Titel und Knöpfe bleiben sichtbar'
+    ],
+    adjustments: [
+      'Geht ein Update nicht, steht in einem Dialog Schritt für Schritt, welche Mod blockiert und warum',
+      'Versionsnummern werden kürzer angezeigt, ohne Minecraft- und Loader-Zusätze'
+    ]
+  },
+  {
     version: '0.3.1',
     date: '05.12.2026',
     title: 'TV-Modus mit Controller verbessert, Auswahlrad als Vorgabe',
