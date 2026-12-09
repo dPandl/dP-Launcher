@@ -11,6 +11,27 @@ const MAX_NESTED_DEPTH = 4;
 // Spielversion und Loader sind schon durch die Modrinth-Filter und den Launcher festgelegt
 const IGNORED_DEPENDENCY_IDS = new Set(['minecraft', 'java', 'fabricloader', 'fabric-loader', 'quilt_loader']);
 
+/** Ob ein Modrinth-Projekt auf dem Loader laufen kann; Quilt lädt auch Fabric-Mods. Ohne Angaben: ja. */
+export function projectSupportsLoader(project, loader) {
+  const loaders = project?.loaders;
+  if (!loader || !Array.isArray(loaders) || loaders.length === 0) return true;
+  const wanted = String(loader).toLowerCase();
+  const accepted = wanted === 'quilt' ? ['quilt', 'fabric'] : [wanted];
+  return loaders.some(l => accepted.includes(String(l).toLowerCase()));
+}
+
+// Loader, deren Versionen Modrinth für eine Instanz liefern soll; Quilt lädt auch Fabric-Mods
+function loadersFor(loader) {
+  return String(loader).toLowerCase() === 'quilt' ? ['quilt', 'fabric'] : [loader];
+}
+
+// fabric.mod.json gilt nur auf Fabric und Quilt. Auf NeoForge/Forge würden ihre Angaben
+// (z. B. in Universal-JARs) Abhängigkeiten verlangen, die es dort gar nicht gibt.
+function withLoaderMetadata(io, loader) {
+  if (['fabric', 'quilt'].includes(String(loader).toLowerCase())) return io;
+  return { ...io, inspect: async () => [] };
+}
+
 // ─── Versionen und Fabric-Versionsangaben ───────────────────────────────────
 function parseVersion(text) {
   const clean = String(text).trim().replace(/^v(?=\d)/, '').split('+')[0];
@@ -178,7 +199,7 @@ export function createModrinthIo({ userAgent, readInspectCache, writeInspectCach
     getVersions: async (ref, { gameVersion, loader }) => {
       const params = new URLSearchParams({
         game_versions: JSON.stringify([gameVersion]),
-        loaders: JSON.stringify([loader])
+        loaders: JSON.stringify(loadersFor(loader))
       });
       return (await getJson(`/project/${encodeURIComponent(ref)}/version?${params}`)) || [];
     },
@@ -221,7 +242,7 @@ function findBreakConflict(entry, env) {
         for (const [id, predicate] of Object.entries(mod.breaks)) {
           for (const target of to.bundle) {
             if ((target.id === id || target.provides.includes(id)) && versionSatisfies(target.version, predicate) === true) {
-              return `${from.name} verträgt sich nicht mit ${to.name} ${target.version}`;
+              return { reason: `${from.name} verträgt sich nicht mit ${to.name} ${target.version}`, other: from === entry ? to : from };
             }
           }
         }
@@ -241,7 +262,7 @@ function findDependentConflict(entry, env) {
         if (candidates.length === 0) continue;
         const providers = providersOf(id, [...env, entry]);
         if (providers.some(provider => versionSatisfies(provider.version, predicate) !== false)) continue;
-        return `${other.name} braucht ${candidates[0].name} ${formatPredicate(predicate)}, diese Version ist ${candidates[0].version}`;
+        return { reason: `${other.name} braucht ${candidates[0].name} ${formatPredicate(predicate)}, diese Version ist ${candidates[0].version}`, other };
       }
     }
   }
@@ -311,6 +332,7 @@ function deriveSide(clientSide, serverSide) {
  * @returns {{ mods: Object[], changes: string[], unresolved: string[] }}
  */
 export async function repairModConflicts({ mods, gameVersion, loader }, io, { onProgress } = {}) {
+  io = withLoaderMetadata(io, loader);
   let current = [...mods];
   const changes = [];
   const tried = new Set();
@@ -391,7 +413,67 @@ export async function repairModConflicts({ mods, gameVersion, loader }, io, { on
  * @param {Object[]} options.existing - Unveränderliche Mods (Modliste des Servers und andere Spieler-Mods)
  * @returns {{ ok: boolean, selected?: Object[], chosen?: Object, skipped: Object[], warnings: string[], reason?: string }}
  */
-export async function resolveModInstall({ projectRef, versionId = null, existing, gameVersion, loader }, io) {
+export async function resolveModInstall(options, io) {
+  const first = await resolveOnce(options, withLoaderMetadata(io, options.loader), []);
+  // Nur sinnvoll, wenn eine vorhandene Mod die neueste Version verhindert hat
+  if (!options.findUpgrades || first.blockers.length === 0 || (first.ok && first.skipped.length === 0)) return withoutBlockers(first);
+  const { plan, steps } = await findUpgradePlan(options, withLoaderMetadata(io, options.loader), first);
+  // Ohne Vorschlag: die Kette, woran es scheitert (A blockiert, A lässt sich wegen B nicht heben, ...)
+  return { ...withoutBlockers(first), ...(plan ? { upgradePlan: plan } : { blockChain: steps }) };
+}
+
+function withoutBlockers({ blockers, ...rest }) { return rest; }
+
+/**
+ * Sucht, welche vorhandenen Mods mitaktualisiert werden müssten, damit eine neuere Version passt.
+ * Mods, die dadurch wiederum in Konflikt geraten, kommen Runde für Runde dazu. Ändert nichts,
+ * liefert nur den fertig geprüften Vorschlag (oder null).
+ */
+async function findUpgradePlan(options, io, first) {
+  const MAX_ROUNDS = 6;
+  const existing = options.existing || [];
+  const freed = new Set();
+  const modOf = (id) => { const m = existing.find(x => x.projectId === id); return { name: m?.name || m?.slug || id, version: m?.versionNumber || '' }; };
+  const reasonOf = (result) => (result.ok ? result.skipped?.[0]?.reason : result.reason) || null;
+  // Je Runde: welche Mods mitaktualisiert wurden und woran es dann noch scheitert
+  const steps = [{ upgrading: [], blockedBy: first.blockers.map(modOf), reason: reasonOf(first) }];
+  let last = first;
+  let best = null;
+  for (let round = 0; round < MAX_ROUNDS; round++) {
+    const fresh = last.blockers.filter(id => !freed.has(id));
+    if (fresh.length === 0) break;
+    fresh.forEach(id => freed.add(id));
+    last = await resolveOnce({ ...options, existing: existing.filter(m => !freed.has(m.projectId)) }, io, [...freed]);
+    steps.push({
+      // to: die neueste Version, die für die Mod probiert wurde
+      upgrading: fresh.map(id => ({ ...modOf(id), to: last.attempted?.[id] || null })),
+      blockedBy: last.blockers.filter(id => !freed.has(id)).map(modOf),
+      reason: last.ok && last.skipped.length === 0 ? null : reasonOf(last)
+    });
+    if (!last.ok) continue;
+    // Besser als ohne Mitaktualisieren: weniger neuere Versionen übersprungen
+    if (!first.ok || last.skipped.length < first.skipped.length) best = last;
+    if (last.skipped.length === 0) break;
+  }
+  if (!best) return { plan: null, steps };
+  const upgrades = existing
+    .filter(m => freed.has(m.projectId))
+    .map(old => {
+      const next = best.selected.find(m => m.projectId === old.projectId);
+      return next && next.versionId !== old.versionId
+        ? { projectId: old.projectId, name: old.name || old.slug, fromVersion: old.versionNumber, toVersion: next.versionNumber }
+        : null;
+    })
+    .filter(Boolean);
+  if (upgrades.length === 0) return { plan: null, steps };
+  return { plan: { ...withoutBlockers(best), upgrades, freedProjectIds: [...freed] }, steps };
+}
+
+async function resolveOnce({ projectRef, versionId = null, existing, gameVersion, loader }, io, upgradeRefs) {
+  // Vorhandene (feste) Mods, an denen eine Version gescheitert ist: Kandidaten fürs Mitaktualisieren
+  const blockers = new Set();
+  const attempted = {};
+  const block = (other) => { if (other?.fixed && other.projectId) blockers.add(other.projectId); };
   const warnings = [];
   const env = [];
 
@@ -437,19 +519,21 @@ export async function resolveModInstall({ projectRef, versionId = null, existing
     for (const dep of version.dependencies || []) {
       const other = dep.project_id && env.find(e => e.projectId === dep.project_id);
       if (dep.dependency_type === 'incompatible' && other) {
+        block(other);
         return { ok: false, reason: `Laut Modrinth nicht kompatibel mit ${other.name}` };
       }
       // Die Angabe in der Datei ist genauer als Modrinths exakte Versionsbindung
       if (dep.dependency_type === 'required' && dep.version_id && other && other.versionId !== dep.version_id && !declaredByFile(other)) {
+        block(other);
         return { ok: false, reason: `Braucht eine andere Version von ${other.name}, vorgegeben ist ${other.versionNumber}` };
       }
     }
 
-    const conflict = findBreakConflict(entry, env);
-    if (conflict) return { ok: false, reason: conflict };
-
-    const dependentConflict = findDependentConflict(entry, env);
-    if (dependentConflict) return { ok: false, reason: dependentConflict };
+    const conflict = findBreakConflict(entry, env) || findDependentConflict(entry, env);
+    if (conflict) {
+      block(conflict.other);
+      return { ok: false, reason: conflict.reason };
+    }
 
     env.push(entry);
 
@@ -461,6 +545,10 @@ export async function resolveModInstall({ projectRef, versionId = null, existing
         if (dep.file_name) return { ok: false, reason: `Braucht ${dep.file_name}, das nicht auf Modrinth liegt` };
         continue;
       }
+      // Universal-JARs (z. B. Fabric + NeoForge) listen bei Modrinth die Abhängigkeiten aller Loader.
+      // Unterstützt das Projekt den Loader der Instanz gar nicht, gehört es zu einem anderen Loader.
+      const depProject = await io.getProject(projectId);
+      if (depProject && !projectSupportsLoader(depProject, loader)) continue;
       const result = await tryProject(projectId, { autoDependency: true, pinVersionId: dep.version_id });
       if (!result.ok) return { ok: false, reason: result.reason };
       mod.dependencies.push(result.projectId);
@@ -487,6 +575,7 @@ export async function resolveModInstall({ projectRef, versionId = null, existing
           continue;
         }
         const provider = providers[0];
+        block(provider.owner);
         return {
           ok: false,
           reason: `Braucht ${provider.owner.name} ${formatPredicate(predicate)}, ${provider.owner.fixed ? 'vorgegeben' : 'gewählt'} ist ${provider.version}`
@@ -520,6 +609,7 @@ export async function resolveModInstall({ projectRef, versionId = null, existing
       return { ok: false, reason: `${project.title} hat keine Version für ${gameVersion} (${loader})` };
     }
 
+    if (!attempted[project.id]) attempted[project.id] = candidates[0].version_number;
     let firstReason = null;
     for (const version of candidates) {
       const mark = env.length;
@@ -536,10 +626,16 @@ export async function resolveModInstall({ projectRef, versionId = null, existing
   }
 
   const root = await tryProject(projectRef, { autoDependency: false, pinVersionId: versionId, collectSkipped: true });
-  if (!root.ok) return { ok: false, reason: root.reason, skipped: rootSkipped, warnings };
+  if (!root.ok) return { ok: false, reason: root.reason, skipped: rootSkipped, warnings, blockers: [...blockers], attempted };
 
   if (!root.entry) {
-    return { ok: false, alreadyPresent: true, reason: 'Diese Mod ist bereits installiert oder Teil des Modpacks.', skipped: [], warnings };
+    return { ok: false, alreadyPresent: true, reason: 'Diese Mod ist bereits installiert oder Teil des Modpacks.', skipped: [], warnings, blockers: [] };
+  }
+
+  // Freigegebene Mods neu auflösen (neueste passende Version)
+  for (const ref of upgradeRefs) {
+    const upgraded = await tryProject(ref, { autoDependency: false });
+    if (!upgraded.ok) return { ok: false, reason: upgraded.reason, skipped: rootSkipped, warnings, blockers: [...blockers], attempted };
   }
 
   return {
@@ -548,6 +644,8 @@ export async function resolveModInstall({ projectRef, versionId = null, existing
     chosen: root.entry.mod,
     project: root.project,
     skipped: rootSkipped,
-    warnings
+    warnings,
+    blockers: [...blockers],
+    attempted
   };
 }

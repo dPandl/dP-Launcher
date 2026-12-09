@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { FolderOpen, Trash2, ToggleLeft, ToggleRight, RefreshCw, Package, Sparkles, Palette, ShoppingBag, FolderArchive, Search, ArrowUpDown, Sliders, Box, Layers, Globe, ArrowUpCircle, Lock } from 'lucide-react';
-import { appConfirm, appAlert } from '../utils/appDialog';
+import { FolderOpen, Trash2, ToggleLeft, ToggleRight, RefreshCw, Package, Sparkles, Palette, ShoppingBag, FolderArchive, Search, ArrowUpDown, Sliders, Box, Layers, Globe, ArrowUpCircle, Lock, RotateCcw } from 'lucide-react';
+import { appConfirm, appAlert, showDialog } from '../utils/appDialog';
+import { shortVersion } from '../utils/version.js';
 import ModrinthStoreView from './ModrinthStoreView';
 import LocalConfigEditor from './LocalConfigEditor';
 import LocalFileExplorer from './LocalFileExplorer';
@@ -87,6 +88,8 @@ export default function ModsManagerView({ manifest, settings, initialInstanceId 
   const [loading, setLoading] = useState(false);
   const [updates, setUpdates] = useState({}); // filename -> { currentVersion, latestVersion, latestVersionId }
   const [updatingFile, setUpdatingFile] = useState(null);
+  // Ob die Update-Suche für die aktuelle Liste fertig ist; erst dann darf "Nur Updates" mangels Updates ausgehen
+  const [updatesChecked, setUpdatesChecked] = useState(false);
   const [onlyUpdates, setOnlyUpdates] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState(getStoredSort); // 'name-asc' | 'name-desc' | 'date-desc' | 'date-asc'
@@ -120,12 +123,17 @@ export default function ModsManagerView({ manifest, settings, initialInstanceId 
   }, [category, mainTab, targetReady, targetKey]);
 
   // Nach Updates suchen, sobald die Liste da ist (Datei-Hash bei Modrinth nachschlagen)
+  // Andere Kategorie oder anderes Ziel: alte Update-Infos gelten nicht mehr
+  useEffect(() => { setUpdates({}); }, [category, targetKey]);
+
+  // Bis das neue Ergebnis da ist, bleiben die alten Infos stehen, sonst geht "Nur Updates"
+  // nach jedem Neuladen (Update, Zurück aus der Detailseite) aus.
   useEffect(() => {
-    setUpdates({});
+    setUpdatesChecked(false);
     if (mainTab !== 'installed' || category === 'configs' || category === 'controls' || category === 'files' || items.length === 0 || !window.electronAPI?.checkItemUpdates) return undefined;
     let cancelled = false;
     window.electronAPI.checkItemUpdates({ category, gameVersion: storeManifest?.gameVersion || '', loader: storeManifest?.loader || '' })
-      .then(res => { if (!cancelled && res?.success) setUpdates(res.updates || {}); })
+      .then(res => { if (!cancelled && res?.success) { setUpdates(res.updates || {}); setUpdatesChecked(true); } })
       .catch(() => {});
     return () => { cancelled = true; };
   }, [items, category, mainTab]);
@@ -139,16 +147,78 @@ export default function ModsManagerView({ manifest, settings, initialInstanceId 
     }
   };
 
+  // Zuletzt eingespielte Updates (alte Dateien sind gesichert und lassen sich zurückholen)
+  const [lastUpdates, setLastUpdates] = useState([]);
+  const refreshLastUpdates = async () => {
+    const res = await window.electronAPI?.getLastUpdates?.().catch(() => null);
+    setLastUpdates(res?.success ? res.entries : []);
+  };
+  useEffect(() => { if (targetReady) refreshLastUpdates(); }, [targetReady, targetKey]);
+
+  const itemName = (filename) => items.find(item => item.filename === filename)?.name || filename;
+
   const handleUpdate = async (filename) => {
     const info = updates[filename];
     if (!info || !window.electronAPI?.applyItemUpdate) return;
     setUpdatingFile(filename);
     try {
-      const res = await window.electronAPI.applyItemUpdate({ category, filename, versionId: info.latestVersionId });
+      const res = await window.electronAPI.applyItemUpdate({ category, filename, versionId: info.latestVersionId, name: itemName(filename), fromVersion: info.currentVersion });
       if (res?.success) loadItems(category);
       else appAlert(res?.error || 'Das Update ist fehlgeschlagen.', { warning: true });
     } finally {
       setUpdatingFile(null);
+      refreshLastUpdates();
+    }
+  };
+
+  // Alle gefundenen Updates der Kategorie nacheinander; beginnt eine neue Rückgängig-Liste
+  const handleUpdateAll = async () => {
+    const files = Object.keys(updates).filter(filename => items.some(item => item.filename === filename));
+    if (files.length === 0 || !window.electronAPI?.applyItemUpdate) return;
+    const sure = await showDialog({
+      title: `${files.length} ${files.length === 1 ? 'Update' : 'Updates'} einspielen?`,
+      message: 'Die alten Dateien werden gesichert. Läuft danach etwas nicht, kannst du mit „Letzte Updates zurücksetzen" alles wiederherstellen.',
+      items: files.map(filename => ({ title: itemName(filename), text: `${shortVersion(updates[filename].currentVersion) || '?'} → ${shortVersion(updates[filename].latestVersion)}` })),
+      confirmLabel: 'Alle aktualisieren',
+      cancelLabel: 'Abbrechen',
+      icon: 'question'
+    });
+    if (sure !== true) return;
+    const failed = [];
+    let first = true;
+    for (const filename of files) {
+      setUpdatingFile(filename);
+      try {
+        const info = updates[filename];
+        const res = await window.electronAPI.applyItemUpdate({ category, filename, versionId: info.latestVersionId, batch: first ? 'new' : 'append', name: itemName(filename), fromVersion: info.currentVersion });
+        if (res?.success) first = false;
+        else failed.push({ title: itemName(filename), text: res?.error || 'fehlgeschlagen' });
+      } catch (err) {
+        failed.push({ title: itemName(filename), text: err.message });
+      }
+    }
+    setUpdatingFile(null);
+    loadItems(category);
+    refreshLastUpdates();
+    if (failed.length) appAlert(`${files.length - failed.length} von ${files.length} Updates eingespielt.`, { title: 'Nicht alles hat geklappt', warning: true, items: failed });
+  };
+
+  const handleRevertUpdates = async () => {
+    if (lastUpdates.length === 0) return;
+    const sure = await showDialog({
+      title: 'Letzte Updates zurücksetzen?',
+      message: 'Diese Dateien kommen wieder in der Version zurück, die vor dem Update installiert war:',
+      items: lastUpdates.map(entry => ({ title: entry.name, text: `${shortVersion(entry.toVersion) || 'neu'} → zurück auf ${shortVersion(entry.fromVersion) || 'vorherige Version'}` })),
+      confirmLabel: 'Zurücksetzen',
+      cancelLabel: 'Abbrechen',
+      icon: 'question'
+    });
+    if (sure !== true) return;
+    const res = await window.electronAPI.revertLastUpdates();
+    loadItems(category);
+    refreshLastUpdates();
+    if (!res?.success) {
+      appAlert(`${res?.restored?.length || 0} Dateien zurückgesetzt.`, { title: 'Nicht alles ließ sich zurücksetzen', warning: true, items: (res?.failed || []).map(text => ({ title: 'Fehler', text })) });
     }
   };
 
@@ -179,11 +249,15 @@ export default function ModsManagerView({ manifest, settings, initialInstanceId 
   // Klick auf eine installierte Datei: über den Datei-Hash das Modrinth-Projekt finden und die Detailseite öffnen
   const [openingFile, setOpeningFile] = useState(null);
   const [openRequest, setOpenRequest] = useState(null);
+  // Scrollposition der Liste, um nach "Zurück" aus der Detailseite wieder an derselben Stelle zu sein
+  const savedScrollRef = useRef(null);
+  const listRef = useRef(null);
 
   const handleOpenDetail = async (item) => {
     if (!window.electronAPI?.resolveInstalledProject || openingFile || item.isDirectory) return;
     setOpeningFile(item.filename);
     try {
+      savedScrollRef.current = listRef.current?.scrollTop || 0;
       const res = await window.electronAPI.resolveInstalledProject(category, item.filename);
       if (res?.success && res.projectId) {
         setOpenRequest({ ref: res.projectId, ts: Date.now() });
@@ -198,6 +272,7 @@ export default function ModsManagerView({ manifest, settings, initialInstanceId 
 
   const handleSelectCategory = (id) => {
     setCategory(id);
+    savedScrollRef.current = null;
     setStatusFilter('all');
     setSearchQuery('');
   };
@@ -248,11 +323,22 @@ export default function ModsManagerView({ manifest, settings, initialInstanceId 
   }, [items, searchQuery, sortBy, statusFilter, category, onlyUpdates, updates, requiredFiles]);
 
   // Bei Kategorie- oder Filterwechsel wieder oben anfangen
-  const listRef = useRef(null);
-  useEffect(() => { listRef.current?.scrollTo?.({ top: 0 }); }, [category, searchQuery, sortBy, statusFilter, onlyUpdates, targetKey]);
+  useEffect(() => {
+    if (savedScrollRef.current === null) listRef.current?.scrollTo?.({ top: 0 });
+  }, [category, searchQuery, sortBy, statusFilter, onlyUpdates, targetKey]);
+
+  // Nach der Rückkehr aus der Detailseite: alte Position wiederherstellen, sobald die Liste wieder gefüllt ist
+  useEffect(() => {
+    const list = listRef.current;
+    if (mainTab !== 'installed' || savedScrollRef.current === null || loading || filteredAndSortedItems.length === 0 || !list) return;
+    const target = savedScrollRef.current;
+    list.scrollTop = target;
+    // Erst loslassen, wenn die Liste lang genug war (Update-Infos können noch nachkommen)
+    if (list.scrollTop >= target - 1) savedScrollRef.current = null;
+  }, [mainTab, loading, filteredAndSortedItems]);
 
   const updateCount = Object.keys(updates).length;
-  useEffect(() => { if (updateCount === 0) setOnlyUpdates(false); }, [updateCount]);
+  useEffect(() => { if (updatesChecked && updateCount === 0) setOnlyUpdates(false); }, [updatesChecked, updateCount]);
 
   const statusFilters = [
     { id: 'all', label: `Alle (${items.length})`, color: 'var(--color-primary-text)' },
@@ -438,6 +524,32 @@ export default function ModsManagerView({ manifest, settings, initialInstanceId 
                     Nur Updates ({updateCount})
                   </button>
                 )}
+                {updateCount > 0 && (
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={handleUpdateAll}
+                    disabled={Boolean(updatingFile)}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', height: '34px', padding: '0 12px', fontSize: '12.5px', color: '#f59e0b' }}
+                    title="Alle gefundenen Updates einspielen"
+                  >
+                    {updatingFile ? <RefreshCw size={14} className="spin" /> : <ArrowUpCircle size={14} />}
+                    Alle aktualisieren
+                  </button>
+                )}
+                {lastUpdates.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={handleRevertUpdates}
+                    disabled={Boolean(updatingFile)}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', height: '34px', padding: '0 12px', fontSize: '12.5px' }}
+                    title="Die zuletzt aktualisierten Dateien auf ihren vorherigen Stand zurücksetzen"
+                  >
+                    <RotateCcw size={14} />
+                    Letzte Updates zurücksetzen ({lastUpdates.length})
+                  </button>
+                )}
 
                 {category === 'mods' && disabledCount > 0 && (
                   <div style={{ display: 'flex', gap: '4px', background: 'var(--bg-well)', padding: '2px', borderRadius: '10px', border: '1px solid var(--border-card)' }}>
@@ -589,7 +701,7 @@ export default function ModsManagerView({ manifest, settings, initialInstanceId 
                               title={`Neue Version verfügbar: ${updates[item.filename].currentVersion || 'installiert'} → ${updates[item.filename].latestVersion}`}
                             >
                               <ArrowUpCircle size={11} />
-                              Update {updates[item.filename].latestVersion}
+                              Update {shortVersion(updates[item.filename].latestVersion)}
                             </span>
                           )}
                         </div>

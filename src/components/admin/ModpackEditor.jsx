@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { Trash2, RefreshCw, ArrowUpCircle, RotateCcw, AlertCircle, ToggleLeft, ToggleRight, Search, ArrowUpDown, Copy, Check, Sparkles, Layers, Box, Star, Sliders, FilePlus, Lock, LockOpen } from 'lucide-react';
 import {
   removeModFromDraft,
@@ -13,12 +13,14 @@ import {
   toggleShaderpackActive,
   setDefaultShaderpack,
   findDraftUpdates,
+  checkModUpdate,
+  shortVersion,
   updatePackInDraft
 } from '../../services/modpackService';
 import { ModrinthService } from '../../services/modrinthService';
 import { ProjectIcon } from '../modrinth/modrinthUi';
 import Dropdown from '../common/Dropdown';
-import { appAlert } from '../../utils/appDialog';
+import { appAlert, appConfirm, showDialog } from '../../utils/appDialog';
 import LocalConfigEditor from '../LocalConfigEditor';
 import ControlsView from '../ControlsView';
 import { Keyboard } from 'lucide-react';
@@ -72,7 +74,22 @@ function formatBytes(bytes) {
   return `${kb.toFixed(0)} KB`;
 }
 
-export default function ModpackEditor({ draft, published, warnings, onDraftChange, onWarnings, onResetDraft, onOpenProject }) {
+export default function ModpackEditor({ draft, published, warnings, onDraftChange, onWarnings, onResetDraft, onOpenProject, active = true }) {
+  // Bleibt beim Öffnen einer Detailseite eingehängt (nur ausgeblendet). Ausgeblendete Listen
+  // verlieren im Browser ihre Scrollposition, deshalb wird sie hier gemerkt und zurückgesetzt.
+  const rootRef = useRef(null);
+  const savedScroll = useRef({});
+  // Beim Ausblenden ist die Position schon weg, darum laufend beim Scrollen merken
+  const handleListScroll = (event) => {
+    if (active && event.target.classList?.contains('me-list')) savedScroll.current[event.target.dataset.list] = event.target.scrollTop;
+  };
+  useLayoutEffect(() => {
+    if (!active) return;
+    rootRef.current?.querySelectorAll('.me-list').forEach(list => {
+      const top = savedScroll.current[list.dataset.list];
+      if (top) list.scrollTop = top;
+    });
+  }, [active]);
   const [activeTab, setActiveTab] = useState('mods'); // 'mods' | 'resourcepacks' | 'shaderpacks' | 'configs'
   useConfigFocus(() => setActiveTab('configs'), (focus) => focus.target === 'test');
   const [busyKey, setBusyKey] = useState(null);
@@ -177,6 +194,41 @@ export default function ModpackEditor({ draft, published, warnings, onDraftChang
     return () => { cancelled = true; };
   }, [updateSignature]);
 
+  // Prüft jedes gefundene Mod-Update gleich mit: geht es direkt, nur mit anderen Mods oder gerade gar nicht?
+  // Nacheinander, damit Modrinth nicht mit vielen Anfragen auf einmal belastet wird.
+  const [updateChecks, setUpdateChecks] = useState({}); // slug -> { status, report, upgrades }
+  useEffect(() => {
+    setUpdateChecks({});
+    const slugs = Object.keys(availableUpdates).filter(key => key.startsWith('mods:')).map(key => key.slice(5));
+    if (slugs.length === 0 || !draft) return undefined;
+    let cancelled = false;
+    (async () => {
+      for (const slug of slugs) {
+        if (cancelled) return;
+        try {
+          const check = await checkModUpdate(draft, slug, availableUpdates[`mods:${slug}`]?.versionId);
+          if (!cancelled) setUpdateChecks(prev => ({ ...prev, [slug]: check }));
+        } catch {
+          // Ohne Ergebnis bleibt das Update normal markiert
+        }
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [availableUpdates]);
+
+  const updateLook = (mod) => {
+    const info = availableUpdates[`mods:${mod.slug}`];
+    if (!info) return null;
+    const check = updateChecks[mod.slug];
+    if (check?.status === 'blocked') {
+      return { color: '#ef4444', label: `Update ${shortVersion(info.versionNumber)} blockiert`, title: `${info.versionNumber} geht gerade nicht: ${check.summary || 'passt nicht zu den anderen Mods'} Klicken für Details.` };
+    }
+    if (check?.status === 'needsOthers') {
+      return { color: '#f59e0b', label: `Update ${shortVersion(info.versionNumber)} +${check.upgrades.length}`, title: `Geht nur zusammen mit: ${check.upgrades.map(u => u.name).join(', ')}` };
+    }
+    return { color: '#f59e0b', label: `Update ${shortVersion(info.versionNumber)}`, title: `Neue Version verfügbar: ${mod.versionNumber} → ${info.versionNumber}${check ? '' : ' (wird geprüft)'}` };
+  };
+
   const runChange = async (key, change) => {
     setBusyKey(key);
     try {
@@ -211,13 +263,144 @@ export default function ModpackEditor({ draft, published, warnings, onDraftChang
     return toggleModInDraft(draft, mod.slug);
   });
 
+  // ─── Letzte Updates merken und zurücksetzen ───
+  // Gemerkt wird je Mod der Eintrag vor dem ersten Update (bzw. null, wenn er neu dazukam).
+  const LAST_UPDATES_KEY = 'modpack-last-updates';
+  const [lastUpdates, setLastUpdates] = useState(() => {
+    try { return JSON.parse(localStorage.getItem(LAST_UPDATES_KEY)) || []; } catch { return []; }
+  });
+  const keyOf = (m) => m.projectId || m.slug;
+  const rememberUpdates = (before, after, { fresh = false } = {}) => {
+    const oldByKey = new Map(before.mods.map(m => [keyOf(m), m]));
+    const newByKey = new Map(after.mods.map(m => [keyOf(m), m]));
+    const changedKeys = new Set([
+      ...after.mods.filter(m => oldByKey.get(keyOf(m))?.versionId !== m.versionId).map(keyOf),
+      ...before.mods.filter(m => !newByKey.has(keyOf(m))).map(keyOf)
+    ]);
+    const list = fresh ? [] : [...lastUpdates];
+    for (const key of changedKeys) {
+      const existing = list.find(entry => entry.key === key);
+      const now = newByKey.get(key) || null;
+      if (existing) { existing.toVersion = now?.versionNumber || null; continue; }
+      const old = oldByKey.get(key) || null;
+      list.push({ key, name: (now || old)?.name || key, before: old, fromVersion: old?.versionNumber || null, toVersion: now?.versionNumber || null });
+    }
+    setLastUpdates(list);
+    try { localStorage.setItem(LAST_UPDATES_KEY, JSON.stringify(list)); } catch {}
+  };
+
+  const handleRevertUpdates = async () => {
+    if (lastUpdates.length === 0) return;
+    const sure = await showDialog({
+      title: 'Letzte Updates zurücksetzen?',
+      message: 'Diese Mods kommen im Entwurf wieder auf den Stand vor dem Update:',
+      items: lastUpdates.map(entry => ({
+        title: entry.name,
+        text: entry.before ? `${shortVersion(entry.toVersion) || 'entfernt'} → zurück auf ${shortVersion(entry.fromVersion)}` : `${shortVersion(entry.toVersion)} kam mit dem Update dazu und wird wieder entfernt`
+      })),
+      confirmLabel: 'Zurücksetzen',
+      cancelLabel: 'Abbrechen',
+      icon: 'question'
+    });
+    if (sure !== true) return;
+    await runChange('revert-updates', async () => {
+      const keys = new Set(lastUpdates.map(entry => entry.key));
+      const mods = [
+        ...draft.mods.filter(m => !keys.has(keyOf(m))),
+        ...lastUpdates.map(entry => entry.before).filter(Boolean)
+      ];
+      setLastUpdates([]);
+      try { localStorage.removeItem(LAST_UPDATES_KEY); } catch {}
+      return { draft: { ...draft, mods }, warnings: [`${lastUpdates.length} ${lastUpdates.length === 1 ? 'Mod wurde' : 'Mods wurden'} auf den Stand vor dem Update zurückgesetzt.`] };
+    });
+  };
+
   const handleUpdate = (mod) => runChange(`update:${mod.slug}`, async () => {
-    const result = await updateModInDraft(draft, mod.slug, { versionId: availableUpdates[`mods:${mod.slug}`]?.versionId, fallback: true });
+    const result = await updateModInDraft(draft, mod.slug, {
+      versionId: availableUpdates[`mods:${mod.slug}`]?.versionId,
+      fallback: true,
+      confirmUpgrades: (upgrades, target) => showDialog({
+        title: 'Weitere Mods mitaktualisieren?',
+        message: `Für ${target.name} ${target.toVersion} müssen auch diese Mods aktualisiert werden. Alles zusammen passt laut Prüfung.`,
+        items: upgrades.map(u => ({ title: u.name, text: `${shortVersion(u.fromVersion)} → ${shortVersion(u.toVersion)}` })),
+        confirmLabel: 'Alle aktualisieren',
+        cancelLabel: 'Nein',
+        icon: 'question'
+      }).then(answer => answer === true)
+    });
+    if (result.updated) rememberUpdates(draft, result.draft);
     if (!result.updated) {
-      return { draft, warnings: [`${mod.name} ist bereits auf der neuesten passenden Version.`] };
+      // Grund mit anzeigen (z. B. welche Mod die neuere Version blockiert und woran deren Update scheitert)
+      if (result.report) {
+        await appAlert(result.report.message, { title: result.report.title, warning: true, items: result.report.items, outro: result.report.outro });
+        return { draft, warnings: [] };
+      }
+      return { draft, warnings: result.warnings?.length ? result.warnings : [`${mod.name} ist bereits auf der neuesten passenden Version.`] };
     }
     return result;
   });
+
+  // Spielt alle Mod-Updates ein, die laut Vorab-Prüfung gehen (auch die, die andere Mods mitziehen).
+  // Vorher eine Rückfrage mit der Liste; blockierte werden übersprungen und am Ende genannt.
+  const handleUpdateAll = async () => {
+    const slugs = Object.keys(availableUpdates).filter(key => key.startsWith('mods:')).map(key => key.slice(5))
+      .filter(slug => draft.mods.some(m => m.slug === slug && !m.custom));
+    const pending = slugs.filter(slug => !updateChecks[slug]);
+    const blocked = slugs.filter(slug => updateChecks[slug]?.status === 'blocked');
+    const doable = slugs.filter(slug => !blocked.includes(slug));
+    const nameOf = (slug) => draft.mods.find(m => m.slug === slug)?.name || slug;
+    if (doable.length === 0) {
+      appAlert('Gerade lässt sich keines der Updates einspielen. Rot markierte Updates zeigen per Klick, woran es liegt.', { title: 'Nichts zu aktualisieren', warning: true });
+      return;
+    }
+    const items = doable.map(slug => {
+      const check = updateChecks[slug];
+      const extra = check?.status === 'needsOthers' ? `, zieht mit: ${check.upgrades.map(u => u.name).join(', ')}` : '';
+      const from = draft.mods.find(m => m.slug === slug)?.versionNumber;
+      return { title: nameOf(slug), text: `${shortVersion(from) || '?'} → ${shortVersion(availableUpdates[`mods:${slug}`].versionNumber)}${extra}${check ? '' : ' · wird geprüft'}` };
+    });
+    const sure = await showDialog({
+      title: `${doable.length} ${doable.length === 1 ? 'Mod' : 'Mods'} aktualisieren?`,
+      message: blocked.length ? `${blocked.length} blockierte ${blocked.length === 1 ? 'Update wird' : 'Updates werden'} übersprungen.` : (pending.length ? 'Noch nicht geprüfte Updates werden beim Einspielen geprüft.' : ''),
+      items,
+      confirmLabel: 'Alle aktualisieren',
+      cancelLabel: 'Abbrechen',
+      icon: 'question'
+    });
+    if (sure !== true) return;
+
+    setBusyKey('update-all');
+    let next = draft;
+    const done = [];
+    const failed = [];
+    try {
+      for (const slug of doable) {
+        if (!next.mods.some(m => m.slug === slug)) continue;
+        // Schon durch ein anderes Update mitgezogen?
+        const wanted = availableUpdates[`mods:${slug}`]?.versionId;
+        if (next.mods.find(m => m.slug === slug)?.versionId === wanted) { done.push(nameOf(slug)); continue; }
+        try {
+          const result = await updateModInDraft(next, slug, { versionId: wanted, fallback: true, confirmUpgrades: async () => true });
+          if (result.updated) { next = result.draft; done.push(nameOf(slug)); }
+          else failed.push({ title: nameOf(slug), text: result.report?.items?.[0] ? `${result.report.items[0].title} ${result.report.items[0].text}` : (result.warnings?.[0] || 'passt nicht') });
+        } catch (err) {
+          failed.push({ title: nameOf(slug), text: err.message });
+        }
+      }
+      if (next !== draft) {
+        rememberUpdates(draft, next, { fresh: true });
+        await onDraftChange(next);
+      }
+    } finally {
+      setBusyKey(null);
+    }
+    const skipped = [...blocked.map(slug => ({ title: nameOf(slug), text: 'blockiert, übersprungen' })), ...failed];
+    onWarnings([]);
+    appAlert(
+      done.length ? `${done.length} ${done.length === 1 ? 'Mod wurde' : 'Mods wurden'} aktualisiert: ${done.join(', ')}.` : 'Es wurde nichts aktualisiert.',
+      { title: 'Updates eingespielt', warning: skipped.length > 0, items: skipped.length ? skipped : null, outro: skipped.length ? 'Diese wurden nicht aktualisiert.' : null }
+    );
+  };
 
   const handleUpdatePack = (kind, pack) => runChange(`update-pack:${kind}:${pack.slug}`, async () => ({
     draft: await updatePackInDraft(draft, kind, pack.slug, availableUpdates[`${kind}:${pack.slug}`].versionId)
@@ -291,7 +474,7 @@ export default function ModpackEditor({ draft, published, warnings, onDraftChang
   }, [draft?.mods, statusFilter, searchQuery, sortBy, onlyUpdates, availableUpdates]);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, height: '100%', overflow: 'hidden' }}>
+    <div ref={rootRef} onScrollCapture={handleListScroll} style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, height: '100%', overflow: 'hidden' }}>
       {/* Entwurfsliste als fester Container mit fixiertem Header & flüssigem internen Scrollen wie in Mods & Addons */}
       <div className="glass-card" style={{ flex: 1, minHeight: 0, height: '100%', display: 'flex', flexDirection: 'column', padding: '16px 18px', overflow: 'hidden' }}>
         
@@ -598,6 +781,32 @@ export default function ModpackEditor({ draft, published, warnings, onDraftChang
                   Nur Updates ({countFor('mods')})
                 </button>
               )}
+              {countFor('mods') > 0 && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={handleUpdateAll}
+                  disabled={Boolean(busyKey)}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', height: '34px', padding: '0 12px', fontSize: '12.5px', color: '#f59e0b' }}
+                  title="Alle Mod-Updates einspielen, die gerade passen. Blockierte werden übersprungen."
+                >
+                  {busyKey === 'update-all' ? <RefreshCw size={14} className="spin" /> : <ArrowUpCircle size={14} />}
+                  Alle aktualisieren
+                </button>
+              )}
+              {lastUpdates.length > 0 && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={handleRevertUpdates}
+                  disabled={Boolean(busyKey)}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', height: '34px', padding: '0 12px', fontSize: '12.5px' }}
+                  title="Die zuletzt aktualisierten Mods im Entwurf auf ihren vorherigen Stand zurücksetzen"
+                >
+                  <RotateCcw size={14} />
+                  Letzte Updates zurücksetzen ({lastUpdates.length})
+                </button>
+              )}
             </div>
 
             {warnings.length > 0 && (
@@ -607,7 +816,7 @@ export default function ModpackEditor({ draft, published, warnings, onDraftChang
               </div>
             )}
 
-            <div className="me-list" style={{ flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden', paddingRight: '4px', paddingBottom: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <div className="me-list" data-list="mods" style={{ flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden', paddingRight: '4px', paddingBottom: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
               {filteredAndSortedMods.map(mod => {
                 const iconUrl = mod.iconUrl || iconMap[mod.slug] || iconMap[mod.projectId];
                 const isDisabled = Boolean(mod.disabled);
@@ -690,7 +899,7 @@ export default function ModpackEditor({ draft, published, warnings, onDraftChang
                           {isDisabled && <StatusBadge color="#94a3b8">deaktiviert</StatusBadge>}
                           {mod.required && mod.side !== 'server' && <StatusBadge color="#8b5cf6" title="Pflicht-Mod: muss bei jedem Spieler aktiv sein">Pflicht</StatusBadge>}
                           {mod.custom && <StatusBadge color="#0ea5e9" title="Eigene Mod, liegt im Ordner custom-mods des Modpack-Repositorys">Eigene Mod</StatusBadge>}
-                          {availableUpdates[`mods:${mod.slug}`] && <StatusBadge color="#f59e0b" title={`Neue Version verfügbar: ${mod.versionNumber} → ${availableUpdates[`mods:${mod.slug}`].versionNumber}`}>Update {availableUpdates[`mods:${mod.slug}`].versionNumber}</StatusBadge>}
+                          {updateLook(mod) && <StatusBadge color={updateLook(mod).color} title={updateLook(mod).title}>{updateLook(mod).label}</StatusBadge>}
                           {addedSlugs.has(mod.slug) && <StatusBadge color="#059669">neu</StatusBadge>}
                           {changedSlugs.has(mod.slug) && <StatusBadge color="var(--color-primary)">geändert</StatusBadge>}
                           {mod.autoDependency && (
@@ -743,10 +952,18 @@ export default function ModpackEditor({ draft, published, warnings, onDraftChang
 
                     <button
                       className="btn-secondary"
-                      style={{ padding: '6px 10px', color: availableUpdates[`mods:${mod.slug}`] ? '#f59e0b' : undefined }}
+                      style={{ padding: '6px 10px', color: updateLook(mod)?.color }}
                       disabled={Boolean(busyKey) || mod.custom}
-                      onClick={() => handleUpdate(mod)}
-                      title={availableUpdates[`mods:${mod.slug}`] ? `Auf ${availableUpdates[`mods:${mod.slug}`].versionNumber} aktualisieren` : 'Auf die neueste passende Version heben'}
+                      onClick={() => {
+                        // Blockiert: gleich die Begründung zeigen, ohne erneut zu rechnen
+                        const check = updateChecks[mod.slug];
+                        if (check?.status === 'blocked' && check.report) {
+                          appAlert(check.report.message, { title: check.report.title, warning: true, items: check.report.items, outro: check.report.outro });
+                          return;
+                        }
+                        handleUpdate(mod);
+                      }}
+                      title={updateLook(mod) ? (updateChecks[mod.slug]?.status === 'blocked' ? updateLook(mod).title : `Auf ${availableUpdates[`mods:${mod.slug}`].versionNumber} aktualisieren`) : 'Auf die neueste passende Version heben'}
                     >
                       {busyKey === `update:${mod.slug}` ? <RefreshCw size={13} className="spin" /> : <ArrowUpCircle size={13} />}
                     </button>
@@ -820,7 +1037,7 @@ export default function ModpackEditor({ draft, published, warnings, onDraftChang
               )}
             </div>
 
-            <div className="me-list" style={{ flex: 1, minHeight: 0, overflowY: 'auto', paddingRight: '4px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <div className="me-list" data-list="resourcepacks" style={{ flex: 1, minHeight: 0, overflowY: 'auto', paddingRight: '4px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
               {resourcepacks.filter(pack => !onlyUpdates || availableUpdates[`resourcepacks:${pack.slug}`]).map(pack => {
                 const isDisabled = Boolean(pack.disabled);
                 const sizeLabel = formatBytes(pack.size);
@@ -977,7 +1194,7 @@ export default function ModpackEditor({ draft, published, warnings, onDraftChang
               )}
             </div>
 
-            <div className="me-list" style={{ flex: 1, minHeight: 0, overflowY: 'auto', paddingRight: '4px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <div className="me-list" data-list="shaderpacks" style={{ flex: 1, minHeight: 0, overflowY: 'auto', paddingRight: '4px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
               {shaderpacks.filter(pack => !onlyUpdates || availableUpdates[`shaderpacks:${pack.slug}`]).map(pack => {
                 const isDisabled = Boolean(pack.disabled);
                 const isDefault = draft?.defaultShader === pack.filename;

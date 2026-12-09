@@ -2582,6 +2582,7 @@ textarea:focus,
 
 .confirm-modal-text {
   margin: 8px 0 0;
+  white-space: pre-line;
   font-size: 13px;
   line-height: 1.5;
   color: var(--text-muted);
@@ -5812,3 +5813,65 @@ html.tv-mode { --titlebar-height: 0px; }
 /* Nur im TV-Modus bzw. nur außerhalb davon */
 html:not(.tv-mode) .tv-only,
 html.tv-mode .tv-hide { display: none; }
+
+/* Nummerierte Liste im App-Dialog (z. B. warum ein Mod-Update nicht geht, welche Mods aktualisiert werden).
+   Der Dialog bleibt im Fenster, nur die Liste scrollt. */
+.confirm-modal-card:has(.confirm-modal-list) {
+  display: flex !important;
+  flex-direction: column !important;
+  max-height: calc(100vh - 48px) !important;
+  max-width: 480px !important;
+}
+.confirm-modal-card:has(.confirm-modal-list) > * { flex-shrink: 0; }
+.confirm-modal-list {
+  margin: 14px 0 0;
+  padding: 4px;
+  list-style: none;
+  counter-reset: dialog-step;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: left;
+  flex: 0 1 auto !important;
+  flex-shrink: 1 !important;
+  min-height: 60px;
+  overflow-y: auto;
+  border-radius: 12px;
+  background: var(--bg-well);
+  border: 1px solid var(--border-card);
+}
+.confirm-modal-list li {
+  counter-increment: dialog-step;
+  position: relative;
+  padding: 7px 10px 7px 36px;
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.confirm-modal-list li + li { border-top: 1px solid var(--border-card); border-radius: 0; }
+.confirm-modal-list li::before {
+  content: counter(dialog-step);
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  width: 20px;
+  height: 20px;
+  border-radius: 9999px;
+  background: rgba(245, 158, 11, 0.15);
+  color: #f59e0b;
+  font-size: 11px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.confirm-modal-list li strong { color: var(--text-main); font-weight: 650; }
+/* Kurze Angaben (z. B. Versionen) stehen rechts in derselben Zeile, lange Erklärungen rutschen darunter */
+.confirm-modal-list.is-inline li { flex-direction: row; flex-wrap: wrap; align-items: baseline; column-gap: 10px; }
+.confirm-modal-list.is-inline li strong { flex: 1 1 auto; min-width: 0; }
+.confirm-modal-list.is-inline li span { flex: 0 1 auto; margin-left: auto; text-align: right; }
+.confirm-modal-list li span { color: var(--text-muted); font-size: 12.5px; }
+.confirm-modal-outro { margin-top: 12px !important; }

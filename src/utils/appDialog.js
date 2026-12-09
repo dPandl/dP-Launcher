@@ -25,7 +25,9 @@ export const showDialog = ({
   extraLabel = null,
   danger = false,
   icon = 'info',
-  input = null
+  input = null,
+  items = null, // [{ title, text }]: nummerierte, linksbündige Liste unter der Nachricht
+  outro = null
 }) => new Promise(resolve => {
   const overlay = document.createElement('div');
   overlay.className = 'confirm-modal-overlay';
@@ -118,7 +120,30 @@ export const showDialog = ({
     sync();
   }
 
-  card.append(...[badge, heading, message ? text : null, field, row].filter(Boolean));
+  let list = null;
+  if (items?.length) {
+    list = document.createElement('ol');
+    list.className = 'confirm-modal-list';
+    // Nur kurze Angaben (Versionen): Name links, Angabe rechts in einer Zeile
+    if (items.every(item => String(item.text || '').length <= 40)) list.classList.add('is-inline');
+    for (const item of items) {
+      const li = document.createElement('li');
+      const strong = document.createElement('strong');
+      strong.textContent = item.title;
+      const span = document.createElement('span');
+      span.textContent = item.text;
+      li.append(strong, span);
+      list.appendChild(li);
+    }
+  }
+  let after = null;
+  if (outro) {
+    after = document.createElement('p');
+    after.className = 'confirm-modal-text confirm-modal-outro';
+    after.textContent = outro;
+  }
+
+  card.append(...[badge, heading, message ? text : null, list, after, field, row].filter(Boolean));
   overlay.appendChild(card);
   document.body.appendChild(overlay);
 
@@ -158,10 +183,14 @@ export const appConfirm = (message, {
 export const appAlert = (message, {
   title = 'Hinweis',
   confirmLabel = 'Verstanden',
-  warning = false
+  warning = false,
+  items = null,
+  outro = null
 } = {}) => showDialog({
   title,
   message,
+  items,
+  outro,
   confirmLabel,
   icon: warning ? 'warning' : 'info'
 });

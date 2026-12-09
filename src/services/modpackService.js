@@ -13,10 +13,11 @@ function pickVersion(versions) {
 }
 
 // Der Launcher liest die Mod-Dateien und sucht die neueste Version, die zu den Mods im Entwurf passt
-async function resolveForDraft(draft, ref, existingMods, versionId) {
+async function resolveForDraft(draft, ref, existingMods, versionId, { findUpgrades = false } = {}) {
   const response = await window.electronAPI.resolveDraftMod({
     projectRef: ref,
     versionId: versionId || null,
+    findUpgrades,
     existing: existingMods,
     gameVersion: draft.gameVersion,
     loader: draft.loader
@@ -48,6 +49,9 @@ function raiseClientDependencySides(mods, changedEntries) {
 }
 
 // Erklärt, warum nicht die neueste Version gewählt wurde
+export { shortVersion } from '../utils/version.js';
+import { shortVersion } from '../utils/version.js';
+
 function skippedWarnings(result, versionId) {
   if (versionId || !result.skipped?.length) return result.warnings || [];
   const first = result.skipped[0];
@@ -103,7 +107,9 @@ export function removeModFromDraft(draft, slug) {
 
 // Hebt eine Mod gezielt auf eine gewählte oder die neueste passende Version.
 // Mit fallback wird bei einer nicht passenden Wunschversion die neueste passende gesucht.
-export async function updateModInDraft(draft, slug, { versionId, fallback = false } = {}) {
+// Verhindert eine vorhandene Mod die neueste Version, wird vorher confirmUpgrades(upgrades) gefragt,
+// ob diese Mods mitaktualisiert werden sollen. Der Vorschlag ist dann schon vollständig geprüft.
+export async function updateModInDraft(draft, slug, { versionId, fallback = false, confirmUpgrades = null } = {}) {
   const current = draft.mods.find(m => m.slug === slug);
   if (!current) throw new Error(`${slug} ist nicht im Entwurf`);
 
@@ -111,19 +117,79 @@ export async function updateModInDraft(draft, slug, { versionId, fallback = fals
   const kept = new Set(pruneOrphans(draft.mods.filter(m => m !== current)));
   const existing = draft.mods.filter(m => kept.has(m));
 
-  let result = await resolveForDraft(draft, current.projectId || slug, existing, versionId);
+  const findUpgrades = Boolean(confirmUpgrades);
+  let result = await resolveForDraft(draft, current.projectId || slug, existing, versionId, { findUpgrades });
+  // Warum die gewünschte (neueste) Version nicht geht, damit der Admin es ohne Umweg über die Detailseite sieht
+  const blockedReason = result.ok ? result.skipped?.[0]?.reason : result.reason;
+  const blockedVersion = result.skipped?.[0]?.versionNumber || null;
+  const blockChain = result.blockChain || null;
+  let upgradedIds = new Set();
+  let declined = false;
+  if (result.upgradePlan) {
+    if (await confirmUpgrades(result.upgradePlan.upgrades, { name: current.name, toVersion: result.upgradePlan.chosen.versionNumber })) {
+      upgradedIds = new Set(result.upgradePlan.freedProjectIds);
+      result = result.upgradePlan;
+    } else {
+      declined = true;
+    }
+  }
   if (!result.ok && versionId && fallback) {
     result = await resolveForDraft(draft, current.projectId || slug, existing, null);
   }
-  if (!result.ok) {
-    if (fallback) {
-      return { draft, updated: false, warnings: [`${current.name}: Es gibt keine neuere Version, die zu den anderen Mods passt (${result.reason}).`] };
+  const notUpdatedWarning = () => {
+    const why = blockedReason ? `${blockedVersion ? `Version ${shortVersion(blockedVersion)} passt nicht: ` : ''}${blockedReason}` : 'Es gibt keine neuere passende Version.';
+    return `${current.name} bleibt auf ${shortVersion(current.versionNumber)}. ${why}${declined ? ' (Mitaktualisieren abgelehnt.)' : ''}`;
+  };
+  // Ausführlicher Bericht für den Dialog: was blockiert und warum sich das Blockierende nicht mitaktualisieren lässt
+  const report = () => {
+    if (!blockedReason) return null;
+    const v = shortVersion;
+    const target = `${current.name} ${v(blockedVersion) || 'neu'}`;
+    const list = (mods) => mods.map(m => `${m.name} ${v(m.version)}`.trim()).join(', ');
+    const items = [];
+    let waitingFor = [];
+    if (blockChain?.length) {
+      blockChain.forEach((step, i) => {
+        if (i === 0) {
+          if (step.blockedBy.length) items.push({ title: list(step.blockedBy), text: `funktioniert nicht mit ${target}.` });
+          return;
+        }
+        if (!step.reason) return;
+        const prev = blockChain[i - 1].upgrading;
+        step.upgrading.forEach(u => {
+          const newer = u.to && u.to !== u.version;
+          if (step.blockedBy.length) {
+            items.push({ title: `${u.name} auf ${v(u.to)} aktualisieren?`, text: `Geht nicht: ${list(step.blockedBy)} funktioniert nicht mit ${u.name} ${v(u.to)}.` });
+          } else {
+            const against = prev.length ? list(prev.map(p => ({ name: p.name, version: p.to }))) : target;
+            items.push({ title: `${u.name} aktualisieren?`, text: newer ? `Geht nicht: Auch die neueste Version ${v(u.to)} funktioniert nicht mit ${against}.` : `Geht nicht: Es gibt keine neuere Version.` });
+          }
+          waitingFor = [u.name];
+        });
+        if (step.blockedBy.length) waitingFor = step.blockedBy.map(m => m.name);
+      });
     }
+    if (items.length === 0) items.push({ title: 'Grund', text: blockedReason });
+    const outro = [
+      waitingFor.length ? `Sobald ${waitingFor.join(', ')} ein passendes Update bekommt, kannst du es noch einmal versuchen.` : null,
+      declined ? 'Das Mitaktualisieren der anderen Mods hast du abgelehnt.' : null
+    ].filter(Boolean).join(' ');
+    return {
+      title: `${current.name} kann nicht aktualisiert werden`,
+      message: `${target} passt im Moment nicht zu deinen anderen Mods. ${current.name} bleibt auf ${v(current.versionNumber)}.`,
+      items,
+      outro
+    };
+  };
+  if (!result.ok) {
+    if (fallback) return { draft, updated: false, warnings: [notUpdatedWarning()], report: report() };
     throw new Error(result.reason);
   }
 
   const warnings = skippedWarnings(result, versionId);
-  if (result.chosen.versionId === current.versionId) return { draft, updated: false, warnings };
+  if (result.chosen.versionId === current.versionId) {
+    return { draft, updated: false, warnings: [...(result.warnings || []), notUpdatedWarning()], report: report() };
+  }
 
   const entries = await buildEntries(result.selected);
   const rootEntry = {
@@ -135,11 +201,14 @@ export async function updateModInDraft(draft, slug, { versionId, fallback = fals
   };
   // Neu aufgelöste Abhängigkeiten behalten, was der Admin vorher bei ihnen eingestellt hatte (Pflicht, Seite, aus)
   const previous = new Map(draft.mods.filter(m => m !== current && m.projectId).map(m => [m.projectId, m]));
+  // Mitaktualisierte Mods ersetzen ihren alten Eintrag
+  upgradedIds.forEach(id => kept.delete(previous.get(id)));
   const added = entries.filter(entry => entry.projectId !== current.projectId).map(entry => {
     const old = previous.get(entry.projectId);
     if (!old) return entry;
     return {
       ...entry,
+      ...(upgradedIds.has(entry.projectId) ? { autoDependency: old.autoDependency } : {}),
       side: old.side ?? entry.side,
       ...(old.disabled ? { disabled: true } : {}),
       ...(old.required ? { required: true } : {})
@@ -148,6 +217,22 @@ export async function updateModInDraft(draft, slug, { versionId, fallback = fals
   const mods = draft.mods.flatMap(m => (m === current ? [rootEntry] : kept.has(m) ? [m] : []));
   mods.push(...added);
   return { draft: { ...draft, mods: raiseClientDependencySides(mods, [rootEntry, ...added]) }, updated: true, warnings };
+}
+
+// Vorab-Prüfung für die Liste: lässt sich das gefundene Update gerade einspielen?
+// 'ok' = geht direkt, 'needsOthers' = nur zusammen mit anderen Mods, 'blocked' = geht im Moment nicht.
+// Ändert den Entwurf nicht.
+export async function checkModUpdate(draft, slug, versionId) {
+  let upgrades = null;
+  const res = await updateModInDraft(draft, slug, {
+    versionId,
+    fallback: true,
+    confirmUpgrades: async (list) => { upgrades = list; return false; }
+  });
+  if (upgrades) return { status: 'needsOthers', upgrades };
+  const target = res.updated && res.draft.mods.find(m => m.slug === slug);
+  if (target && (!versionId || target.versionId === versionId)) return { status: 'ok' };
+  return { status: 'blocked', report: res.report || null, summary: res.report?.items?.[0] ? `${res.report.items[0].title} ${res.report.items[0].text}` : (res.warnings?.[res.warnings.length - 1] || null) };
 }
 
 export function setModSide(draft, slug, side) {

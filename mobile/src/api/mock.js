@@ -266,6 +266,8 @@ export function createMockApi() {
     },
     checkItemUpdates: async () => ({ success: true, updates: {} }),
     applyItemUpdate: async () => ({ success: true }),
+    getLastUpdates: async () => ({ success: true, entries: [] }),
+    revertLastUpdates: async () => ({ success: true, restored: [], failed: [] }),
     // resolve-installed-project: { success, projectId } (im Launcher über den Datei-Hash bei Modrinth)
     async resolveInstalledProject(category, filename) {
       const row = (files[target]?.[category] || []).find(r => r[1] === filename);

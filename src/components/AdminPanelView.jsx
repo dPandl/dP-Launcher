@@ -694,9 +694,11 @@ export default function AdminPanelView({
           </div>
         ) : (
           <>
-            {modpackView === 'draft' && (
-              <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
+            {/* Bleibt eingehängt, damit Reiter, Filter ("Nur Updates") und Scrollposition beim Zurückkommen erhalten bleiben */}
+            {(
+              <div style={{ flex: 1, minHeight: 0, display: modpackView === 'draft' ? 'flex' : 'none', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
                 <ModpackEditor
+                  active={modpackView === 'draft'}
                   draft={draft}
                   published={publishedManifest}
                   warnings={draftWarnings}

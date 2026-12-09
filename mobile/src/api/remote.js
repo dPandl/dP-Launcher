@@ -396,6 +396,8 @@ export function createRemoteApi() {
     downloadModrinthFile: (options) => invoke('download-modrinth-file', options),
     checkItemUpdates: (options) => invoke('check-item-updates', options),
     applyItemUpdate: (options) => invoke('apply-item-update', options),
+    getLastUpdates: () => invoke('get-last-updates'),
+    revertLastUpdates: () => invoke('revert-last-updates'),
     resolveInstalledProject: (category, filename) => invoke('resolve-installed-project', { category, filename }),
     onSyncProgress: on('sync-progress'),
 

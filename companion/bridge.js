@@ -135,9 +135,18 @@ export function createCompanionBridge(deps) {
       args: ([options]) => {
         requireCategory(options?.category);
         requireName(options?.filename);
-        return [{ category: options.category, filename: options.filename, versionId: String(options.versionId || '') }];
+        return [{
+          category: options.category,
+          filename: options.filename,
+          versionId: String(options.versionId || ''),
+          batch: options.batch === 'new' ? 'new' : 'append',
+          name: options.name ? String(options.name).slice(0, 120) : null,
+          fromVersion: options.fromVersion ? String(options.fromVersion).slice(0, 80) : null
+        }];
       }
     },
+    'get-last-updates': {},
+    'revert-last-updates': {},
     'resolve-installed-project': {
       args: ([options]) => {
         requireCategory(options?.category);

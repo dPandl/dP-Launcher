@@ -2778,8 +2778,70 @@ ipcMain.handle('check-item-updates', async (event, { category, gameVersion = '',
   }
 });
 
-// Ersetzt eine installierte Datei durch die gewählte neue Modrinth-Version
-ipcMain.handle('apply-item-update', async (event, { category, filename, versionId } = {}) => {
+// ─── Letzte Updates rückgängig machen ───────────────────────────────────────
+// Beim Update wandert die alte Datei in einen Sicherungsordner der Instanz (nicht in mods/, damit
+// Minecraft sie nicht lädt). Die Liste merkt sich, was ersetzt wurde, bis zum nächsten "neuen" Update-Lauf.
+function getUpdateBackupDir() {
+  return path.join(getEditInstanceDir(), '.launcher-update-backup');
+}
+
+function loadUpdateRecord() {
+  try {
+    const record = JSON.parse(fs.readFileSync(path.join(getUpdateBackupDir(), 'record.json'), 'utf8'));
+    return Array.isArray(record?.entries) ? record : { entries: [] };
+  } catch {
+    return { entries: [] };
+  }
+}
+
+function saveUpdateRecord(record) {
+  fs.mkdirSync(getUpdateBackupDir(), { recursive: true });
+  fs.writeFileSync(path.join(getUpdateBackupDir(), 'record.json'), JSON.stringify(record, null, 2));
+}
+
+function clearUpdateRecord() {
+  fs.rmSync(getUpdateBackupDir(), { recursive: true, force: true });
+}
+
+ipcMain.handle('get-last-updates', () => {
+  const record = loadUpdateRecord();
+  return { success: true, at: record.at || null, entries: record.entries.map(({ category, name, fromVersion, toVersion }) => ({ category, name, fromVersion, toVersion })) };
+});
+
+ipcMain.handle('revert-last-updates', () => {
+  const record = loadUpdateRecord();
+  const restored = [];
+  const failed = [];
+  // Rückwärts, falls dieselbe Datei mehrmals aktualisiert wurde
+  for (const entry of [...record.entries].reverse()) {
+    try {
+      const dir = path.join(getEditInstanceDir(), entry.category);
+      const backup = path.join(getUpdateBackupDir(), entry.backupName);
+      if (!fs.existsSync(backup)) throw new Error('Sicherung fehlt');
+      // Die neue Datei entfernen, egal ob sie inzwischen deaktiviert wurde
+      for (const name of [entry.newFile, `${entry.newFile}.disabled`, entry.newFile.replace(/\.disabled$/, '')]) {
+        const p = path.join(dir, name);
+        if (path.dirname(p) === dir && name !== entry.oldFile) fs.rmSync(p, { force: true });
+      }
+      fs.mkdirSync(dir, { recursive: true });
+      fs.copyFileSync(backup, path.join(dir, entry.oldFile));
+      if (entry.userMod) {
+        const state = loadUserModsState();
+        const newBase = entry.newFile.replace(/\.disabled$/, '');
+        saveUserModsState({ ...state, mods: state.mods.map(mod => (mod.filename === newBase ? entry.userMod : mod)) });
+      }
+      restored.push(entry.name);
+    } catch (err) {
+      failed.push(`${entry.name}: ${err.message}`);
+    }
+  }
+  if (failed.length === 0) clearUpdateRecord();
+  return { success: failed.length === 0, restored, failed };
+});
+
+// Ersetzt eine installierte Datei durch die gewählte neue Modrinth-Version.
+// batch 'new' beginnt eine neue Rückgängig-Liste, 'append' (Standard) hängt an die bisherige an.
+ipcMain.handle('apply-item-update', async (event, { category, filename, versionId, batch = 'append', name = null, fromVersion = null } = {}) => {
   try {
     if (!['mods', 'resourcepacks', 'shaderpacks'].includes(category)) throw new Error('Ungültige Kategorie.');
     if (!/^[A-Za-z0-9]{6,16}$/.test(String(versionId || ''))) throw new Error('Ungültige Version.');
@@ -2798,12 +2860,34 @@ ipcMain.handle('apply-item-update', async (event, { category, filename, versionI
     const newPath = path.join(dir, file.filename + (wasDisabled ? '.disabled' : ''));
     if (newPath !== oldPath && fs.existsSync(newPath)) throw new Error(`${file.filename} existiert schon im Ordner.`);
 
+    // Alte Datei sichern, bevor sie ersetzt wird
+    if (batch === 'new') clearUpdateRecord();
+    const record = loadUpdateRecord();
+    fs.mkdirSync(getUpdateBackupDir(), { recursive: true });
+    const backupName = `${Date.now()}-${record.entries.length}-${filename}`;
+    fs.copyFileSync(oldPath, path.join(getUpdateBackupDir(), backupName));
+
     await downloadVerified(file.url, newPath, file.hashes?.sha1);
     if (newPath !== oldPath) fs.rmSync(oldPath, { force: true });
 
+    const baseName = filename.replace(/\.disabled$/, '');
+    const userMod = category === 'mods' ? loadUserModsState().mods.find(mod => mod.filename === baseName) : null;
+    saveUpdateRecord({
+      at: record.at && batch !== 'new' ? record.at : Date.now(),
+      entries: [...record.entries, {
+        category,
+        name: name || baseName,
+        fromVersion,
+        toVersion: version.version_number,
+        oldFile: filename,
+        newFile: path.basename(newPath),
+        backupName,
+        ...(userMod ? { userMod } : {})
+      }]
+    });
+
     // Mods, die der Spieler selbst installiert hat, bekommen auch ihren Eintrag aktualisiert
     if (category === 'mods') {
-      const baseName = filename.replace(/\.disabled$/, '');
       const state = loadUserModsState();
       if (state.mods.some(mod => mod.filename === baseName)) {
         saveUserModsState({
@@ -6486,7 +6570,7 @@ ipcMain.handle('user-mods-install', async (event, { projectId, versionId, packMo
 });
 
 // Modpack-Editor: sucht zu einer Mod die neueste Version, die zu den Mods im Entwurf passt, samt Abhängigkeiten
-ipcMain.handle('modpack-resolve-mod', async (event, { projectRef, versionId, existing, gameVersion, loader }) => {
+ipcMain.handle('modpack-resolve-mod', async (event, { projectRef, versionId, existing, gameVersion, loader, findUpgrades = false }) => {
   try {
     const fixedMods = Array.isArray(existing) ? existing.filter(mod => !mod.disabled) : [];
     const fixedVersionIds = new Set(fixedMods.map(mod => mod.versionId));
@@ -6502,7 +6586,7 @@ ipcMain.handle('modpack-resolve-mod', async (event, { projectRef, versionId, exi
         }
       }
     };
-    const result = await resolveModInstall({ projectRef, versionId, existing: fixedMods, gameVersion, loader }, io);
+    const result = await resolveModInstall({ projectRef, versionId, existing: fixedMods, gameVersion, loader, findUpgrades }, io);
     return { success: true, result };
   } catch (err) {
     console.error('Mod-Auflösung fehlgeschlagen:', err);

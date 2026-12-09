@@ -108,6 +108,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener('server-file-opened', subscription);
   },
   applyItemUpdate: (options) => ipcRenderer.invoke('apply-item-update', options),
+  getLastUpdates: () => ipcRenderer.invoke('get-last-updates'),
+  revertLastUpdates: () => ipcRenderer.invoke('revert-last-updates'),
   checkItemUpdates: (options) => ipcRenderer.invoke('check-item-updates', options),
   resolveInstalledProject: (category, filename) => ipcRenderer.invoke('resolve-installed-project', { category, filename }),
   toggleMod: (filename) => ipcRenderer.invoke('toggle-mod', filename),
