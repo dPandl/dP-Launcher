@@ -1,5 +1,22 @@
 export const releaseNotes = [
   {
+    version: '0.4.1',
+    date: '19.12.2026',
+    title: 'Shader-Einstellungen für alle Shader und zuverlässige Voreinstellungen',
+    whatsNew: [
+      'Grafik: Im Reiter „Shader“ lässt sich jeder installierte Shader einstellen, nicht nur der aktive',
+      'Grafik: Voreinstellungen enthalten die Werte aller installierten Shader'
+    ],
+    bugFixes: [
+      'Grafik: Nach „Anwenden“ zeigen alle Reiter sofort die Werte der Voreinstellung',
+      'Grafik: Eine neue Voreinstellung übernimmt auch noch nicht gespeicherte Änderungen',
+      'Grafik: Shader-Änderungen gehen beim Wechseln des Reiters nicht mehr verloren'
+    ],
+    adjustments: [
+      'Server-Admin: Hochladen klappt auch, wenn die Serverdatei auf GitHub größer als 1 MB ist'
+    ]
+  },
+  {
     version: '0.4.0',
     date: '18.12.2026',
     title: 'Grafik-Voreinstellungen, Shader-Einstellungen und Leistungsanzeige',
