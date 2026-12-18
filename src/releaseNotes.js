@@ -1,5 +1,25 @@
 export const releaseNotes = [
   {
+    version: '0.4.0',
+    date: '18.12.2026',
+    title: 'Grafik-Voreinstellungen, Shader-Einstellungen und Leistungsanzeige',
+    whatsNew: [
+      'Grafik: Voreinstellungen vom Server auswählen oder den eigenen Stand als Voreinstellung speichern',
+      'Grafik: Shader direkt im Launcher einstellen, mit den Menüseiten und Profilen des Shaders',
+      'Grafik: Jede wichtige Einstellung zeigt ihren Einfluss auf die Leistung und ob der gewählte Wert leicht, mittel oder schwer ist',
+      'Grafik: Filter „Nur Einstellungen mit starkem Einfluss“',
+      'Grafik: Neuer Reiter „dP-Mods“ für dPSeasons, dPArcade, dPDecorations, dreamPay und dPAutomobility',
+      'Server-Admin: Eigene Grafik-Voreinstellungen anlegen und an die Spieler hochladen',
+      'Server-Admin: Veröffentlichte Grafikwerte mit „Von GitHub laden“ in die Testinstanz holen'
+    ],
+    bugFixes: [],
+    adjustments: [
+      'Schieberegler bei Grafikeinstellungen zeigen mit einem Farbverlauf, ab wann ein Wert viel Leistung kostet',
+      'Geht ein Mod-Update nicht, nennt die Meldung den genauen Grund',
+      'Shader-Auswahl und An/Aus stehen jetzt im Reiter „Iris“'
+    ]
+  },
+  {
     version: '0.3.3',
     date: '09.12.2026',
     title: 'Mod-Prüfung erkennt mitgelieferte Platzhalter',
