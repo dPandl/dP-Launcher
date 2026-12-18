@@ -2,7 +2,8 @@ import { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, nativeImage, na
 import { SHARED_CONFIG_FOLDERS } from './configCleanup.js';
 import { takeServerSnapshot } from './serverSnapshot.js';
 import { runFileOp, moveToLocalTrash, cleanRel, validName } from './localFiles.js';
-import { readGraphics, writeGraphics, activatePreset, presetForPlayers, applyPublishedPreset, savePreset, deletePreset, modpackChanges, tabValues, optionsVersion, applyPublishedGraphics, ownGraphics } from './graphics.js';
+import { readGraphics, writeGraphics, activatePreset, presetForPlayers, applyPublishedPreset, savePreset, deletePreset, modpackChanges, tabValues, optionsVersion, applyPublishedGraphics, ownGraphics, presetSnapshot, applyPresetValues } from './graphics.js';
+import { readShaderOptions, writeShaderOptions } from './shaderOptions.js';
 import path from 'path';
 import fs from 'fs';
 import https from 'https';
@@ -1714,6 +1715,24 @@ ipcMain.handle('graphics-set', (event, { ownerKey, changes } = {}) => {
   }
 });
 
+// Optionen des aktiven Shaderpakets (Reiter Shader). Gelesen wird direkt aus der ZIP, geschrieben nur shaderpacks/<Paket>.txt.
+ipcMain.handle('shader-options-get', (event, ownerKey) => {
+  try {
+    return { success: true, ...readShaderOptions(controlsDir(ownerKey)) };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
+ipcMain.handle('shader-options-set', (event, { ownerKey, pack, changes } = {}) => {
+  try {
+    if (gameBusyForControls()) throw new Error('Beende zuerst Minecraft, sonst überschreibt das Spiel die Änderungen.');
+    return { success: true, count: writeShaderOptions(controlsDir(ownerKey), String(pack || ''), changes) };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
 ipcMain.handle('graphics-preset', (event, { ownerKey, id } = {}) => {
   try {
     if (gameBusyForControls()) throw new Error('Beende zuerst Minecraft, sonst überschreibt das Spiel die Änderungen.');
@@ -1743,6 +1762,22 @@ handleAdmin('graphics-published', async () => {
   return { success: true, tabs: (remote || readJsonFile(manifestCachePath()))?.graphics?.tabs || {} };
 });
 
+// Veröffentlichte Grafikwerte (frisch von GitHub, kein Cache) in die Testinstanz. tab: nur dieser Reiter, sonst alle
+handleAdmin('graphics-load-published', async (event, { tab } = {}) => {
+  try {
+    if (gameBusyForControls()) throw new Error('Beende zuerst Minecraft, sonst überschreibt das Spiel die Änderungen.');
+    const remote = await fetchPublishedForGraphics().catch(() => null);
+    if (!remote) throw new Error('Das Manifest konnte nicht von GitHub gelesen werden. Prüfe Token und Verbindung.');
+    const tabs = remote.graphics?.tabs || {};
+    const values = {};
+    for (const [id, entry] of Object.entries(tabs)) if ((!tab || id === String(tab)) && entry?.values) values[id] = entry.values;
+    if (!Object.keys(values).length) throw new Error(tab ? 'Für diesen Reiter ist nichts veröffentlicht.' : 'Es sind noch keine Grafikwerte veröffentlicht.');
+    return { success: true, count: applyPresetValues(path.join(gameDir, testInstanceSubDir), values) };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
 async function fetchPublishedForGraphics() {
   const config = getGithubConfig();
   if (!config.token) return null;
@@ -1770,6 +1805,107 @@ handleAdmin('graphics-publish', async (event, { tab, mode } = {}) => {
     if (!put.ok) throw new Error(describeGithubError(put, config));
     try { writeJsonFile(manifestCachePath(), manifest); } catch (_e) { /* Cache ist nur eine Zugabe */ }
     return { success: true, tabs };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
+// ─── Grafik-Voreinstellungen (nur Grafikwerte, nicht die Resourcepack-Presets) ──
+// Datei im Benutzerordner: { own: [..], admin: [..] | undefined, applied: { "<ownerKey>": { source, id } } }
+// own: eigene des Spielers (pro Gerät). admin: Entwurf der Server-Presets, geht mit "Veröffentlichen" ins Manifest (graphicsPresets).
+const gfxPresetsPath = () => path.join(app.getPath('userData'), 'graphics-presets.json');
+const readGfxPresets = () => readJsonFile(gfxPresetsPath(), {}) || {};
+const cleanPresetName = (name) => {
+  const text = String(name || '').trim().slice(0, 40);
+  if (!text) throw new Error('Gib dem Preset einen Namen.');
+  return text;
+};
+const newPresetId = () => `gp-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+function presetList(store, scope, ownerKey) {
+  if (scope === 'admin') {
+    if (ownerKey !== 'test') throw new Error('Server-Presets gibt es nur in der Testinstanz.');
+    if (!Array.isArray(store.admin)) store.admin = [];
+    return store.admin;
+  }
+  if (!Array.isArray(store.own)) store.own = [];
+  return store.own;
+}
+
+ipcMain.handle('graphics-presets-list', (event, ownerKey) => {
+  try {
+    const store = readGfxPresets();
+    const admin = ownerKey === 'test';
+    // Zum ersten Mal in der Testinstanz: die schon veröffentlichten Presets als Entwurf übernehmen
+    if (admin && !Array.isArray(store.admin)) {
+      const published = adminContext.run({}, () => readJsonFile(manifestCachePath()))?.graphicsPresets;
+      if (Array.isArray(published)) { store.admin = published; writeJsonFile(gfxPresetsPath(), store); }
+    }
+    const server = admin ? [] : (graphicsManifest(ownerKey)?.graphicsPresets || []);
+    const published = admin ? (adminContext.run({}, () => readJsonFile(manifestCachePath()))?.graphicsPresets || []) : null;
+    return { success: true, own: admin ? [] : (store.own || []), server, admin: admin ? (store.admin || []) : [], published, applied: store.applied?.[ownerKey] || null };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
+// action: 'create' (aktueller Stand als neues Preset) | 'update' (Stand überschreiben) | 'rename' | 'delete'
+ipcMain.handle('graphics-presets-edit', (event, { ownerKey, scope, action, id, name } = {}) => {
+  try {
+    const store = readGfxPresets();
+    const list = presetList(store, scope, ownerKey);
+    const found = list.find(p => p.id === id);
+    if (action === 'create') {
+      list.push({ id: newPresetId(), name: cleanPresetName(name), values: presetSnapshot(controlsDir(ownerKey)) });
+    } else {
+      if (!found) throw new Error('Dieses Preset gibt es nicht mehr.');
+      if (action === 'update') found.values = presetSnapshot(controlsDir(ownerKey));
+      else if (action === 'rename') found.name = cleanPresetName(name);
+      else if (action === 'delete') list.splice(list.indexOf(found), 1);
+      else throw new Error('Unbekannte Aktion.');
+    }
+    writeJsonFile(gfxPresetsPath(), store);
+    return { success: true };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
+ipcMain.handle('graphics-presets-apply', (event, { ownerKey, scope, id } = {}) => {
+  try {
+    // Wie graphics-set: Läuft das Spiel, überschreibt es die Werte beim Beenden wieder
+    if (gameBusyForControls()) throw new Error('Beende zuerst Minecraft, sonst überschreibt das Spiel die Änderungen.');
+    const store = readGfxPresets();
+    let preset;
+    if (scope === 'server') preset = (graphicsManifest(ownerKey)?.graphicsPresets || []).find(p => p.id === id);
+    else preset = presetList(store, scope, ownerKey).find(p => p.id === id);
+    if (!preset) throw new Error('Dieses Preset gibt es nicht mehr.');
+    const count = applyPresetValues(controlsDir(ownerKey), preset.values);
+    store.applied = { ...(store.applied || {}), [ownerKey]: { source: scope === 'server' ? 'server' : scope, id } };
+    writeJsonFile(gfxPresetsPath(), store);
+    return { success: true, count };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
+// Die Server-Presets (Entwurf der Testinstanz) ins Manifest. Ersetzt die bisherige Liste.
+handleAdmin('graphics-presets-publish', async () => {
+  const config = getGithubConfig();
+  try {
+    if (!config.token) throw new Error('Es ist noch kein GitHub-Token hinterlegt.');
+    const store = readGfxPresets();
+    const presets = (Array.isArray(store.admin) ? store.admin : []).map(({ id, name, values }) => ({ id, name, values }));
+    const endpoint = `/repos/${config.owner}/${config.repo}/contents/${MANIFEST_FILE}`;
+    const current = await githubRequest(`${endpoint}?ref=${encodeURIComponent(config.branch)}`);
+    if (current.status === 404) throw new Error('Im Repository gibt es noch kein Manifest. Veröffentliche zuerst das Modpack.');
+    if (!current.ok) throw new Error(describeGithubError(current, config));
+    const remote = JSON.parse(Buffer.from(current.data.content, 'base64').toString('utf8'));
+    const manifest = { ...remote };
+    if (presets.length) manifest.graphicsPresets = presets; else delete manifest.graphicsPresets;
+    const put = await githubRequest(endpoint, { method: 'PUT', body: { message: 'server: Grafik-Voreinstellungen', content: Buffer.from(JSON.stringify(manifest, null, 2) + '\n', 'utf8').toString('base64'), branch: config.branch, sha: current.data.sha } });
+    if (!put.ok) throw new Error(describeGithubError(put, config));
+    try { writeJsonFile(manifestCachePath(), manifest); } catch (_e) { /* Cache ist nur eine Zugabe */ }
+    return { success: true, count: presets.length };
   } catch (err) {
     return { success: false, error: err.message };
   }
@@ -4154,6 +4290,7 @@ handleAdmin('modpack-publish', async (event, { bumpType = 'patch', customVersion
       ...(draft.controls ? { controls: draft.controls } : {}),
       ...(remote?.packPreset ? { packPreset: remote.packPreset } : {}),
       ...(remote?.graphics ? { graphics: remote.graphics } : {}),
+      ...(remote?.graphicsPresets ? { graphicsPresets: remote.graphicsPresets } : {}),
       mods: activeMods,
       resourcepacks: (draft.resourcepacks || []).filter(r => !r.disabled),
       shaderpacks: (draft.shaderpacks || []).filter(s => !s.disabled),

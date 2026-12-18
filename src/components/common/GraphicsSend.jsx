@@ -19,7 +19,8 @@ export default function GraphicsSend({ tab, name, groups, unsaved, setNote }) {
   }, []);
 
   const entry = published?.[tab];
-  const changed = entry && groups.flatMap(g => g.settings).some(s => s.id in (entry.values || {}) && entry.values[s.id] !== s.value);
+  const differing = entry ? groups.flatMap(g => g.settings).filter(s => s.id in (entry.values || {}) && entry.values[s.id] !== s.value).length : 0;
+  const changed = differing > 0;
 
   const send = async (mode) => {
     const text = {
@@ -54,7 +55,8 @@ export default function GraphicsSend({ tab, name, groups, unsaved, setNote }) {
             : 'Noch nicht gesendet.'}
         </small>
         {unsaved && <small className="gfx-warn"><AlertCircle size={12} />Speichere zuerst, gesendet wird der gespeicherte Stand.</small>}
-        {!unsaved && changed && <small className="gfx-warn"><AlertCircle size={12} />Seit dem Senden geändert.</small>}
+        {entry && !changed && <small><Check size={12} /> Veröffentlicht · Testinstanz stimmt überein.</small>}
+        {entry && changed && <small className="gfx-warn"><AlertCircle size={12} />Veröffentlicht · weicht ab ({differing} {differing === 1 ? 'Wert' : 'Werte'}).</small>}
       </div>
       {MODES.map(([mode, label, Icon]) => (
         <button key={mode} type="button" aria-pressed={entry?.mode === mode} className={entry?.mode === mode ? 'btn-primary' : 'btn-secondary'} disabled={blocked} onClick={() => send(mode)}>

@@ -66,6 +66,7 @@
       "src/utils/configParser.js",
       "modResolver.js",
       "zipPeek.js",
+      "shaderOptions.js",
       "hashWorker.js",
       "clientDefaults.js",
       "serverStore.js",

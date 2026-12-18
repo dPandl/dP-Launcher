@@ -5,6 +5,7 @@ import os from 'os';
 import path from 'path';
 import { moveToLocalTrash } from './localFiles.js';
 import { peekZip } from './zipPeek.js';
+import { shaderValues, shaderUsable, ownShaderIds, writeShaderIds } from './shaderOptions.js';
 
 const toggle = (key, label, hint) => ({ key, label, hint, type: 'toggle' });
 const range = (key, label, min, max, step, extra = {}) => ({ key, label, min, max, step, type: 'range', ...extra });
@@ -73,7 +74,7 @@ const off = (settings, extra) => settings.map(s => ({ ...s, ...extra }));
 
 // mod: Anfang des Dateinamens der Mod. Ohne passende, aktive Mod gibt es die Gruppe nicht.
 // tab: mehrere Gruppen teilen sich einen Reiter. insert: Wert, den die Mod erst beim Ändern in die Datei schreibt.
-const groups = (dir) => [
+const rawGroups = (dir) => [
   { id: 'iris', title: 'Shader (Iris)', mod: /^iris[-_]/i, file: 'config/iris.properties', format: 'properties',
     note: 'Die Einstellungen innerhalb eines Shaderpakets änderst du weiterhin im Spiel.', settings: [
     toggle('enableShaders', 'Shader einschalten', 'Stürzt das Spiel mit einem Shader ab, schalte ihn hier aus.'),
@@ -152,8 +153,193 @@ const groups = (dir) => [
     select('tnt', 'Leuchten von TNT', [['"off"', 'Aus'], ['"simple"', 'Einfach'], ['"fancy"', 'Schön']]),
     toggle('water_sensitive_check', 'Unter Wasser erlischt Feuerlicht'),
     toggle('beam', 'Licht von Leuchtfeuer-Strahlen')
+  ] },
+  // ─── Eigene dP-Mods: alle in einem Reiter „dP-Mods“ (tab), Gruppe nur mit Mod und vorhandener Config ───
+  { id: 'dpseasons', tab: 'dpmods', title: 'dPSeasons', mod: /^dpseasons/i, file: 'config/dpseasons-client.properties', format: 'properties', settings: [
+    toggle('fakeSnow', 'Schnee im Bild', 'Aus: keine Schneeschicht, nur verschneites Gras und bereifte Pflanzen. Echter Schnee bleibt sichtbar.')
+  ] },
+  { id: 'dparcade', tab: 'dpmods', title: 'dPArcade', mod: /^dparcade/i, file: 'config/dparcade.json', format: 'json', settings: [
+    select('screenFilter', 'Bildfilter', [['0', 'Aus'], ['1', 'Schwach'], ['2', 'Stark']], 'Bildfilter auf den Bildschirmen der Konsolen und Automaten.'),
+    select('liveView', 'Spiele anderer live', [['0', 'Aus'], ['1', 'Nur Bild'], ['2', 'Bild und Ton']], 'Ob du an Automaten anderer Spieler deren Bild und Ton mitbekommst.')
+  ] },
+  { id: 'dpview', tab: 'dpmods', title: 'Sichtweite für Waren und Deko (dreamPay und dPDecorations)', mod: /^(dpdecorations|dreampay|dp[_-]?shops)/i, file: 'config/dp_view.json', format: 'json',
+    note: 'Beide Mods teilen sich diese Werte.', settings: [
+    range('items', 'Sichtweite Gegenstände', 8, 64, 1, { unit: 'Blöcke', hint: 'Wie weit abgelegte Waren und Deko gezeichnet werden. Weniger bringt mehr FPS.' }),
+    range('height', 'Höhe (hoch und runter)', 2, 24, 1, { unit: 'Blöcke', hint: 'Wie weit über und unter dir diese Gegenstände noch gezeichnet werden.' }),
+    toggle('cover', 'Decke und Boden blenden aus', 'Eine geschlossene Decke über dir oder ein Boden unter dir blendet aus, was dahinter liegt.')
+  ] },
+  { id: 'dreampay', tab: 'dpmods', title: 'dreamPay', mod: /^(dreampay|dp[_-]?shops)/i, file: 'config/dp_shops_view.json', format: 'json', settings: [
+    range('text', 'Preisschrift', 4, 32, 1, { unit: 'Blöcke', hint: 'Wie weit um dich die Preise an Shops gezeichnet werden.' }),
+    range('lock', 'Schlösser', 4, 40, 1, { unit: 'Blöcke', hint: 'Wie weit um dich die Schlösser verschlossener Shops gezeichnet werden.' })
+  ] },
+  { id: 'dpautomobility', tab: 'dpmods', title: 'dPAutomobility (Fahrzeuglicht und Rauch)', mod: /^dpautomobility/i, file: 'config/automobility-vehicle-effects.json', format: 'json',
+    note: 'Die Voreinstellung gilt nur, solange „Eigene Werte verwenden“ aus ist. Bei den Autos gilt: nächste + zusätzlich im Blick höchstens 7, sonst verwirft die Mod die Datei.', settings: [
+    ...section('Voreinstellung', [
+      select('quality', 'Lichtqualität', [['"POTATO"', 'Kartoffel'], ['"ECONOMY"', 'Sparsam'], ['"BALANCED"', 'Ausgewogen'], ['"HIGH"', 'Hoch']], 'Scheinwerfer, Lichtkegel und Lichtschein farbiger Lampen.')
+    ]),
+    ...section('Eigene Werte', [
+      toggle('customEnabled', 'Eigene Werte verwenden', 'Ein: die Werte darunter gelten statt der Voreinstellung.'),
+      range('priorityFullCars', 'Volles Licht: nächste Autos', 1, 7, 1, { unit: 'Autos', hint: 'Dein eigenes und die nächsten Autos mit Fahrer.' }),
+      range('visibleFullCars', 'Volles Licht: zusätzlich im Blick', 0, 6, 1, { unit: 'Autos' }),
+      range('coneCars', 'Lichtkegel', 0, 7, 1, { unit: 'Autos', hint: 'Weitere Autos mit einfachem Lichtkegel statt vollem Licht.' }),
+      select('spillPreset', 'Lichtschein', [['"OFF"', 'Aus'], ['"LIMITED"', 'Wenig'], ['"BALANCED"', 'Mittel'], ['"HIGH"', 'Viel']], 'Wie stark farbige Lampen die Umgebung anleuchten.'),
+      select('driftParticlesPercent', 'Driftrauch', [['0', 'Aus'], ['25', '25 %'], ['50', '50 %'], ['100', '100 %']]),
+      toggle('exhaustSmoke', 'Auspuffrauch')
+    ])
   ] }
 ];
+
+// Einfluss auf die Leistung: high = stark, medium = mittel, low = kaum. Was hier fehlt, hat keinen Leistungsbezug.
+const PERF = {
+  vanilla: {
+    maxFps: ['low', 'Nur eine Obergrenze: Sie hält die Grafikkarte kühler, bringt aber keine zusätzlichen FPS.'],
+    enableVsync: ['low', 'Begrenzt die Bildrate auf den Bildschirm und spart so etwas Grafikkarte.'],
+    renderDistance: ['high', 'Belastet Grafikkarte und Prozessor stark: Weniger Chunks helfen auf dem Steam Deck am meisten.'],
+    simulationDistance: ['medium', 'Belastet den Prozessor: Weniger berechnete Chunks helfen spürbar.'],
+    entityDistanceScaling: ['medium', 'Belastet Prozessor und Grafikkarte: Weniger Sichtweite für Wesen hilft in Farmen und bei Tieren.'],
+    biomeBlendRadius: ['medium', 'Belastet den Prozessor beim Laden von Chunks: Kleiner hilft spürbar beim Laufen.'],
+    prioritizeChunkUpdates: ['low', 'Ändert nur, wie schnell Blöcke neu gezeichnet werden.'],
+    chunkSectionFadeInTime: ['low', 'Nur ein Effekt beim Laden von Chunks.'],
+    ao: ['medium', 'Belastet die Grafikkarte etwas: Ausschalten bringt ein paar FPS.'],
+    textureFiltering: ['medium', 'Belastet die Grafikkarte: Aus oder RGSS statt Anisotrop spart etwas.'],
+    maxAnisotropyBit: ['low', 'Belastet die Grafikkarte nur wenig.'],
+    mipmapLevels: ['low', 'Belastet die Grafikkarte kaum.'],
+    cutoutLeaves: ['low', 'Durchsichtige Blätter kosten nur etwas Grafikkarte.'],
+    improvedTransparency: ['medium', 'Belastet die Grafikkarte: Ausschalten hilft bei viel Wasser und Glas.'],
+    renderClouds: ['low', 'Wolken kosten nur wenig Grafikkarte.'],
+    cloudRange: ['low', 'Weniger Wolkenweite spart nur wenig.'],
+    weatherRadius: ['low', 'Regen und Schnee kosten nur wenig Grafikkarte.'],
+    particles: ['medium', 'Belastet Prozessor und Grafikkarte, wenn viel los ist: Weniger Partikel helfen in Kämpfen und Farmen.'],
+    entityShadows: ['low', 'Die Schatten kosten nur wenig Grafikkarte.'],
+    vignette: ['low', 'Kostet kaum Leistung.'],
+    fovEffectScale: ['low', 'Nur ein Effekt, ohne spürbaren Einfluss.'],
+    screenEffectScale: ['low', 'Nur ein Effekt, ohne spürbaren Einfluss.'],
+    menuBackgroundBlurriness: ['low', 'Betrifft nur Menüs.'],
+    fov: ['low', 'Ein größeres Sichtfeld zeigt mehr und kostet etwas Grafikkarte.']
+  },
+  iris: {
+    enableShaders: ['high', 'Shader belasten die Grafikkarte sehr stark: Ausschalten bringt auf dem Steam Deck oft das meiste.'],
+    maxShadowRenderDistance: ['high', 'Belastet die Grafikkarte stark: Eine kleinere Schattenweite hilft spürbar.']
+  },
+  voxy: {
+    enabled: ['high', 'Die Fernsicht belastet Grafikkarte und Arbeitsspeicher stark: Aus bringt viel, aber du siehst weniger weit.'],
+    enable_rendering: ['high', 'Die ferne Landschaft belastet die Grafikkarte stark: Aus bringt viel.'],
+    section_render_distance: ['high', 'Belastet Grafikkarte und Arbeitsspeicher stark: Eine kleinere Weite hilft spürbar.'],
+    sub_division_size: ['medium', 'Mehr Detail in der Ferne kostet Grafikkarte: Größere Werte sparen etwas.'],
+    fog_mode: ['low', 'Ändert nur die Optik der Ferne.'],
+    ssao_mode: ['medium', 'Belastet die Grafikkarte: Eine einfachere Stufe spart etwas.'],
+    service_threads: ['medium', 'Mehr Threads laden die Ferne schneller, belasten aber den Prozessor.'],
+    dont_use_sodium_builder_threads: ['low', 'Beeinflusst nur das Ruckeln bei schneller Bewegung.'],
+    ingest_enabled: ['medium', 'Das Speichern der Gegend belastet Prozessor und Festplatte beim Erkunden.'],
+    receive: ['medium', 'Die Daten vom Server belasten Netzwerk und Arbeitsspeicher etwas.'],
+    distance_chunks: ['high', 'Belastet Netzwerk, Arbeitsspeicher und Grafikkarte: Eine kleinere Weite hilft spürbar.'],
+    radius: ['high', 'Die Vorberechnung belastet Prozessor und Festplatte stark: Ein kleinerer Radius hilft.'],
+    threads: ['medium', 'Mehr Threads belasten den Prozessor beim Vorberechnen.'],
+    horizonEnabled: ['medium', 'Das Ferngelände kostet Prozessor und Speicherplatz.'],
+    detailDistance: ['high', 'Ein breiter Ring braucht viel Rechenzeit und Speicherplatz.'],
+    horizonDistanceK: ['medium', 'Ein weiterer Horizont kostet Rechenzeit und Speicherplatz.'],
+    horizonDetail: ['medium', 'Mehr Horizontdetail kostet Rechenzeit.']
+  },
+  renderscale: {
+    scale: ['high', 'Belastet die Grafikkarte stark: Eine niedrigere Auflösung bringt auf dem Steam Deck viele FPS.'],
+    irisScale: ['high', 'Belastet die Grafikkarte stark: Mit Shader hilft eine niedrigere Auflösung am meisten.'],
+    targetFrameRate: ['medium', 'Senkt die Auflösung von selbst, wenn die Bildrate fällt.'],
+    minimumScale: ['medium', 'Legt fest, wie tief die Auflösung automatisch fallen darf.'],
+    fsr: ['low', 'Kostet etwas Grafikkarte, macht das Bild aber schärfer.'],
+    downscaleFilter: ['low', 'Kostet nur wenig Grafikkarte.'],
+    sharpeningMode: ['low', 'Kostet nur wenig Grafikkarte.']
+  },
+  sodium: {
+    chunk_builder_threads: ['medium', 'Mehr Threads bauen die Welt schneller auf, belasten aber den Prozessor.'],
+    chunk_build_defer_mode: ['low', 'Ändert nur, wann neue Blöcke erscheinen.'],
+    animate_only_visible_textures: ['low', 'Spart etwas Grafikkarte.'],
+    use_entity_culling: ['medium', 'Spart Grafikkarte: Eingeschaltet lassen.'],
+    use_fog_occlusion: ['low', 'Spart etwas Grafikkarte.'],
+    use_block_face_culling: ['medium', 'Spart Grafikkarte: Eingeschaltet lassen.'],
+    use_no_error_g_l_context: ['low', 'Spart minimal Prozessor.'],
+    quad_splitting_mode: ['low', 'Kostet nur wenig Prozessor.'],
+    hidden_fluid_culling: ['low', 'Spart etwas Grafikkarte.'],
+    use_closest_point_entity_sort: ['low', 'Kostet nur wenig Prozessor.']
+  },
+  lambdynlights: {
+    mode: ['medium', 'Dynamisches Licht belastet den Prozessor: Aus oder Schnell hilft bei vielen Lichtquellen.'],
+    entities: ['medium', 'Viele leuchtende Wesen belasten den Prozessor: Ausschalten hilft in Farmen.'],
+    self: ['low', 'Nur eine Lichtquelle, kaum spürbar.'],
+    creeper: ['low', 'Kostet kaum Leistung.'],
+    tnt: ['low', 'Kostet kaum Leistung.'],
+    beam: ['low', 'Kostet kaum Leistung.']
+  },
+  dpseasons: { fakeSnow: ['low', 'Die Schneeschicht kostet etwas Grafikkarte: Aus spart ein wenig.'] },
+  dparcade: {
+    screenFilter: ['low', 'Der Filter kostet nur wenig Grafikkarte.'],
+    liveView: ['medium', 'Fremde Spiele live zu zeichnen kostet Grafikkarte und Netzwerk: Aus oder nur Bild spart.']
+  },
+  dpview: {
+    items: ['medium', 'Viele Waren und Deko in Reichweite belasten die Grafikkarte: Weniger Sichtweite bringt mehr FPS.'],
+    height: ['medium', 'Weniger Höhe blendet Gegenstände über und unter dir aus und spart Grafikkarte.'],
+    cover: ['low', 'Blendet Verdecktes aus und spart etwas Grafikkarte: Eingeschaltet lassen.']
+  },
+  dreampay: {
+    text: ['low', 'Preisschrift kostet nur wenig Grafikkarte.'],
+    lock: ['low', 'Schlösser kosten kaum Leistung.']
+  },
+  dpautomobility: {
+    quality: ['high', 'Fahrzeuglicht belastet die Grafikkarte stark: Kartoffel oder Sparsam hilft bei vielen Autos.'],
+    priorityFullCars: ['high', 'Jedes Auto mit vollem Licht kostet viel Grafikkarte.'],
+    visibleFullCars: ['high', 'Jedes weitere Auto mit vollem Licht kostet viel Grafikkarte.'],
+    coneCars: ['medium', 'Lichtkegel sind günstiger als volles Licht, kosten aber auch Grafikkarte.'],
+    spillPreset: ['medium', 'Der Lichtschein farbiger Lampen kostet Grafikkarte.'],
+    driftParticlesPercent: ['medium', 'Viel Rauch belastet Prozessor und Grafikkarte bei vielen Autos.'],
+    exhaustSmoke: ['low', 'Auspuffrauch kostet nur wenig.']
+  }
+};
+
+// Last des eingestellten Werts: l = leicht, m = mittel, h = schwer.
+// num: [a, b] Schwellen (bis a leicht, bis b mittel, darüber schwer; inv: umgekehrt, größer ist leichter).
+// map: Stufe je Auswahl. tog: [Stufe wenn an, Stufe wenn aus]. Was hier fehlt, wird nur allgemein bewertet.
+const num = (a, b, inv) => ({ type: 'num', t: [a, b], inv: Boolean(inv) });
+const map = (m) => ({ type: 'map', m });
+const tog = (on, offLevel) => ({ type: 'tog', on, off: offLevel });
+const LOAD = {
+  vanilla: {
+    maxFps: num(60, 120), enableVsync: tog('l', 'm'), renderDistance: num(8, 16), simulationDistance: num(8, 12),
+    entityDistanceScaling: num(100, 150), biomeBlendRadius: num(1, 3), weatherRadius: num(5, 8),
+    ao: tog('m', 'l'), textureFiltering: map({ '0': 'l', '1': 'm', '2': 'h' }), maxAnisotropyBit: map({ '1': 'l', '2': 'm', '3': 'h' }),
+    improvedTransparency: tog('h', 'l'), renderClouds: map({ '"true"': 'm', '"fast"': 'l', '"false"': 'l' }),
+    particles: map({ '0': 'h', '1': 'm', '2': 'l' }), entityShadows: tog('m', 'l')
+  },
+  iris: { enableShaders: tog('h', 'l'), maxShadowRenderDistance: num(4, 8) },
+  voxy: {
+    enabled: tog('h', 'l'), enable_rendering: tog('h', 'l'), section_render_distance: num(256, 768), sub_division_size: num(128, 64, true),
+    ssao_mode: map({ '"AUTO"': 'm', '"BASIC"': 'l', '"BETTER"': 'm', '"BEST"': 'h' }), receive: tog('m', 'l'),
+    distance_chunks: num(256, 768), radius: num(64, 160), detailDistance: num(64, 256), horizonEnabled: tog('m', 'l')
+  },
+  renderscale: { scale: num(75, 100), sharpeningMode: map({ '"OFF"': 'l', '"RCAS"': 'm', '"RCAS_DENOISE"': 'm' }) },
+  sodium: {
+    animate_only_visible_textures: tog('l', 'm'), use_entity_culling: tog('l', 'm'), use_fog_occlusion: tog('l', 'm'),
+    use_block_face_culling: tog('l', 'm'), hidden_fluid_culling: tog('l', 'm')
+  },
+  lambdynlights: { mode: map({ '"off"': 'l', '"fast"': 'm', '"fancy"': 'h' }), entities: tog('m', 'l') },
+  dpseasons: { fakeSnow: tog('m', 'l') },
+  dparcade: { screenFilter: map({ '0': 'l', '1': 'l', '2': 'm' }), liveView: map({ '0': 'l', '1': 'm', '2': 'm' }) },
+  dpview: { items: num(24, 40), height: num(10, 16), cover: tog('l', 'm') },
+  dpautomobility: {
+    quality: map({ '"POTATO"': 'l', '"ECONOMY"': 'l', '"BALANCED"': 'm', '"HIGH"': 'h' }),
+    priorityFullCars: num(2, 4), visibleFullCars: num(1, 3), coneCars: num(2, 4),
+    spillPreset: map({ '"OFF"': 'l', '"LIMITED"': 'l', '"BALANCED"': 'm', '"HIGH"': 'h' }),
+    driftParticlesPercent: map({ '0': 'l', '25': 'l', '50': 'm', '100': 'm' })
+  }
+};
+
+const groups = (dir) => rawGroups(dir).map(g => ({
+  ...g,
+  settings: g.settings.map(s => {
+    const p = PERF[g.id]?.[s.key];
+    if (!p) return s;
+    const load = LOAD[g.id]?.[s.key];
+    return { ...s, perf: p[0], perfHint: p[1], ...(load ? { load } : {}) };
+  })
+}));
 
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -368,9 +554,12 @@ export function readGraphics(dir) {
     try { text = fs.readFileSync(path.join(dir, group.file), 'utf8'); } catch { waiting.push(group.title); continue; }
     const settings = [];
     for (const { read, write, ...setting } of group.settings) {
-      const match = text.match(PATTERNS[group.format](setting.key));
-      if (!match && !setting.insert) continue;
-      const value = toValue({ ...setting, read }, match ? match[2].trim() : setting.insert);
+      let match, value;
+      try {
+        match = text.match(PATTERNS[group.format](setting.key));
+        if (!match && !setting.insert) continue;
+        value = toValue({ ...setting, read }, match ? match[2].trim() : setting.insert);
+      } catch { continue; }
       if (value === null) continue;
       // Ein Wert außerhalb der Auswahl (z. B. von Hand eingetragen) bleibt wählbar
       const options = setting.options && !setting.options.some(([id]) => id === value) ? [...setting.options, [value, value.replace(/"/g, '') || 'Keins']] : setting.options;
@@ -426,10 +615,39 @@ export function modpackChanges(dir, manifest) {
 const LOCAL_ONLY = new Set(['vanilla.fullscreen', 'vanilla.exclusiveFullscreen', 'vanilla.guiScale', 'voxy.service_threads', 'voxygen.threads', 'sodium.chunk_builder_threads']);
 
 export function tabValues(dir, tab) {
+  if (tab === 'shaderopts') {
+    // Optionen des aktiven Shaderpakets, je Paket getrennt (die Kennung enthält den Paketnamen)
+    const values = shaderValues(dir);
+    if (!Object.keys(values).length) throw new Error('Es ist kein Shaderpaket mit Optionen aktiv.');
+    return values;
+  }
   const settings = readGraphics(dir).groups.filter(g => g.tab === tab).flatMap(g => g.settings);
   const values = Object.fromEntries(settings.filter(s => !LOCAL_ONLY.has(s.id)).map(s => [s.id, s.value]));
   if (!Object.keys(values).length) throw new Error('In diesem Reiter gibt es nichts zu senden.');
   return values;
+}
+
+// Voreinstellungen: alle Grafikwerte je Reiter, ohne rechnerabhängige. { "<reiter>": { "<id>": wert } }
+export function presetSnapshot(dir) {
+  const result = {};
+  for (const group of readGraphics(dir).groups) {
+    const values = Object.fromEntries(group.settings.filter(s => !LOCAL_ONLY.has(s.id)).map(s => [s.id, s.value]));
+    if (Object.keys(values).length) result[group.tab] = { ...(result[group.tab] || {}), ...values };
+  }
+  try {
+    const shader = shaderValues(dir);
+    if (Object.keys(shader).length) result.shaderopts = shader;
+  } catch { /* Shader ist nur eine Zugabe */ }
+  if (!Object.keys(result).length) throw new Error('Es gibt noch keine Grafikwerte zum Speichern.');
+  return result;
+}
+
+// Setzt nur die Werte des Presets, die es hier gibt und abweichen. Alles andere bleibt.
+export function applyPresetValues(dir, values) {
+  const flat = Object.assign({}, ...Object.values(values || {}).filter(v => v && typeof v === 'object'));
+  const { changes } = usable(dir, flat);
+  writeGraphics(dir, changes);
+  return Object.keys(changes).length;
 }
 
 export function optionsVersion(dir) {
@@ -452,12 +670,19 @@ function usable(dir, values) {
       changes[shown.id] = value;
     }
   }
+  try {
+    const shader = shaderUsable(dir, values);
+    Object.assign(changes, shader.changes);
+    same.push(...shader.same);
+  } catch { /* Shader ist nur eine Zugabe */ }
   return { changes, same };
 }
 
 // Was der Spieler schon hat. Vor dem Schreiben der Modpack-Configs abfragen.
 export function ownGraphics(dir) {
-  return new Set(readGraphics(dir).groups.flatMap(g => g.settings).map(s => s.id));
+  const own = new Set(readGraphics(dir).groups.flatMap(g => g.settings).map(s => s.id));
+  try { for (const id of ownShaderIds(dir)) own.add(id); } catch { /* egal */ }
+  return own;
 }
 
 // Beim Spielstart. Fehlt eine Config noch (die Mod legt sie erst im Spiel an), kommt der Wert beim nächsten Start.
@@ -507,6 +732,11 @@ export function applyPublishedGraphics(dir, graphics, own = ownGraphics(dir)) {
 }
 
 export function writeGraphics(dir, changes) {
+  const shader = Object.fromEntries(Object.entries(changes || {}).filter(([id]) => id.startsWith('shader:')));
+  if (Object.keys(shader).length) {
+    changes = Object.fromEntries(Object.entries(changes).filter(([id]) => !id.startsWith('shader:')));
+    writeShaderIds(dir, shader);
+  }
   const current = readGraphics(dir);
   const specs = groups(dir);
   const files = new Map(); // Datei -> neuer Inhalt

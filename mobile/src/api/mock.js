@@ -329,6 +329,8 @@ export function createMockApi() {
       { id: 'iris.enableShaders', label: 'Shader einschalten', type: 'toggle', value: false, hint: 'Stürzt das Spiel mit einem Shader ab, schalte ihn hier aus.' },
       { id: 'iris.shaderPack', label: 'Shaderpaket', type: 'select', value: 'photon_v1.4.zip', options: [['photon_v1.4.zip', 'photon_v1.4'], ['ComplementaryReimagined_r5.10.zip', 'ComplementaryReimagined_r5.10']] },
       { id: 'vanilla.maxFps', label: 'Maximale Bildrate', type: 'range', value: 260, min: 10, max: 260, step: 10, unit: 'FPS', maxLabel: 'Unbegrenzt' }] }] }),
+    getShaderOptions: async () => ({ success: true, state: 'none', message: 'Es ist kein Shaderpaket gewählt.' }),
+    setShaderOptions: async () => ({ success: true }),
     setGraphics: async () => ({ success: true }),
     activatePreset: async () => ({ success: true }),
     publishPreset: async () => ({ success: true, relPath: 'dppresets/presets/demo.json' }),
