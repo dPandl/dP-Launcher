@@ -107,6 +107,10 @@ try {
     log("Prüfe die hochgeladenen Dateien und gebe das Release frei...");
     const { owner, repo } = packageJson.build.publish;
     await finalizeRelease({ owner, repo, version, token: process.env.GH_TOKEN });
+
+    // Die Webseite zeigt auf die Dateien dieser Version, deshalb erst nach der Freigabe
+    log("Veröffentliche die Webseite auf GitHub Pages...");
+    execSync('npx gh-pages -d dist -b gh-pages', { stdio: 'inherit', cwd: rootDir });
   }
 
   log(`Erfolgreich abgeschlossen für v${version}!`);
