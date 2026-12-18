@@ -162,7 +162,7 @@ export async function updateModInDraft(draft, slug, { versionId, fallback = fals
             items.push({ title: `${u.name} auf ${v(u.to)} aktualisieren?`, text: `Geht nicht: ${list(step.blockedBy)} funktioniert nicht mit ${u.name} ${v(u.to)}.` });
           } else {
             const against = prev.length ? list(prev.map(p => ({ name: p.name, version: p.to }))) : target;
-            items.push({ title: `${u.name} aktualisieren?`, text: newer ? `Geht nicht: Auch die neueste Version ${v(u.to)} funktioniert nicht mit ${against}.` : `Geht nicht: Es gibt keine neuere Version.` });
+            items.push({ title: `${u.name} aktualisieren?`, text: newer ? (step.reason ? `Geht nicht: Die neueste Version ${v(u.to)} passt nicht – ${step.reason}.` : `Geht nicht: Auch die neueste Version ${v(u.to)} funktioniert nicht mit ${against}.`) : `Geht nicht: Es gibt keine neuere Version.` });
           }
           waitingFor = [u.name];
         });
