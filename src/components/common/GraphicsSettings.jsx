@@ -56,10 +56,14 @@ export default function GraphicsSettings({ ownerKey, canShare = true }) {
   const admin = ownerKey === 'test';
   const [data, setData] = useState(null); // null: lädt
   const [changes, setChanges] = useState({});
+  const [shader, setShader] = useState({}); // ungespeicherte Shader-Optionen je Paket: { [paket]: changes }
+  const [shaderVer, setShaderVer] = useState(0);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState(null); // { text, error }
   const [tab, setTab] = useState('');
   const [onlyHigh, setOnlyHigh] = useState(false);
+
+  const clearShader = () => { setShader({}); setShaderVer(v => v + 1); };
 
   const load = async () => {
     const res = await window.electronAPI?.getGraphics?.(ownerKey);
@@ -70,7 +74,7 @@ export default function GraphicsSettings({ ownerKey, canShare = true }) {
     }
   };
 
-  useEffect(() => { setData(null); setChanges({}); setNote(null); load(); }, [ownerKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setData(null); setChanges({}); clearShader(); setNote(null); load(); }, [ownerKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const set = (setting, value) => {
     setNote(null);
@@ -81,14 +85,33 @@ export default function GraphicsSettings({ ownerKey, canShare = true }) {
     });
   };
 
+  // Speichert alles Ungespeicherte. Zuerst die Shader-Optionen aller Pakete mit Änderungen, dann die übrigen Werte.
+  const saveAll = async () => {
+    try {
+      for (const [pack, packChanges] of Object.entries(shader)) {
+        if (!Object.keys(packChanges).length) continue;
+        const res = await window.electronAPI.setShaderOptions(ownerKey, pack, packChanges);
+        if (!res?.success) return { success: false, error: res?.error || 'Das Speichern hat nicht geklappt.' };
+        setShader(prev => { const { [pack]: _done, ...rest } = prev; return rest; });
+      }
+      if (Object.keys(changes).length) {
+        const res = await window.electronAPI.setGraphics(ownerKey, changes);
+        if (!res?.success) return { success: false, error: res?.error || 'Das Speichern hat nicht geklappt.' };
+        setChanges({});
+      }
+      setShaderVer(v => v + 1);
+      await load();
+      return { success: true };
+    } catch (err) {
+      return { success: false, error: err.message || 'Das Speichern hat nicht geklappt.' };
+    }
+  };
+
   const save = async () => {
     setBusy(true);
     try {
-      const res = await window.electronAPI.setGraphics(ownerKey, changes);
-      if (!res?.success) { setNote({ text: res?.error || 'Das Speichern hat nicht geklappt.', error: true }); return; }
-      await load();
-      setChanges({});
-      setNote({ text: 'Gespeichert. Gilt beim nächsten Spielstart.' });
+      const res = await saveAll();
+      setNote(res.success ? { text: 'Gespeichert. Gilt beim nächsten Spielstart.' } : { text: res.error, error: true });
     } finally {
       setBusy(false);
     }
@@ -117,18 +140,18 @@ export default function GraphicsSettings({ ownerKey, canShare = true }) {
     try {
       const res = await window.electronAPI.resetGraphics(ownerKey);
       if (!res?.success) { setNote({ text: res?.error || 'Das Zurücksetzen hat nicht geklappt.', error: true }); return; }
-      setChanges({});
-      await load();
+      await afterLoad();
       setNote({ text: 'Auf die Vorgaben zurückgesetzt. Gilt beim nächsten Spielstart.' });
     } finally {
       setBusy(false);
     }
   };
 
-  const afterLoad = async () => { setChanges({}); await load(); };
+  const afterLoad = async () => { setChanges({}); clearShader(); await load(); };
 
   if (!data) return <div className="gfx-note"><RefreshCw size={13} className="spin" /><span>Wird gelesen …</span></div>;
-  const count = Object.keys(changes).length;
+  const normalCount = Object.keys(changes).length;
+  const count = normalCount + Object.values(shader).reduce((n, c) => n + Object.keys(c).length, 0); // alle ungespeicherten Änderungen
   const names = [...new Set(data.groups.map(g => g.tab || g.id))];
   const tabs = [
     { id: 'gfxpresets', label: 'Voreinstellungen' },
@@ -224,9 +247,9 @@ export default function GraphicsSettings({ ownerKey, canShare = true }) {
         </section>
       ))}
 
-      {isShader && <ShaderOptions key={ownerKey} ownerKey={ownerKey} admin={admin} onlyHigh={onlyHigh} setNote={setNote} />}
+      {isShader && <ShaderOptions key={ownerKey} ownerKey={ownerKey} admin={admin} onlyHigh={onlyHigh} setNote={setNote} staged={shader} setStaged={setShader} version={shaderVer} />}
 
-      {isPresets && <GraphicsPresets key={ownerKey} ownerKey={ownerKey} groups={data.groups} reload={load} setNote={setNote} />}
+      {isPresets && <GraphicsPresets key={ownerKey} ownerKey={ownerKey} groups={data.groups} unsaved={count} saveAll={saveAll} discard={afterLoad} setNote={setNote} />}
 
       {current === 'presets' && <PackPresets key={ownerKey} ownerKey={ownerKey} presets={data.presets} choices={data.packs || { available: [], current: [] }} reload={load} setNote={setNote} />}
 
@@ -237,7 +260,7 @@ export default function GraphicsSettings({ ownerKey, canShare = true }) {
 
       </div>
 
-      {(note || count > 0 || !noActions) && <div className="gfx-footer">
+      {(note || normalCount > 0 || !noActions) && <div className="gfx-footer">
         {!noActions && data.reset != null && (
           <button type="button" className="btn-secondary gfx-reset" onClick={reset} disabled={busy || !data.reset} title={data.reset ? `${data.reset} Werte weichen von den Vorgaben ab` : 'Entspricht den Vorgaben'}>
             <RotateCcw size={15} />
@@ -245,7 +268,7 @@ export default function GraphicsSettings({ ownerKey, canShare = true }) {
           </button>
         )}
         {note && <div className={`gfx-note ${note.error ? 'error' : ''}`}>{note.error ? <AlertCircle size={13} /> : <Check size={13} />}<span>{note.text}</span></div>}
-        {(!noActions || count > 0) && <button type="button" className="btn-primary" onClick={save} disabled={busy || !count}>
+        {(!noActions || normalCount > 0) && <button type="button" className="btn-primary" onClick={save} disabled={busy || !count}>
           {busy ? <RefreshCw size={15} className="spin" /> : <Save size={15} />}
           <span>Grafik speichern{count ? ` (${count})` : ''}</span>
         </button>}

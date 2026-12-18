@@ -252,7 +252,7 @@ export function createRemoteApi() {
     resetGraphics: (ownerKey) => invoke('graphics-reset', ownerKey),
     savePreset: (ownerKey, preset) => invoke('graphics-preset-save', { ownerKey, preset }),
     deletePreset: (ownerKey, id) => invoke('graphics-preset-delete', { ownerKey, id }),
-    getShaderOptions: (ownerKey) => invoke('shader-options-get', ownerKey),
+    getShaderOptions: (ownerKey, pack) => invoke('shader-options-get', ownerKey, pack),
     setShaderOptions: (ownerKey, pack, changes) => invoke('shader-options-set', { ownerKey, pack, changes }),
     getGraphics: (ownerKey) => invoke('graphics-get', ownerKey),
     setGraphics: (ownerKey, changes) => invoke('graphics-set', { ownerKey, changes }),

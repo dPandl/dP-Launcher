@@ -9,6 +9,7 @@ const PERF_CLASS = { h: 'high', m: 'medium', l: 'low' };
 const LOAD_TEXT = { h: 'schwer', m: 'mittel', l: 'leicht' };
 const LOAD_CLASS = { h: 'high', m: 'medium', l: 'low' };
 const RANK = { l: 0, m: 1, h: 2 };
+const NONE = {};
 
 const same = (a, b) => {
   if (String(a) === String(b)) return true;
@@ -29,25 +30,34 @@ function loadOf(option, value) {
   return { cls: LOAD_CLASS[level], text: LOAD_TEXT[level], title: `${lighter.length ? `Leichter: ${shown}${lighter.length > 4 ? ' …' : ''}` : 'Das ist schon die leichteste Wahl.'} (geschätzt)` };
 }
 
-export default function ShaderOptions({ ownerKey, admin, onlyHigh, setNote }) {
+// staged: { [paket]: changes } liegt in GraphicsSettings, damit ungespeicherte Werte Paket- und Reiterwechsel überstehen. version: Neuladen nach Speichern/Verwerfen.
+export default function ShaderOptions({ ownerKey, admin, onlyHigh, setNote, staged, setStaged, version }) {
   const [info, setInfo] = useState(null);
-  const [changes, setChanges] = useState({});
+  const [want, setWant] = useState(''); // gewähltes Paket ('' = aktives)
+  const pack = info?.pack;
+  const changes = (pack && staged[pack]) || NONE;
+  const setChanges = (next) => setStaged(prev => {
+    const value = typeof next === 'function' ? next(prev[pack] || {}) : next;
+    const { [pack]: _old, ...rest } = prev;
+    return Object.keys(value).length ? { ...rest, [pack]: value } : rest;
+  });
   const [trail, setTrail] = useState([]); // geöffnete Menüseiten
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const res = await window.electronAPI?.getShaderOptions?.(ownerKey);
+      const res = await window.electronAPI?.getShaderOptions?.(ownerKey, want);
       setInfo(res?.success ? res : { state: 'error', message: res?.error || 'Die Shader-Optionen sind nach einem Neustart des Launchers verfügbar.' });
     } catch (err) {
       setInfo({ state: 'error', message: err.message });
     }
-  }, [ownerKey]);
+  }, [ownerKey, version, want]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => { setInfo(null); setChanges({}); setTrail([]); load(); }, [load]);
+  useEffect(() => { setInfo(null); setTrail([]); load(); }, [load]);
 
   const eff = useMemo(() => (info?.values ? { ...info.values, ...changes } : {}), [info, changes]);
-  const count = Object.keys(changes).length;
+  const count = Object.values(staged).reduce((n, c) => n + Object.keys(c).length, 0);
+  const packCount = Object.keys(changes).length;
 
   const stage = (name, value) => {
     setNote?.(null);
@@ -61,10 +71,12 @@ export default function ShaderOptions({ ownerKey, admin, onlyHigh, setNote }) {
   const save = async () => {
     setBusy(true);
     try {
-      const res = await window.electronAPI.setShaderOptions(ownerKey, info.pack, changes);
-      if (!res?.success) { setNote?.({ text: res?.error || 'Das Speichern hat nicht geklappt.', error: true }); return; }
+      for (const [name, packChanges] of Object.entries(staged)) {
+        const res = await window.electronAPI.setShaderOptions(ownerKey, name, packChanges);
+        if (!res?.success) { setNote?.({ text: res?.error || 'Das Speichern hat nicht geklappt.', error: true }); await load(); return; }
+        setStaged(prev => { const { [name]: _done, ...rest } = prev; return rest; });
+      }
       await load();
-      setChanges({});
       setNote?.({ text: 'Gespeichert. Gilt beim nächsten Spielstart.' });
     } finally {
       setBusy(false);
@@ -72,8 +84,26 @@ export default function ShaderOptions({ ownerKey, admin, onlyHigh, setNote }) {
   };
 
   if (!info) return <div className="gfx-note"><RefreshCw size={13} className="spin" /><span>Wird gelesen …</span></div>;
+  const packs = info.packs || [];
+  const choose = (
+    packs.length > 0 && (
+      <div className="gfx-row">
+        <div className="gfx-label"><span>Shader</span></div>
+        <Dropdown value={info.pack || ''} onChange={(e) => { setTrail([]); setNote?.(null); setWant(e.target.value); }} style={{ width: '100%' }}>
+          {!info.pack && <option value="">Bitte wählen</option>}
+          {packs.map(p => <option key={p.file} value={p.file}>{p.label}{p.active ? ' (aktiv)' : ''}{staged[p.file] ? ' (geändert)' : ''}</option>)}
+        </Dropdown>
+        {info.pack && info.pack !== info.activePack && <small>Dieser Shader ist in Iris nicht aktiv. Du stellst nur seine Werte ein, gewählt wird er weiter im Reiter „Iris“.</small>}
+      </div>
+    )
+  );
   if (info.state !== 'ok') {
-    return <div className="gfx-note"><AlertCircle size={13} /><span>{info.message || 'Die Shader-Optionen sind hier nicht verfügbar.'}</span></div>;
+    return (
+      <>
+        {choose && <section className="gfx-group">{choose}</section>}
+        <div className="gfx-note"><AlertCircle size={13} /><span>{info.message || 'Die Shader-Optionen sind hier nicht verfügbar.'}</span></div>
+      </>
+    );
   }
 
   const profiles = info.profiles || [];
@@ -147,12 +177,13 @@ export default function ShaderOptions({ ownerKey, admin, onlyHigh, setNote }) {
 
   return (
     <>
-      {admin && (
-        <GraphicsSend tab="shaderopts" name="Shader" groups={[{ settings: sendSettings }]} unsaved={count > 0} setNote={setNote} />
+      {admin && info.pack === info.activePack && (
+        <GraphicsSend tab="shaderopts" name="Shader" groups={[{ settings: sendSettings }]} unsaved={packCount > 0} setNote={setNote} />
       )}
       <section className="gfx-group">
         <h3>{info.packLabel}</h3>
-        {!info.enabled && <div className="gfx-note"><Info size={13} /><span>Der Shader ist ausgeschaltet. Die Werte gelten, sobald du ihn im Reiter „Iris“ einschaltest.</span></div>}
+        {choose}
+        {!info.enabled && info.pack === info.activePack && <div className="gfx-note"><Info size={13} /><span>Der Shader ist ausgeschaltet. Die Werte gelten, sobald du ihn im Reiter „Iris“ einschaltest.</span></div>}
         {profiles.length > 0 && (
           <div className="gfx-row">
             <div className="gfx-label">

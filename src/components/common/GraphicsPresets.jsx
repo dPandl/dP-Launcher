@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { SlidersHorizontal, Check, Plus, Pencil, Trash2, RefreshCw, Save, Send, Play, Server, User } from 'lucide-react';
+import { SlidersHorizontal, Check, Plus, Pencil, Trash2, RefreshCw, Save, Send, Play, Server, User, Info } from 'lucide-react';
 import { appConfirm, appPrompt } from '../../utils/appDialog';
 
 // Voreinstellungen nur für Grafikwerte (nicht die Resourcepack-Presets). Spieler: Server-Presets des Admins und eigene.
 // Testinstanz: Der Admin pflegt hier die Server-Presets und lädt sie hoch.
-export default function GraphicsPresets({ ownerKey, groups, reload, setNote }) {
+export default function GraphicsPresets({ ownerKey, groups, unsaved, saveAll, discard, setNote }) {
   const admin = ownerKey === 'test';
   const [list, setList] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -37,12 +37,21 @@ export default function GraphicsPresets({ ownerKey, groups, reload, setNote }) {
     }
   };
 
+  // Ungespeichertes zuerst speichern. Klappt das nicht, gibt es keinen Preset-Schritt.
+  const withSave = async (action) => {
+    if (unsaved) {
+      const saved = await saveAll();
+      if (!saved.success) return saved;
+    }
+    return action();
+  };
+
   const edit = (scope, action, extra = {}) => window.electronAPI.editGraphicsPreset({ ownerKey, scope, action, ...extra });
 
   const create = async (scope) => {
-    const name = await appPrompt('Der aktuelle Stand der gespeicherten Grafikwerte wird als Preset abgelegt. Rechnerabhängige Werte wie Vollbild oder Threads sind nicht dabei.', { title: 'Neues Preset', placeholder: 'z. B. Niedrig', confirmLabel: 'Speichern' });
+    const name = await appPrompt(`${unsaved ? 'Deine ungespeicherten Änderungen werden zuerst gespeichert. ' : ''}Der aktuelle Stand der Grafikwerte wird als Preset abgelegt. Rechnerabhängige Werte wie Vollbild oder Threads sind nicht dabei.`, { title: 'Neues Preset', placeholder: 'z. B. Niedrig', confirmLabel: 'Speichern' });
     if (name == null) return;
-    run(() => edit(scope, 'create', { name }), () => 'Preset gespeichert.', 'Das Speichern hat nicht geklappt.');
+    run(() => withSave(() => edit(scope, 'create', { name })), () => 'Preset gespeichert.', 'Das Speichern hat nicht geklappt.');
   };
 
   const rename = async (scope, preset) => {
@@ -52,8 +61,8 @@ export default function GraphicsPresets({ ownerKey, groups, reload, setNote }) {
   };
 
   const update = async (scope, preset) => {
-    const sure = await appConfirm(`„${preset.name}“ wird mit dem aktuellen, gespeicherten Stand der Grafikwerte überschrieben.`, { title: 'Preset aktualisieren?', confirmLabel: 'Überschreiben', cancelLabel: 'Abbrechen' });
-    if (sure) run(() => edit(scope, 'update', { id: preset.id }), () => 'Preset aktualisiert.', 'Das Aktualisieren hat nicht geklappt.');
+    const sure = await appConfirm(`${unsaved ? 'Deine ungespeicherten Änderungen werden zuerst gespeichert. ' : ''}„${preset.name}“ wird mit dem aktuellen Stand der Grafikwerte überschrieben.`, { title: 'Preset aktualisieren?', confirmLabel: 'Überschreiben', cancelLabel: 'Abbrechen' });
+    if (sure) run(() => withSave(() => edit(scope, 'update', { id: preset.id })), () => 'Preset aktualisiert.', 'Das Aktualisieren hat nicht geklappt.');
   };
 
   const remove = async (scope, preset) => {
@@ -62,8 +71,12 @@ export default function GraphicsPresets({ ownerKey, groups, reload, setNote }) {
   };
 
   const apply = async (scope, preset) => {
+    if (unsaved) {
+      const sure = await appConfirm('Du hast ungespeicherte Änderungen. Sie gehen verloren, wenn du das Preset anwendest.', { title: 'Preset anwenden?', confirmLabel: 'Anwenden', cancelLabel: 'Abbrechen' });
+      if (!sure) return;
+    }
     const res = await run(() => window.electronAPI.applyGraphicsPreset({ ownerKey, scope, id: preset.id }), (r) => (r.count ? `„${preset.name}“ angewendet. Gilt beim nächsten Spielstart.` : `„${preset.name}“ passte schon.`), 'Das Anwenden hat nicht geklappt.');
-    if (res) await reload();
+    if (res) await discard();
   };
 
   const publish = async () => {
@@ -104,7 +117,8 @@ export default function GraphicsPresets({ ownerKey, groups, reload, setNote }) {
       {admin ? (
         <section className="gfx-group">
           <h3><Server size={14} style={{ verticalAlign: '-2px' }} /> Presets für die Spieler</h3>
-          <div className="gfx-note"><SlidersHorizontal size={13} /><span>Speichere zuerst die Grafikwerte in den Reitern. Ein Preset hält den gespeicherten Stand fest. „Anwenden“ setzt ihn in der Testinstanz zum Testen.</span></div>
+          <div className="gfx-note"><SlidersHorizontal size={13} /><span>Ein Preset hält den aktuellen Stand der Reiter fest, ungespeicherte Änderungen werden dabei mitgespeichert. „Anwenden“ setzt es in der Testinstanz zum Testen.</span></div>
+          {unsaved > 0 && <div className="gfx-note"><Info size={13} /><span>Ungespeicherte Änderungen: {unsaved}</span></div>}
           <div className="gfx-presets-list">
             {list.admin.map(p => row('admin', p, { manage: true }))}
             {!list.admin.length && <div className="gfx-note"><span>Noch keine Presets.</span></div>}
@@ -117,6 +131,7 @@ export default function GraphicsPresets({ ownerKey, groups, reload, setNote }) {
         </section>
       ) : (
         <>
+          {unsaved > 0 && <div className="gfx-note"><Info size={13} /><span>Ungespeicherte Änderungen: {unsaved}</span></div>}
           {list.server.length > 0 && (
             <section className="gfx-group">
               <h3><Server size={14} style={{ verticalAlign: '-2px' }} /> Vom Server</h3>

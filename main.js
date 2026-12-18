@@ -1715,10 +1715,10 @@ ipcMain.handle('graphics-set', (event, { ownerKey, changes } = {}) => {
   }
 });
 
-// Optionen des aktiven Shaderpakets (Reiter Shader). Gelesen wird direkt aus der ZIP, geschrieben nur shaderpacks/<Paket>.txt.
-ipcMain.handle('shader-options-get', (event, ownerKey) => {
+// Optionen eines Shaderpakets (Reiter Shader, ohne Angabe das aktive). Gelesen wird direkt aus der ZIP, geschrieben nur shaderpacks/<Paket>.txt.
+ipcMain.handle('shader-options-get', (event, ownerKey, pack) => {
   try {
-    return { success: true, ...readShaderOptions(controlsDir(ownerKey)) };
+    return { success: true, ...readShaderOptions(controlsDir(ownerKey), pack ? String(pack) : '') };
   } catch (err) {
     return { success: false, error: err.message };
   }
@@ -1902,7 +1902,8 @@ handleAdmin('graphics-presets-publish', async () => {
     const remote = JSON.parse(Buffer.from(current.data.content, 'base64').toString('utf8'));
     const manifest = { ...remote };
     if (presets.length) manifest.graphicsPresets = presets; else delete manifest.graphicsPresets;
-    const put = await githubRequest(endpoint, { method: 'PUT', body: { message: 'server: Grafik-Voreinstellungen', content: Buffer.from(JSON.stringify(manifest, null, 2) + '\n', 'utf8').toString('base64'), branch: config.branch, sha: current.data.sha } });
+    const body = Buffer.from(JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+    const put = await githubRequest(endpoint, { method: 'PUT', body: { message: 'server: Grafik-Voreinstellungen', content: body.toString('base64'), branch: config.branch, sha: current.data.sha } });
     if (!put.ok) throw new Error(describeGithubError(put, config));
     try { writeJsonFile(manifestCachePath(), manifest); } catch (_e) { /* Cache ist nur eine Zugabe */ }
     return { success: true, count: presets.length };
@@ -3896,20 +3897,41 @@ handleAdmin('modpack-restore-server-backup', async () => {
 
 async function githubRequest(endpoint, { method = 'GET', body = null } = {}) {
   const { token } = getGithubConfig();
-  const res = await fetch(`https://api.github.com${endpoint}`, {
-    method,
-    headers: {
-      'Accept': 'application/vnd.github+json',
-      ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
-      'User-Agent': 'Electron-Minecraft-Launcher/1.0',
-      'X-GitHub-Api-Version': '2022-11-28',
-      ...(body ? { 'Content-Type': 'application/json' } : {})
-    },
-    body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(15000)
-  });
-  const data = await res.json().catch(() => null);
-  return { ok: res.ok, status: res.status, data };
+  const call = async (url, timeout) => {
+    const res = await fetch(url, {
+      method,
+      headers: {
+        'Accept': 'application/vnd.github+json',
+        ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
+        'User-Agent': 'Electron-Minecraft-Launcher/1.0',
+        'X-GitHub-Api-Version': '2022-11-28',
+        ...(body ? { 'Content-Type': 'application/json' } : {})
+      },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(timeout)
+    });
+    const data = await res.json().catch(() => null);
+    return { ok: res.ok, status: res.status, data };
+  };
+  const result = await call(`https://api.github.com${endpoint}`, body ? 120000 : 15000);
+  // Die Contents-API liefert Dateien ab 1 MB ohne Inhalt: über die Blob-API nachladen (sha bleibt gleich, wird für PUT gebraucht)
+  const d = result.data;
+  if (method === 'GET' && result.ok && /\/contents\//.test(endpoint.split('?')[0]) && d && !Array.isArray(d) && d.type === 'file'
+      && (d.encoding === 'none' || (!d.content && d.size > 0))) {
+    const repo = endpoint.match(/^\/repos\/([^/]+\/[^/]+)\//)?.[1];
+    const fail = { ok: false, status: 502, data: { message: 'Die große Datei konnte nicht von GitHub geladen werden. Bitte versuche es erneut.' } };
+    if (!repo || !d.sha) return fail;
+    try {
+      const blob = await call(`https://api.github.com/repos/${repo}/git/blobs/${d.sha}`, 120000);
+      if (!blob.ok || blob.data?.encoding !== 'base64' || typeof blob.data.content !== 'string') return fail;
+      const text = blob.data.content.replace(/\s/g, '');
+      if (Buffer.from(text, 'base64').length !== d.size) return fail; // unvollständig
+      return { ...result, data: { ...d, content: text, encoding: 'base64' } };
+    } catch (_e) {
+      return fail;
+    }
+  }
+  return result;
 }
 
 function describeGithubError(res, { owner, repo, branch }) {

@@ -242,7 +242,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   editGraphicsPreset: (options) => ipcRenderer.invoke('graphics-presets-edit', options),
   applyGraphicsPreset: (options) => ipcRenderer.invoke('graphics-presets-apply', options),
   publishGraphicsPresets: () => ipcRenderer.invoke('graphics-presets-publish'),
-  getShaderOptions: (ownerKey) => ipcRenderer.invoke('shader-options-get', ownerKey),
+  getShaderOptions: (ownerKey, pack) => ipcRenderer.invoke('shader-options-get', ownerKey, pack),
   setShaderOptions: (ownerKey, pack, changes) => ipcRenderer.invoke('shader-options-set', { ownerKey, pack, changes }),
   getGraphics: (ownerKey) => ipcRenderer.invoke('graphics-get', ownerKey),
   setGraphics: (ownerKey, changes) => ipcRenderer.invoke('graphics-set', { ownerKey, changes }),

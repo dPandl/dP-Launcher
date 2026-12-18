@@ -5,7 +5,7 @@ import os from 'os';
 import path from 'path';
 import { moveToLocalTrash } from './localFiles.js';
 import { peekZip } from './zipPeek.js';
-import { shaderValues, shaderUsable, ownShaderIds, writeShaderIds } from './shaderOptions.js';
+import { shaderValues, shaderSnapshot, expandShaderBase, shaderUsable, ownShaderIds, writeShaderIds } from './shaderOptions.js';
 
 const toggle = (key, label, hint) => ({ key, label, hint, type: 'toggle' });
 const range = (key, label, min, max, step, extra = {}) => ({ key, label, min, max, step, type: 'range', ...extra });
@@ -635,8 +635,12 @@ export function presetSnapshot(dir) {
     if (Object.keys(values).length) result[group.tab] = { ...(result[group.tab] || {}), ...values };
   }
   try {
-    const shader = shaderValues(dir);
-    if (Object.keys(shader).length) result.shaderopts = shader;
+    // Alle installierten Pakete, je Paket nur Abweichungen vom Standard; shaderbase nennt die vollständig erfassten
+    const shader = shaderSnapshot(dir);
+    if (Object.keys(shader.base).length) {
+      result.shaderopts = shader.values;
+      result.shaderbase = shader.base;
+    }
   } catch { /* Shader ist nur eine Zugabe */ }
   if (!Object.keys(result).length) throw new Error('Es gibt noch keine Grafikwerte zum Speichern.');
   return result;
@@ -644,7 +648,10 @@ export function presetSnapshot(dir) {
 
 // Setzt nur die Werte des Presets, die es hier gibt und abweichen. Alles andere bleibt.
 export function applyPresetValues(dir, values) {
-  const flat = Object.assign({}, ...Object.values(values || {}).filter(v => v && typeof v === 'object'));
+  const { shaderbase, ...tabs } = values || {};
+  let flat = Object.assign({}, ...Object.values(tabs).filter(v => v && typeof v === 'object'));
+  // Ältere Presets haben alle Werte, neuere nur Abweichungen plus shaderbase: den Rest füllt der Shader-Standard
+  try { if (shaderbase && typeof shaderbase === 'object') flat = expandShaderBase(dir, flat, shaderbase); } catch { /* egal */ }
   const { changes } = usable(dir, flat);
   writeGraphics(dir, changes);
   return Object.keys(changes).length;

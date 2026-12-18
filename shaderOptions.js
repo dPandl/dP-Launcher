@@ -289,7 +289,7 @@ export function parsedPack(packPath) {
   if (hit?.stamp === stamp) return hit.parsed;
   const parsed = parsePack(packPath);
   cache.set(packPath, { stamp, parsed });
-  if (cache.size > 6) cache.delete(cache.keys().next().value);
+  if (cache.size > 20) cache.delete(cache.keys().next().value);
   return parsed;
 }
 
@@ -330,16 +330,45 @@ const current = (parsed, saved, name) => {
   return typeof def === 'boolean' ? saved[name] === 'true' : saved[name];
 };
 
-// Für die Anzeige: { state: 'ok' | 'none' | 'missing' | 'error', message?, ... }
-export function readShaderOptions(dir) {
+// Alle installierten Pakete (ZIP oder Ordner mit shaders/), keine .txt
+export function listShaderPacks(dir) {
+  let entries = [];
+  try { entries = fs.readdirSync(path.join(dir, 'shaderpacks'), { withFileTypes: true }); } catch { return []; }
+  const out = [];
+  for (const e of entries) {
+    if (/\.txt$/i.test(e.name)) continue;
+    let ok = /\.zip$/i.test(e.name) && e.isFile();
+    if (e.isDirectory()) ok = fs.existsSync(path.join(dir, 'shaderpacks', e.name, 'shaders'));
+    else if (e.isSymbolicLink()) { try { ok = fs.statSync(path.join(dir, 'shaderpacks', e.name)).isDirectory() && fs.existsSync(path.join(dir, 'shaderpacks', e.name, 'shaders')); } catch { ok = false; } }
+    if (ok) out.push(e.name);
+  }
+  return out.sort((a, b) => a.localeCompare(b));
+}
+
+// Für die Anzeige: { state: 'ok' | 'none' | 'missing' | 'error', message?, packs, activePack, ... }
+// want: gewünschtes Paket (nur Name, wird gegen den Ordner geprüft). Ohne: aktives, sonst das erste.
+export function readShaderOptions(dir, want) {
   const { pack, enabled } = irisConfig(dir);
-  if (!pack || pack === '(internal)') return { state: 'none', message: 'Es ist kein Shaderpaket gewählt. Wähle zuerst im Reiter „Iris“ eines aus.', enabled };
-  const found = packFile(dir, pack);
-  if (!found) return { state: 'missing', message: `Das Shaderpaket „${pack}“ liegt nicht im Ordner shaderpacks.`, enabled, pack };
+  const names = listShaderPacks(dir);
+  const activeFound = pack && pack !== '(internal)' ? packFile(dir, pack) : null;
+  const activePack = activeFound?.file || '';
+  const packs = names.map(file => ({ file, label: file.replace(/\.zip$/i, ''), active: file === activePack }));
+  const base = { enabled, packs, activePack };
+  let found = null;
+  if (want) {
+    found = packFile(dir, String(want));
+    if (!found) return { state: 'missing', message: `Das Shaderpaket „${want}“ liegt nicht im Ordner shaderpacks.`, ...base };
+  } else {
+    found = activeFound || (names[0] ? packFile(dir, names[0]) : null);
+  }
+  if (!found) {
+    if (pack && pack !== '(internal)') return { state: 'missing', message: `Das Shaderpaket „${pack}“ liegt nicht im Ordner shaderpacks.`, ...base };
+    return { state: 'none', message: 'Es ist kein Shaderpaket installiert.', ...base };
+  }
   try {
     const parsed = parsedPack(found.full);
     const saved = readTxt(dir, found.file);
-    if (!Object.keys(parsed.options).length) return { state: 'error', message: 'In diesem Shader wurden keine einstellbaren Optionen gefunden.', enabled, pack: found.file };
+    if (!Object.keys(parsed.options).length) return { state: 'error', message: 'In diesem Shader wurden keine einstellbaren Optionen gefunden.', ...base, pack: found.file, packLabel: found.file.replace(/\.zip$/i, '') };
     const values = Object.fromEntries(Object.keys(parsed.defaults).map(n => [n, current(parsed, saved, n)]));
     const options = structuredClone(parsed.options);
     // Werte, die nicht (mehr) zur Auswahl passen, bleiben wählbar
@@ -347,11 +376,11 @@ export function readShaderOptions(dir) {
       if (o.type === 'list' && !o.values.some(x => sameValue(x.v, values[o.name]))) o.values = [...o.values, { v: String(values[o.name]), label: String(values[o.name]) }];
     }
     return {
-      state: 'ok', enabled, pack: found.file, packLabel: found.file.replace(/\.zip$/i, ''),
+      state: 'ok', ...base, pack: found.file, packLabel: found.file.replace(/\.zip$/i, ''),
       options, screens: parsed.screens, profiles: parsed.profiles, defaults: parsed.defaults, values
     };
   } catch (err) {
-    return { state: 'error', message: `Der Shader konnte nicht gelesen werden: ${err.message}`, enabled, pack: found.file };
+    return { state: 'error', message: `Der Shader konnte nicht gelesen werden: ${err.message}`, ...base, pack: found.file, packLabel: found.file.replace(/\.zip$/i, '') };
   }
 }
 
@@ -402,6 +431,44 @@ export function shaderValues(dir) {
   const info = readShaderOptions(dir);
   if (info.state !== 'ok') return {};
   return Object.fromEntries(Object.keys(info.options).map(n => [shaderId(info.pack, n), info.values[n]]));
+}
+
+// Für Voreinstellungen: alle installierten Pakete, je Paket nur die vom Shader-Standard abweichenden Werte
+// (inkl. versteckter Optionen aus Profilen). base: { "<Paket>": true } = Paket vollständig erfasst.
+export function shaderSnapshot(dir) {
+  const values = {};
+  const base = {};
+  for (const file of listShaderPacks(dir)) {
+    try {
+      const found = packFile(dir, file);
+      const parsed = parsedPack(found.full);
+      if (!Object.keys(parsed.defaults).length) continue;
+      const saved = readTxt(dir, found.file);
+      for (const n of Object.keys(parsed.defaults)) {
+        const v = current(parsed, saved, n);
+        if (!sameValue(v, parsed.defaults[n])) values[shaderId(found.file, n)] = v;
+      }
+      base[found.file] = true;
+    } catch { /* nicht lesbar: überspringen */ }
+  }
+  return { values, base };
+}
+
+// Ergänzt für vollständig erfasste Pakete die fehlenden Optionen mit dem Standard des Pakets
+export function expandShaderBase(dir, flat, base) {
+  const out = { ...flat };
+  for (const file of Object.keys(base || {})) {
+    if (base[file] !== true) continue;
+    const found = packFile(dir, file);
+    if (!found || found.file !== file) continue;
+    let parsed;
+    try { parsed = parsedPack(found.full); } catch { continue; }
+    for (const [n, def] of Object.entries(parsed.defaults)) {
+      const id = shaderId(file, n);
+      if (!(id in out)) out[id] = def;
+    }
+  }
+  return out;
 }
 
 // Was der Spieler für Shader-Optionen schon selbst eingestellt hat
