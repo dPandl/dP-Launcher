@@ -1,5 +1,18 @@
 export const releaseNotes = [
   {
+    version: '1.0.0',
+    date: '19.12.2026',
+    title: 'Die erste Vollversion',
+    whatsNew: [
+      'dP Launcher ist jetzt Version 1.0: Modpack, Updates, Grafik, Server-Admin, Handy und TV-Modus in einer App',
+      'Server-Admin und Handy: Mehrere eigene Mods (.jar) auf einmal auswählen und hinzufügen'
+    ],
+    bugFixes: [],
+    adjustments: [
+      'Server-Admin: Passt eine eigene Mod nicht, steht bei ihr der Grund, die anderen werden trotzdem hinzugefügt'
+    ]
+  },
+  {
     version: '0.4.1',
     date: '19.12.2026',
     title: 'Shader-Einstellungen für alle Shader und zuverlässige Voreinstellungen',
