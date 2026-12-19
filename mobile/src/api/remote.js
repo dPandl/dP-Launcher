@@ -133,6 +133,15 @@ export function createRemoteApi() {
     input.oncancel = () => resolve(null);
     input.click();
   });
+  const pickJars = () => new Promise((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.multiple = true;
+    input.accept = '.jar,application/java-archive';
+    input.onchange = () => resolve(Array.from(input.files || []));
+    input.oncancel = () => resolve([]);
+    input.click();
+  });
   const readJar = (file) => new Promise((resolve, reject) => {
     if (file.size > 90 * 1024 * 1024) return reject(new Error('Die Datei ist größer als 90 MB.'));
     const reader = new FileReader();
@@ -507,13 +516,21 @@ export function createRemoteApi() {
       return file ? { phoneFile: file } : null;
     },
     async pickCustomMod() {
-      const file = await pickJar();
-      if (!file) return { success: false, canceled: true };
-      try {
-        return await invoke('custom-mod-upload', await readJar(file));
-      } catch (err) {
-        return { success: false, error: err.message };
+      const files = await pickJars();
+      if (files.length === 0) return { success: false, canceled: true };
+      const mods = [];
+      const errors = [];
+      // Nacheinander hochladen; eine kaputte Datei stoppt die anderen nicht
+      for (const file of files) {
+        try {
+          const res = await invoke('custom-mod-upload', await readJar(file));
+          mods.push(...(res?.mods || []));
+          errors.push(...(res?.errors || (res?.success ? [] : [{ filename: file.name, error: res?.error || 'Die Mod konnte nicht gelesen werden.' }])));
+        } catch (err) {
+          errors.push({ filename: file.name, error: err.message });
+        }
       }
+      return { success: mods.length > 0, mods, errors, ...(mods.length === 0 && errors[0] ? { error: errors[0].error } : {}) };
     },
     openTestInstanceDir: pcOnly,
     uploadGuideImage: pcOnly,

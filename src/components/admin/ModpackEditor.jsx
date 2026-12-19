@@ -242,21 +242,33 @@ export default function ModpackEditor({ draft, published, warnings, onDraftChang
     }
   };
 
-  // Eigene Mod (.jar) wählen: wird beim Veröffentlichen in den Ordner custom-mods des Modpack-Repositorys geladen
+  // Eigene Mods (.jar) wählen: werden beim Veröffentlichen in den Ordner custom-mods des Modpack-Repositorys geladen
   const handleAddCustomMod = () => runChange('add-custom', async () => {
     const res = await window.electronAPI.pickCustomMod();
     if (res?.canceled) return { draft };
-    if (!res?.success) throw new Error(res?.error || 'Die Mod konnte nicht gelesen werden.');
-    const mod = res.mod;
-    const exists = draft.mods.some(m => m.slug === mod.slug);
-    const mods = exists
-      // Neue Datei, aber Seite, aus und Pflicht bleiben, wie der Admin sie eingestellt hat
-      ? draft.mods.map(m => (m.slug === mod.slug ? { ...mod, side: m.side, disabled: m.disabled, ...(m.required ? { required: true } : {}) } : m))
-      : [...draft.mods, mod];
-    return {
-      draft: { ...draft, mods },
-      warnings: [`${mod.name} ist eine eigene Mod. Prüfe die Seite (Client, Server oder Beide), sie wird beim Veröffentlichen hochgeladen.`]
-    };
+    const errors = [...(res?.errors || [])];
+    if (!res?.success && errors.length === 0) throw new Error(res?.error || 'Die Mods konnten nicht gelesen werden.');
+    // Gleiche Mod-Id mehrfach gewählt: nur die erste zählt
+    const picked = [];
+    for (const mod of res.mods || []) {
+      const first = picked.find(m => m.slug === mod.slug);
+      if (first) errors.push({ filename: mod.filename, error: `Die Mod ${mod.name} ist schon mit der Datei ${first.filename} ausgewählt.` });
+      else picked.push(mod);
+    }
+    // Alle in einem Schritt auf den aktuellen Entwurf anwenden
+    let mods = draft.mods;
+    for (const mod of picked) {
+      mods = mods.some(m => m.slug === mod.slug)
+        // Neue Datei, aber Seite, aus und Pflicht bleiben, wie der Admin sie eingestellt hat
+        ? mods.map(m => (m.slug === mod.slug ? { ...mod, side: m.side, disabled: m.disabled, ...(m.required ? { required: true } : {}) } : m))
+        : [...mods, mod];
+    }
+    const warnings = [];
+    if (picked.length === 1) warnings.push(`${picked[0].name} ist eine eigene Mod. Prüfe die Seite (Client, Server oder Beide), sie wird beim Veröffentlichen hochgeladen.`);
+    else if (picked.length > 1) warnings.push(`${picked.length} eigene Mods hinzugefügt. Prüfe die Seite (Client, Server oder Beide), sie werden beim Veröffentlichen hochgeladen.`);
+    for (const e of errors) warnings.push(`${e.filename}: ${e.error}`);
+    if (picked.length === 0) throw new Error(errors.map(e => `${e.filename}: ${e.error}`).join('\n'));
+    return { draft: { ...draft, mods }, warnings };
   });
 
   const handleToggle = (mod) => runChange(`toggle:${mod.slug}`, async () => {
@@ -668,11 +680,11 @@ export default function ModpackEditor({ draft, published, warnings, onDraftChang
                   className="btn-secondary"
                   onClick={handleAddCustomMod}
                   disabled={Boolean(busyKey)}
-                  title="Eine eigene Mod (.jar) hinzufügen, die nicht von Modrinth kommt"
+                  title="Eine oder mehrere eigene Mods (.jar) hinzufügen, die nicht von Modrinth kommen"
                   style={{ padding: '6px 12px', fontSize: '12.5px', gap: '6px' }}
                 >
                   {busyKey === 'add-custom' ? <RefreshCw size={14} className="spin" /> : <FilePlus size={14} />}
-                  <span>Eigene Mod hinzufügen</span>
+                  <span>Eigene Mods hinzufügen</span>
                 </button>
                 <button className="btn-secondary" onClick={onResetDraft} disabled={Boolean(busyKey)} title="Entwurf durch die veröffentlichte Liste ersetzen" style={{ padding: '6px 12px', fontSize: '12.5px' }}>
                   <RotateCcw size={14} /> Zurücksetzen

@@ -4403,20 +4403,34 @@ function addCustomMod(filename, buffer) {
   }
 }
 
+// Fasst die Ergebnisse von addCustomMod je Datei zu { success, mods, errors } zusammen
+function collectCustomModResults(entries) {
+  const mods = [];
+  const errors = [];
+  for (const { filename, result } of entries) {
+    if (result?.success && result.mod) mods.push(result.mod);
+    else errors.push({ filename, error: result?.error || 'Die Mod konnte nicht gelesen werden.' });
+  }
+  return { success: mods.length > 0, mods, errors, ...(mods.length === 0 && errors[0] ? { error: errors[0].error } : {}) };
+}
+
 handleAdmin('custom-mod-pick', async () => {
   const result = await dialog.showOpenDialog(mainWindow, {
-    title: 'Eigene Mod wählen',
-    properties: ['openFile'],
+    title: 'Eigene Mods wählen',
+    properties: ['openFile', 'multiSelections'],
     filters: [{ name: 'Fabric-Mod (.jar)', extensions: ['jar'] }]
   });
-  if (result.canceled || !result.filePaths[0]) return { success: false, canceled: true };
-  const filePath = result.filePaths[0];
-  try {
-    if (fs.statSync(filePath).size > CUSTOM_MOD_MAX_BYTES) return { success: false, error: 'Die Datei ist größer als 90 MB und passt nicht ins GitHub-Repository.' };
-    return addCustomMod(path.basename(filePath), fs.readFileSync(filePath));
-  } catch (err) {
-    return { success: false, error: err.message };
-  }
+  if (result.canceled || !result.filePaths.length) return { success: false, canceled: true };
+  const entries = result.filePaths.map(filePath => {
+    const filename = path.basename(filePath);
+    try {
+      if (fs.statSync(filePath).size > CUSTOM_MOD_MAX_BYTES) return { filename, result: { success: false, error: 'Die Datei ist größer als 90 MB und passt nicht ins GitHub-Repository.' } };
+      return { filename, result: addCustomMod(filename, fs.readFileSync(filePath)) };
+    } catch (err) {
+      return { filename, result: { success: false, error: err.message } };
+    }
+  });
+  return collectCustomModResults(entries);
 });
 
 // Vom Handy kommt statt eines Pfads der Dateiinhalt (base64)
@@ -4429,12 +4443,14 @@ function jarFromUpload({ fileName, data } = {}) {
   return { name, buffer };
 }
 
+// Handy: eine Datei pro Aufruf; die Antwort hat dieselbe Form wie beim PC ({ success, mods, errors })
 handleAdmin('custom-mod-upload', async (event, payload) => {
+  const filename = String(payload?.fileName || '');
   try {
     const { name, buffer } = jarFromUpload(payload);
-    return addCustomMod(name, buffer);
+    return collectCustomModResults([{ filename: name, result: addCustomMod(name, buffer) }]);
   } catch (err) {
-    return { success: false, error: err.message };
+    return collectCustomModResults([{ filename, result: { success: false, error: err.message } }]);
   }
 });
 
