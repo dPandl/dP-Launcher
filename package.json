@@ -64,6 +64,7 @@
       "controllerHelp.js",
       "controlPresets.js",
       "src/utils/configParser.js",
+      "src/utils/padInput.js",
       "modResolver.js",
       "zipPeek.js",
       "shaderOptions.js",

@@ -23,6 +23,7 @@ import RadialEditor from './controls/RadialEditor';
 // ownerKey "server:<id>" / "instance:<id>"; ohne Angabe das Ziel der Mods-Seite.
 
 import { BLOCKS, MOUSE, PAD_NAMES, ROWS, UNBOUND, k, keyLabel, padLabel } from '../utils/keyNames.js';
+import { padInputsOf } from '../utils/padInput.js';
 export { keyLabel };
 
 // Browser-Taste (Position) -> Minecraft-Name
@@ -321,8 +322,8 @@ export default function ControlsView({ ownerKey, presets = false }) {
   const label = (input) => padLabel(input, padPlatform);
   const byInput = {};
   // Aktionen im Spiel zuerst, damit auf der Übersicht das Wichtigste steht
-  [...(controller?.actions || [])].sort((a, b) => sectionRank(a.group) - sectionRank(b.group)).forEach(a => { if (a.input && a.input !== 'empty') (byInput[a.input] ||= []).push(a); });
-  const padActions = (controller?.actions || []).filter(a => (!selectedInput || a.input === selectedInput) && (!staleFilter || openArea !== 'controller' || staleIds.has(a.id)) && (!needle || `${a.name} ${a.group} ${a.mod} ${a.hint} ${label(a.input)}`.toLowerCase().includes(needle)));
+  [...(controller?.actions || [])].sort((a, b) => sectionRank(a.group) - sectionRank(b.group)).forEach(a => { padInputsOf(a.input).forEach(i => (byInput[i] ||= []).push(a)); });
+  const padActions = (controller?.actions || []).filter(a => (!selectedInput || padInputsOf(a.input).includes(selectedInput)) && (!staleFilter || openArea !== 'controller' || staleIds.has(a.id)) && (!needle || `${a.name} ${a.group} ${a.mod} ${a.hint} ${label(a.input)}`.toLowerCase().includes(needle)));
   const padGroups = [...new Set(padActions.map(a => a.group))].sort((a, b) => sectionRank(a) - sectionRank(b) || a.localeCompare(b, 'de'));
   const padInputs = Object.keys(PAD_NAMES).map(n => `controlify:${n}`);
   const radialName = (id) => controller?.radial?.names?.[id] || controller?.actions?.find(a => a.id === id)?.name || id.split(/[:/]/).pop().replace(/_/g, ' ');

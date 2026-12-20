@@ -603,7 +603,15 @@ export function modpackChanges(dir, manifest) {
   const sent = Object.assign({}, ...Object.values(manifest?.graphics?.tabs || {}).map(t => t.values));
   const { changes: differing, same } = usable(dir, sent);
   for (const id of same) delete changes[id];
-  return Object.assign(changes, differing);
+  Object.assign(changes, differing);
+  // Das Standard-Preset des Servers ist die eigentliche Vorgabe und geht allem davor vor
+  const preset = defaultPreset(manifest);
+  if (preset) {
+    const wanted = usable(dir, flatValues(dir, preset.values));
+    for (const id of wanted.same) delete changes[id];
+    Object.assign(changes, wanted.changes);
+  }
+  return changes;
 }
 
 // ─── Nur die Werte eines Reiters an Spieler senden ───────────────────────────
@@ -646,13 +654,17 @@ export function presetSnapshot(dir) {
   return result;
 }
 
-// Setzt nur die Werte des Presets, die es hier gibt und abweichen. Alles andere bleibt.
-export function applyPresetValues(dir, values) {
+// Alle Werte eines Presets als { "<id>": wert }. Ältere Presets haben alle Werte, neuere nur Abweichungen plus shaderbase: den Rest füllt der Shader-Standard
+function flatValues(dir, values) {
   const { shaderbase, ...tabs } = values || {};
   let flat = Object.assign({}, ...Object.values(tabs).filter(v => v && typeof v === 'object'));
-  // Ältere Presets haben alle Werte, neuere nur Abweichungen plus shaderbase: den Rest füllt der Shader-Standard
   try { if (shaderbase && typeof shaderbase === 'object') flat = expandShaderBase(dir, flat, shaderbase); } catch { /* egal */ }
-  const { changes } = usable(dir, flat);
+  return flat;
+}
+
+// Setzt nur die Werte des Presets, die es hier gibt und abweichen. Alles andere bleibt.
+export function applyPresetValues(dir, values) {
+  const { changes } = usable(dir, flatValues(dir, values));
   writeGraphics(dir, changes);
   return Object.keys(changes).length;
 }
@@ -692,6 +704,22 @@ export function ownGraphics(dir) {
   return own;
 }
 
+// Neue Spieler haben noch keine options.txt. Ohne Versionszeile deutet Minecraft die Werte als uraltes Format.
+// Gibt die Kennungen zurück, die dabei geschrieben wurden.
+function seedOptions(dir, due, version) {
+  const options = path.join(dir, 'options.txt');
+  const handled = [];
+  if (fs.existsSync(options) || !/^\d+$/.test(version || '')) return handled;
+  const lines = [];
+  for (const setting of groups(dir).find(g => g.id === 'vanilla').settings) {
+    const id = `vanilla.${setting.key}`;
+    if (!(id in due) || LOCAL_ONLY.has(id)) continue;
+    try { lines.push(`${setting.key}:${toRaw(setting, due[id])}`); handled.push(id); } catch { /* ungültig */ }
+  }
+  if (lines.length) fs.writeFileSync(options, [`version:${version}`, 'graphicsPreset:"custom"', ...lines, ''].join('\n'));
+  return handled;
+}
+
 // Beim Spielstart. Fehlt eine Config noch (die Mod legt sie erst im Spiel an), kommt der Wert beim nächsten Start.
 export function applyPublishedGraphics(dir, graphics, own = ownGraphics(dir)) {
   const tabs = Object.values(graphics?.tabs || {});
@@ -718,18 +746,7 @@ export function applyPublishedGraphics(dir, graphics, own = ownGraphics(dir)) {
     return;
   }
 
-  // Neue Spieler haben noch keine options.txt. Ohne Versionszeile deutet Minecraft die Werte als uraltes Format.
-  const options = path.join(dir, 'options.txt');
-  const handled = [];
-  if (!fs.existsSync(options) && /^\d+$/.test(graphics.optionsVersion || '')) {
-    const lines = [];
-    for (const setting of groups(dir).find(g => g.id === 'vanilla').settings) {
-      const id = `vanilla.${setting.key}`;
-      if (!(id in due) || LOCAL_ONLY.has(id)) continue;
-      try { lines.push(`${setting.key}:${toRaw(setting, due[id])}`); handled.push(id); } catch { /* ungültig */ }
-    }
-    if (lines.length) fs.writeFileSync(options, [`version:${graphics.optionsVersion}`, 'graphicsPreset:"custom"', ...lines, ''].join('\n'));
-  }
+  const handled = seedOptions(dir, due, graphics.optionsVersion);
 
   const { changes, same } = usable(dir, due);
   writeGraphics(dir, changes);
@@ -768,4 +785,121 @@ export function writeGraphics(dir, changes) {
     if (!fs.existsSync(backup)) fs.copyFileSync(file, backup);
     fs.writeFileSync(file, text);
   }
+}
+
+// ─── Gewähltes Preset ─────────────────────────────────────────────────────────
+// Das gewählte Preset gilt beim Start zuletzt, nach Modpack-Configs, veröffentlichter Grafik und Standard-Shader.
+// Die Werte werden beim Wählen kopiert. Jeder Wert wird nur einmal angewendet (done), danach gehört er dem Spieler.
+// Fehlt die Datei einer Mod noch, bleibt der Wert vorgemerkt und kommt bei einem der nächsten Starts.
+const CHOSEN_FILE = '.dp-graphics-preset.json';
+const MAX_TRIES = 4; // So viele Starts wird auf fehlende Dateien gewartet
+
+// Das Preset des Servers, das neue Spieler bekommen: die gewählte Kennung, sonst „Standard“
+export function defaultPreset(manifest) {
+  const list = (Array.isArray(manifest?.graphicsPresets) ? manifest.graphicsPresets : []).filter(p => p && typeof p === 'object' && p.values && typeof p.values === 'object');
+  return list.find(p => p.id === manifest?.graphicsDefaultPreset)
+    || list.find(p => String(p.name || '').trim().toLowerCase() === 'standard') || null;
+}
+
+export function readChosenPreset(dir) {
+  try {
+    const state = JSON.parse(fs.readFileSync(path.join(dir, CHOSEN_FILE), 'utf8'));
+    return state && typeof state === 'object' && state.values ? { ...state, done: Array.isArray(state.done) ? state.done : [] } : null;
+  } catch { return null; }
+}
+
+const saveChosen = (dir, state) => fs.writeFileSync(path.join(dir, CHOSEN_FILE), JSON.stringify(state, null, 2));
+
+// Merkt sich das Preset (Kopie der Werte). Ein neues Preset ersetzt alle Vormerkungen.
+export function chooseGraphicsPreset(dir, preset, source) {
+  fs.mkdirSync(dir, { recursive: true });
+  saveChosen(dir, { version: 1, source, id: preset.id, name: preset.name, values: JSON.parse(JSON.stringify(preset.values || {})), done: [], tries: 0 });
+}
+
+// Wert vom Spieler selbst gesetzt: Er wird nie mehr vom Preset überschrieben
+// ids 'all': nichts mehr vom Preset nachholen (z. B. nach „auf Modpack zurücksetzen“)
+export function dropPending(dir, ids) {
+  const state = readChosenPreset(dir);
+  if (!state || !ids?.length) return;
+  const done = new Set(state.done);
+  const before = done.size;
+  for (const id of ids === 'all' ? Object.keys(openIds(dir, state)) : ids) done.add(id);
+  if (done.size !== before) saveChosen(dir, { ...state, done: [...done] });
+}
+
+// Was von den noch offenen Werten wartet (Mod da, Datei fehlt noch) und was sich hier nie setzen lässt (Mod, Shaderpaket oder Wert fehlt)
+function classify(dir, ids) {
+  const specs = groups(dir);
+  const jars = activeJars(dir);
+  const waiting = [];
+  const dead = [];
+  for (const id of ids) {
+    const group = id.startsWith('shader:') ? null : specs.find(g => g.id === id.slice(0, id.indexOf('.')));
+    const installed = group && (!group.mod || jars.some(n => group.mod.test(n)));
+    (installed && !fs.existsSync(path.join(dir, group.file)) ? waiting : dead).push(id);
+  }
+  return { waiting, dead };
+}
+
+const openIds = (dir, state) => {
+  const done = new Set(state.done);
+  const flat = flatValues(dir, state.values);
+  return Object.fromEntries(Object.entries(flat).filter(([id]) => !done.has(id) && !LOCAL_ONLY.has(id)));
+};
+
+// Fehlt iris.properties beim ersten Start, legen wir sie an, damit das Spiel gleich mit der Auswahl des Presets startet
+function seedIris(dir, open, defaultShader) {
+  const file = path.join(dir, 'config', 'iris.properties');
+  if (fs.existsSync(file) || !activeJars(dir).some(n => /^iris[-_]/i.test(n))) return;
+  const packs = shaderPacks(dir).map(([name]) => name);
+  const lines = [];
+  const pack = [open['iris.shaderPack'], defaultShader].find(p => typeof p === 'string' && packs.includes(p));
+  if (typeof open['iris.enableShaders'] === 'boolean') lines.push(`enableShaders=${open['iris.enableShaders']}`);
+  if (pack) lines.push(`shaderPack=${pack}`);
+  if (!lines.length) return;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `${lines.join('\n')}\n`);
+}
+
+// Wendet noch offene Werte des gewählten Presets an.
+// start: Beim Spielstart (legt fehlende options.txt/iris.properties an, zählt den Versuch, gibt Unmögliches auf).
+// Gibt zurück: count = jetzt geänderte Werte, waiting = noch vorgemerkte Werte (die später kommen können)
+export function applyChosenPreset(dir, { start = false, optionsVersion = '', defaultShader = '' } = {}) {
+  const state = readChosenPreset(dir);
+  if (!state) return { count: 0, waiting: 0 };
+  let open = openIds(dir, state);
+  if (!Object.keys(open).length) return { count: 0, waiting: 0 };
+  if (start) {
+    seedOptions(dir, open, optionsVersion);
+    seedIris(dir, open, defaultShader);
+  }
+  const { changes, same } = usable(dir, open);
+  writeGraphics(dir, changes);
+  const settled = new Set([...Object.keys(changes), ...same]);
+  const rest = Object.keys(open).filter(id => !settled.has(id));
+  const { waiting, dead } = classify(dir, rest);
+  const tries = state.tries + (start ? 1 : 0);
+  const giveUp = tries >= MAX_TRIES;
+  if (start) for (const id of dead) settled.add(id);
+  if (start && giveUp) for (const id of waiting) settled.add(id);
+  saveChosen(dir, { ...state, tries, done: [...new Set([...state.done, ...settled])] });
+  return { count: Object.keys(changes).length, waiting: start && giveUp ? 0 : waiting.length };
+}
+
+// Ids der Werte, die vorgemerkt sind (für die Anzeige: sie zählen nicht als Abweichung)
+export function pendingChosen(dir) {
+  const state = readChosenPreset(dir);
+  if (!state) return [];
+  const open = Object.keys(openIds(dir, state));
+  return classify(dir, open).waiting;
+}
+
+// Neue Spieler: Hat der Spielordner noch keine Grafikwerte und kein Preset, gilt das Standard-Preset des Servers.
+// own = ownGraphics(dir) vor dem Schreiben der Modpack-Configs. Shaderoptionen zählen nicht (bleiben beim Zurücksetzen liegen).
+export function chooseDefaultForNewPlayer(dir, manifest, own) {
+  if (readChosenPreset(dir) || [...(own || [])].some(id => !id.startsWith('shader:'))) return null;
+  const preset = defaultPreset(manifest);
+  if (!preset) return null;
+  chooseGraphicsPreset(dir, preset, 'server');
+  return preset;
 }

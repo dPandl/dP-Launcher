@@ -22,10 +22,23 @@ const GERMAN = {
   hotbar_load_radial: 'Kreativ-Schnellleiste laden (Auswahlrad)', hotbar_save_radial: 'Kreativ-Schnellleiste speichern (Auswahlrad)', hotbar_item_select_radial: 'Schnellleisten-Platz wählen (Auswahlrad)',
   debug_radial: 'F3-Auswahlrad', toggle_debug_menu: 'F3-Anzeige', toggle_debug_menu_fps: 'F3-Anzeige mit FPS', toggle_debug_menu_prof: 'F3-Anzeige mit Profiler', toggle_debug_menu_net: 'F3-Anzeige mit Netzwerk', toggle_debug_menu_chart: 'F3-Anzeige mit Diagrammen', game_mode_switcher: 'Spielmodus wechseln'
 };
+GERMAN.toggle_sprint = 'Sprinten (Umschalten)';
+GERMAN.toggle_sneak = 'Schleichen (Umschalten)';
+GERMAN.gui_done = 'Menü bestätigen / fertig';
+GERMAN.inv_swap_offhand = 'Mit der Zweithand tauschen (im Inventar)';
+// Seit Controlify 4 gibt es Sprinten/Schleichen zweimal (Halten und Umschalten): Diese Namen gelten immer, damit man sie unterscheiden kann
+const FORCED = { sprint: 'Sprinten (Halten)', sneak: 'Schleichen (Halten)', toggle_sprint: GERMAN.toggle_sprint, toggle_sneak: GERMAN.toggle_sneak };
+export const forcedName = (id) => (String(id).startsWith('controlify:') ? FORCED[String(id).slice(11)] || null : null);
 for (let n = 1; n <= 9; n++) GERMAN[`hotbar_slot_${n}`] = `Schnellleiste Platz ${n}`;
 export const germanName = (id) => (String(id).startsWith('controlify:') ? GERMAN[String(id).slice(11)] || null : null);
 
 const RULES = [
+  [/^sprint$/, 'game', 'Sprintest, solange du die Taste hältst.'],
+  [/^sneak$/, 'game', 'Schleichst, solange du die Taste hältst.'],
+  [/^toggle_sprint$/, 'game', 'Schaltet das Sprinten mit einem Druck ein oder aus. Lege es nicht auf dieselbe Taste wie „Sprinten (Halten)“.'],
+  [/^toggle_sneak$/, 'game', 'Schaltet das Schleichen mit einem Druck ein oder aus (beim Fliegen oder Schwimmen: das Sinken). Lege es nicht auf dieselbe Taste wie „Schleichen (Halten)“.'],
+  [/^inv_swap_offhand/, 'inventory', 'Tauscht das Item unter dem Zeiger mit der Zweithand.'],
+  [/^gui_done/, 'menu', 'Bestätigt bzw. beendet die Auswahl im Menü.'],
   [/^hotbar_/, 'game', 'Wählt oder verwaltet die Schnellleiste.'],
   [/^(toggle_debug|game_mode_switcher)/, 'debug', 'Funktion aus dem F3-Menü.'],
   [/^clear_binding/, 'menu', 'Entfernt in den Controller-Einstellungen eine Belegung.'],

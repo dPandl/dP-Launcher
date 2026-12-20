@@ -1,5 +1,7 @@
 // Lesbare Namen für Tasten und Controller-Knöpfe, gemeinsam für Steuerung und Anleitungen
 
+import { describeText } from './padInput.js';
+
 export const UNBOUND = 'key.keyboard.unknown';
 export const k = (name) => `key.keyboard.${name}`;
 // Deutsche Tastatur. Minecraft benennt Tasten nach ihrer Position auf der US-Tastatur (Z und Y getauscht usw.).
@@ -40,10 +42,15 @@ const PLATFORM_NAMES = {
   steamdeck: STEAM_NAMES,
   steamcontroller: STEAM_NAMES
 };
+const buttonLabel = (input, platform) => {
+  const key = String(input).replace('controlify:', '');
+  return PLATFORM_NAMES[platform]?.[key] || PAD_NAMES[key] || String(input).split('/').pop().replace(/_/g, ' ');
+};
+// input: Text der Belegung (siehe padInput.js): einfache Taste oder Liste mit Gesten, z. B. "Steuerkreuz runter (lang drücken)"
 export const padLabel = (input, platform) => {
   if (input === null) return 'Standard der Mod';
   if (input === 'empty') return 'Nicht belegt';
-  const key = String(input).replace('controlify:', '');
-  return PLATFORM_NAMES[platform]?.[key] || PAD_NAMES[key] || String(input).split('/').pop().replace(/_/g, ' ');
+  if (String(input).startsWith('[')) return describeText(input, (i) => buttonLabel(i, platform)) || 'Nicht belegt';
+  return buttonLabel(input, platform);
 };
 

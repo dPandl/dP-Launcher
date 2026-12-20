@@ -1,14 +1,17 @@
 // Reine Vergleiche für die Tastenvorgaben des Modpacks (ohne React, gut testbar).
 // controls = { keys, controller, radial }, je { id: { value, force } }
+import { sameText } from './padInput.js';
+
 export const AREAS = ['keys', 'controller', 'radial'];
 
 export function countPresets(controls) {
   return AREAS.reduce((n, a) => n + Object.keys(controls?.[a] || {}).length, 0);
 }
 
-// Das Auswahlrad ist JSON-Text: inhaltlich vergleichen, nicht Zeichen für Zeichen
+// Das Auswahlrad ist JSON-Text und Controller-Belegungen können es auch sein: inhaltlich vergleichen, nicht Zeichen für Zeichen
 export function sameValue(area, a, b) {
   if (a === b) return true;
+  if (area === 'controller') return sameText(a, b);
   if (area !== 'radial') return false;
   try { return JSON.stringify(JSON.parse(a)) === JSON.stringify(JSON.parse(b)); } catch { return false; }
 }

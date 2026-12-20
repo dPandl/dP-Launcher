@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { SlidersHorizontal, Check, Plus, Pencil, Trash2, RefreshCw, Save, Send, Play, Server, User, Info } from 'lucide-react';
+import { SlidersHorizontal, Check, Plus, Pencil, Trash2, RefreshCw, Save, Send, Play, Server, User, UserPlus, Clock, Info } from 'lucide-react';
 import { appConfirm, appPrompt } from '../../utils/appDialog';
 
 // Voreinstellungen nur für Grafikwerte (nicht die Resourcepack-Presets). Spieler: Server-Presets des Admins und eigene.
@@ -18,8 +18,10 @@ export default function GraphicsPresets({ ownerKey, groups, unsaved, saveAll, di
   useEffect(() => { refresh(); }, [refresh]);
 
   const current = Object.fromEntries(groups.flatMap(g => g.settings).map(s => [s.id, s.value]));
+  // Vorgemerkte Werte kommen erst beim nächsten Spielstart, sie sind keine Abweichung
+  const pending = new Set(list?.pending || []);
   // Wie viele Werte des Presets seitdem anders sind
-  const differs = (preset) => Object.values(preset.values || {}).flatMap(v => Object.entries(v)).filter(([id, value]) => id in current && current[id] !== value).length;
+  const differs = (preset) => Object.values(preset.values || {}).flatMap(v => Object.entries(v)).filter(([id, value]) => id in current && current[id] !== value && !pending.has(id)).length;
 
   const run = async (action, done, failed) => {
     setBusy(true);
@@ -75,7 +77,12 @@ export default function GraphicsPresets({ ownerKey, groups, unsaved, saveAll, di
       const sure = await appConfirm('Du hast ungespeicherte Änderungen. Sie gehen verloren, wenn du das Preset anwendest.', { title: 'Preset anwenden?', confirmLabel: 'Anwenden', cancelLabel: 'Abbrechen' });
       if (!sure) return;
     }
-    const res = await run(() => window.electronAPI.applyGraphicsPreset({ ownerKey, scope, id: preset.id }), (r) => (r.count ? `„${preset.name}“ angewendet. Gilt beim nächsten Spielstart.` : `„${preset.name}“ passte schon.`), 'Das Anwenden hat nicht geklappt.');
+    const res = await run(() => window.electronAPI.applyGraphicsPreset({ ownerKey, scope, id: preset.id }), (r) => {
+      if (r.count && r.pending) return `„${preset.name}“ angewendet. ${r.pending} ${r.pending === 1 ? 'Wert wird' : 'Werte werden'} beim nächsten Spielstart angewendet.`;
+      if (r.count) return `„${preset.name}“ angewendet.`;
+      if (r.pending) return `„${preset.name}“: Wird beim nächsten Spielstart angewendet.`;
+      return `„${preset.name}“ passte schon.`;
+    }, 'Das Anwenden hat nicht geklappt.');
     if (res) await discard();
   };
 
@@ -94,13 +101,18 @@ export default function GraphicsPresets({ ownerKey, groups, unsaved, saveAll, di
         <SlidersHorizontal size={18} />
         <div className="gfx-preset-text">
           <span className="gfx-preset-name"><b>{preset.name}</b>
-            {active && !changed && <span className="gfx-active"><Check size={13} />Angewendet</span>}
+            {admin && list.defaultId === preset.id && <span className="gfx-active"><UserPlus size={13} />Für neue Spieler</span>}
+            {active && pending.size > 0 && <span className="gfx-preset-badge changed" title={`${pending.size} Werte folgen, sobald die Mods ihre Dateien angelegt haben`}><Clock size={13} /> Wird beim nächsten Spielstart angewendet</span>}
+            {active && !changed && !pending.size && <span className="gfx-active"><Check size={13} />Angewendet</span>}
             {active && changed > 0 && <span className="gfx-preset-badge changed" title={`${changed} Werte weichen ab`}>Angewendet, geändert</span>}
           </span>
         </div>
         <button type="button" className="btn-secondary" disabled={busy} onClick={() => apply(scope, preset)}><Play size={14} /> Anwenden</button>
         {manage && (
           <div className="gfx-preset-tools">
+            {admin && list.defaultId !== preset.id && (
+              <button type="button" className="btn-secondary" disabled={busy} onClick={() => run(() => edit('admin', 'default', { id: preset.id }), () => `„${preset.name}“ gilt für neue Spieler, sobald du hochlädst.`, 'Das Festlegen hat nicht geklappt.')}><UserPlus size={14} /> Für neue Spieler</button>
+            )}
             <button type="button" className="btn-secondary" disabled={busy} onClick={() => update(scope, preset)}><Save size={14} /> Mit aktuellem Stand überschreiben</button>
             <button type="button" className="btn-secondary" disabled={busy} onClick={() => rename(scope, preset)}><Pencil size={14} /> Umbenennen</button>
             <button type="button" className="btn-secondary" disabled={busy} onClick={() => remove(scope, preset)}><Trash2 size={14} /> Löschen</button>
@@ -110,14 +122,14 @@ export default function GraphicsPresets({ ownerKey, groups, unsaved, saveAll, di
     );
   };
 
-  const adminChanged = admin && JSON.stringify((list.admin || []).map(({ id, name, values }) => ({ id, name, values }))) !== JSON.stringify(list.published || []);
+  const adminChanged = admin && (JSON.stringify((list.admin || []).map(({ id, name, values }) => ({ id, name, values }))) !== JSON.stringify(list.published || []) || (list.defaultId || null) !== (list.publishedDefaultId || null));
 
   return (
     <>
       {admin ? (
         <section className="gfx-group">
           <h3><Server size={14} style={{ verticalAlign: '-2px' }} /> Presets für die Spieler</h3>
-          <div className="gfx-note"><SlidersHorizontal size={13} /><span>Ein Preset hält den aktuellen Stand der Reiter fest, ungespeicherte Änderungen werden dabei mitgespeichert. „Anwenden“ setzt es in der Testinstanz zum Testen.</span></div>
+          <div className="gfx-note"><SlidersHorizontal size={13} /><span>Ein Preset hält den aktuellen Stand der Reiter fest, ungespeicherte Änderungen werden dabei mitgespeichert. „Anwenden“ setzt es in der Testinstanz zum Testen. Neue Spieler bekommen das Preset „Für neue Spieler“ (ohne Auswahl das Preset „Standard“).</span></div>
           {unsaved > 0 && <div className="gfx-note"><Info size={13} /><span>Ungespeicherte Änderungen: {unsaved}</span></div>}
           <div className="gfx-presets-list">
             {list.admin.map(p => row('admin', p, { manage: true }))}

@@ -1,6 +1,7 @@
 // Erkennt, womit gerade gesteuert wird (Xbox, PlayStation, Switch, Steam Deck oder Tastatur),
 // und liefert die passenden Tasten-Symbole für die Hinweisleiste.
 import { useSyncExternalStore } from 'react';
+import { padInputsOf } from './padInput.js';
 
 const files = import.meta.glob('../assets/prompts/*.svg', { eager: true, query: '?url', import: 'default' });
 const urls = {};
@@ -67,7 +68,9 @@ const INPUT_GLYPHS = {
 };
 INPUT_GLYPHS.steamcontroller = INPUT_GLYPHS.steamdeck;
 export function getInputGlyph(platform, input) {
-  const name = String(input || '').split('/').pop();
+  // Eine Belegung mit Geste oder mehreren Tasten ist ein Text mit Liste: das Symbol der ersten Taste zeigen
+  const first = String(input || '').startsWith('[') ? padInputsOf(input)[0] : input;
+  const name = String(first || '').split('/').pop();
   const set = INPUT_GLYPHS[platform] || INPUT_GLYPHS.xbox;
   if (set[name]) return glyph(set[name]);
   if (/^dpad/.test(name)) return glyph('dpad');

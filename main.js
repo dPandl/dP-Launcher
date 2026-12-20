@@ -2,8 +2,8 @@ import { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, nativeImage, na
 import { SHARED_CONFIG_FOLDERS } from './configCleanup.js';
 import { takeServerSnapshot } from './serverSnapshot.js';
 import { runFileOp, moveToLocalTrash, cleanRel, validName } from './localFiles.js';
-import { readGraphics, writeGraphics, activatePreset, presetForPlayers, applyPublishedPreset, savePreset, deletePreset, modpackChanges, tabValues, optionsVersion, applyPublishedGraphics, ownGraphics, presetSnapshot, applyPresetValues } from './graphics.js';
-import { readShaderOptions, writeShaderOptions } from './shaderOptions.js';
+import { readGraphics, writeGraphics, activatePreset, presetForPlayers, applyPublishedPreset, savePreset, deletePreset, modpackChanges, tabValues, optionsVersion, applyPublishedGraphics, ownGraphics, presetSnapshot, applyPresetValues, defaultPreset, chooseGraphicsPreset, applyChosenPreset, dropPending, pendingChosen, chooseDefaultForNewPlayer } from './graphics.js';
+import { readShaderOptions, writeShaderOptions, shaderId } from './shaderOptions.js';
 import path from 'path';
 import fs from 'fs';
 import https from 'https';
@@ -94,8 +94,9 @@ import { createModrinthIo, resolveModInstall, inspectJar, findInstalledConflicts
 import { applyClientDefaults } from './clientDefaults.js';
 import { Worker } from 'worker_threads';
 import { writeBindings } from './keybinds.js';
-import { writeControllerBindings, writeRadialActions } from './controllerBinds.js';
+import { writeControllerBindings, writeRadialActions, repairControllerProfiles, skippedText } from './controllerBinds.js';
 import { applyControlPresets } from './controlPresets.js';
+import { normalizeText as normalizePadText } from './src/utils/padInput.js';
 import { createScreenshotStore, contentTypeFor } from './screenshots.js';
 import { configAssist, listModels as listAiModels, pickDefaultModel, pickFallbackModels, pickQuickModel } from './aiAssistant.js';
 import { listLogSources, logAssist } from './logAssistant.js';
@@ -1632,6 +1633,7 @@ function controlsDir(ownerKey) {
 async function readGuideKeys() {
   try {
     const dir = getInstanceDir();
+    if (!gameBusyForControls()) repairControllerProfiles(dir);
     const presets = readJsonFile(path.join(serverDataDir(), 'manifest-cache.json'), {})?.controls?.keys || {};
     const fallbackText = Object.entries(presets).map(([id, preset]) => `key_${id}:${preset.value}`).join('\n');
     const result = await new Promise((resolve, reject) => {
@@ -1651,6 +1653,7 @@ ipcMain.handle('guide-keys-get', () => readGuideKeys());
 ipcMain.handle('keybinds-get', async (event, ownerKey) => {
   try {
     const dir = controlsDir(ownerKey);
+    if (!gameBusyForControls()) repairControllerProfiles(dir);
     const result = await new Promise((resolve, reject) => {
       const worker = new Worker(new URL('./keybindsWorker.js', import.meta.url), { workerData: { optionsFile: path.join(dir, 'options.txt'), modsDir: path.join(dir, 'mods'), gameDir } });
       worker.once('message', resolve);
@@ -1669,7 +1672,11 @@ const BUSY_TEXT = 'Beende zuerst Minecraft, sonst überschreibt das Spiel deine 
 ipcMain.handle('controller-set', (event, { ownerKey, id, input } = {}) => {
   try {
     if (gameBusyForControls()) throw new Error(BUSY_TEXT);
-    if (!writeControllerBindings(controlsDir(ownerKey), { [String(id)]: String(input) })) throw new Error('Controlify hat hier noch kein Profil. Starte das Spiel einmal mit angeschlossenem Controller.');
+    const dir = controlsDir(ownerKey);
+    repairControllerProfiles(dir);
+    const result = writeControllerBindings(dir, { [String(id)]: String(input) });
+    if (!result.files) throw new Error('Controlify hat hier noch kein Profil. Starte das Spiel einmal mit angeschlossenem Controller.');
+    if (result.skipped.length) throw new Error(skippedText(result));
     return { success: true };
   } catch (err) {
     return { success: false, error: err.message };
@@ -1679,7 +1686,9 @@ ipcMain.handle('controller-set', (event, { ownerKey, id, input } = {}) => {
 ipcMain.handle('controller-radial-set', (event, { ownerKey, actions } = {}) => {
   try {
     if (gameBusyForControls()) throw new Error(BUSY_TEXT);
-    if (!writeRadialActions(controlsDir(ownerKey), actions)) throw new Error('Controlify hat hier noch kein Profil. Starte das Spiel einmal mit angeschlossenem Controller.');
+    const dir = controlsDir(ownerKey);
+    repairControllerProfiles(dir);
+    if (!writeRadialActions(dir, actions)) throw new Error('Controlify hat hier noch kein Profil. Starte das Spiel einmal mit angeschlossenem Controller.');
     return { success: true };
   } catch (err) {
     return { success: false, error: err.message };
@@ -1708,7 +1717,10 @@ ipcMain.handle('graphics-set', (event, { ownerKey, changes } = {}) => {
   try {
     // Läuft das Spiel, überschreibt es die Werte beim Beenden wieder
     if (gameBusyForControls()) throw new Error('Beende zuerst Minecraft, sonst überschreibt das Spiel die Änderungen.');
-    writeGraphics(controlsDir(ownerKey), changes);
+    const dir = controlsDir(ownerKey);
+    writeGraphics(dir, changes);
+    // Was der Spieler selbst setzt, holt kein Preset mehr nach
+    dropPending(dir, Object.keys(changes || {}));
     return { success: true };
   } catch (err) {
     return { success: false, error: err.message };
@@ -1727,7 +1739,10 @@ ipcMain.handle('shader-options-get', (event, ownerKey, pack) => {
 ipcMain.handle('shader-options-set', (event, { ownerKey, pack, changes } = {}) => {
   try {
     if (gameBusyForControls()) throw new Error('Beende zuerst Minecraft, sonst überschreibt das Spiel die Änderungen.');
-    return { success: true, count: writeShaderOptions(controlsDir(ownerKey), String(pack || ''), changes) };
+    const dir = controlsDir(ownerKey);
+    const count = writeShaderOptions(dir, String(pack || ''), changes);
+    dropPending(dir, Object.keys(changes || {}).flatMap(name => [shaderId(String(pack || ''), name), shaderId(`${pack}.zip`, name)]));
+    return { success: true, count };
   } catch (err) {
     return { success: false, error: err.message };
   }
@@ -1751,6 +1766,8 @@ ipcMain.handle('graphics-reset', (event, ownerKey) => {
     const dir = controlsDir(ownerKey);
     const changes = modpackChanges(dir, manifest);
     writeGraphics(dir, changes);
+    // Zurück auf die Vorgaben: Das gewählte Preset holt danach nichts mehr nach
+    dropPending(dir, 'all');
     return { success: true, count: Object.keys(changes).length };
   } catch (err) {
     return { success: false, error: err.message };
@@ -1838,11 +1855,21 @@ ipcMain.handle('graphics-presets-list', (event, ownerKey) => {
     // Zum ersten Mal in der Testinstanz: die schon veröffentlichten Presets als Entwurf übernehmen
     if (admin && !Array.isArray(store.admin)) {
       const published = adminContext.run({}, () => readJsonFile(manifestCachePath()))?.graphicsPresets;
-      if (Array.isArray(published)) { store.admin = published; writeJsonFile(gfxPresetsPath(), store); }
+      const manifest = adminContext.run({}, () => readJsonFile(manifestCachePath()));
+      if (Array.isArray(manifest?.graphicsPresets)) {
+        store.admin = manifest.graphicsPresets;
+        if (manifest.graphicsDefaultPreset) store.adminDefault = manifest.graphicsDefaultPreset;
+        writeJsonFile(gfxPresetsPath(), store);
+      }
     }
-    const server = admin ? [] : (graphicsManifest(ownerKey)?.graphicsPresets || []);
-    const published = admin ? (adminContext.run({}, () => readJsonFile(manifestCachePath()))?.graphicsPresets || []) : null;
-    return { success: true, own: admin ? [] : (store.own || []), server, admin: admin ? (store.admin || []) : [], published, applied: store.applied?.[ownerKey] || null };
+    const publishedManifest = admin ? adminContext.run({}, () => readJsonFile(manifestCachePath())) : null;
+    const serverManifest = admin ? null : graphicsManifest(ownerKey);
+    const server = serverManifest?.graphicsPresets || [];
+    const published = admin ? (publishedManifest?.graphicsPresets || []) : null;
+    // Welches Preset neue Spieler bekommen: bei den Spielern das des Servers, in der Testinstanz der Entwurf und das Veröffentlichte
+    const defaultId = admin ? (defaultPreset({ graphicsPresets: store.admin, graphicsDefaultPreset: store.adminDefault })?.id || null) : (defaultPreset(serverManifest)?.id || null);
+    const publishedDefaultId = admin ? (defaultPreset(publishedManifest)?.id || null) : null;
+    return { success: true, own: admin ? [] : (store.own || []), server, admin: admin ? (store.admin || []) : [], published, applied: store.applied?.[ownerKey] || null, pending: pendingChosen(controlsDir(ownerKey)), defaultId, publishedDefaultId };
   } catch (err) {
     return { success: false, error: err.message };
   }
@@ -1860,7 +1887,11 @@ ipcMain.handle('graphics-presets-edit', (event, { ownerKey, scope, action, id, n
       if (!found) throw new Error('Dieses Preset gibt es nicht mehr.');
       if (action === 'update') found.values = presetSnapshot(controlsDir(ownerKey));
       else if (action === 'rename') found.name = cleanPresetName(name);
-      else if (action === 'delete') list.splice(list.indexOf(found), 1);
+      else if (action === 'delete') {
+        list.splice(list.indexOf(found), 1);
+        // Ohne dieses Preset fällt die Auswahl für neue Spieler auf „Standard“ zurück
+        if (scope === 'admin' && store.adminDefault === found.id) delete store.adminDefault;
+      } else if (action === 'default' && scope === 'admin') store.adminDefault = found.id;
       else throw new Error('Unbekannte Aktion.');
     }
     writeJsonFile(gfxPresetsPath(), store);
@@ -1879,10 +1910,14 @@ ipcMain.handle('graphics-presets-apply', (event, { ownerKey, scope, id } = {}) =
     if (scope === 'server') preset = (graphicsManifest(ownerKey)?.graphicsPresets || []).find(p => p.id === id);
     else preset = presetList(store, scope, ownerKey).find(p => p.id === id);
     if (!preset) throw new Error('Dieses Preset gibt es nicht mehr.');
-    const count = applyPresetValues(controlsDir(ownerKey), preset.values);
-    store.applied = { ...(store.applied || {}), [ownerKey]: { source: scope === 'server' ? 'server' : scope, id } };
+    // Das Preset wird gemerkt: Was jetzt nicht geht (Datei der Mod fehlt noch), kommt beim nächsten Spielstart
+    const dir = controlsDir(ownerKey);
+    const source = scope === 'server' ? 'server' : scope;
+    chooseGraphicsPreset(dir, preset, source);
+    const { count, waiting } = applyChosenPreset(dir);
+    store.applied = { ...(store.applied || {}), [ownerKey]: { source, id } };
     writeJsonFile(gfxPresetsPath(), store);
-    return { success: true, count };
+    return { success: true, count, pending: waiting };
   } catch (err) {
     return { success: false, error: err.message };
   }
@@ -1902,6 +1937,7 @@ handleAdmin('graphics-presets-publish', async () => {
     const remote = JSON.parse(Buffer.from(current.data.content, 'base64').toString('utf8'));
     const manifest = { ...remote };
     if (presets.length) manifest.graphicsPresets = presets; else delete manifest.graphicsPresets;
+    if (presets.some(p => p.id === store.adminDefault)) manifest.graphicsDefaultPreset = store.adminDefault; else delete manifest.graphicsDefaultPreset;
     const body = Buffer.from(JSON.stringify(manifest, null, 2) + '\n', 'utf8');
     const put = await githubRequest(endpoint, { method: 'PUT', body: { message: 'server: Grafik-Voreinstellungen', content: body.toString('base64'), branch: config.branch, sha: current.data.sha } });
     if (!put.ok) throw new Error(describeGithubError(put, config));
@@ -1971,7 +2007,7 @@ handleAdmin('controls-presets-set', (event, { area, changes } = {}) => {
     const list = { ...(controls[area] || {}) };
     for (const [id, preset] of Object.entries(changes || {})) {
       if (!preset) delete list[id];
-      else list[id] = { value: String(preset.value), force: Boolean(preset.force) };
+      else list[id] = { value: area === 'controller' ? normalizePadText(preset.value) : String(preset.value), force: Boolean(preset.force) };
     }
     controls[area] = list;
     try {
@@ -4317,6 +4353,7 @@ handleAdmin('modpack-publish', async (event, { bumpType = 'patch', customVersion
       ...(remote?.packPreset ? { packPreset: remote.packPreset } : {}),
       ...(remote?.graphics ? { graphics: remote.graphics } : {}),
       ...(remote?.graphicsPresets ? { graphicsPresets: remote.graphicsPresets } : {}),
+      ...(remote?.graphicsDefaultPreset ? { graphicsDefaultPreset: remote.graphicsDefaultPreset } : {}),
       mods: activeMods,
       resourcepacks: (draft.resourcepacks || []).filter(r => !r.disabled),
       shaderpacks: (draft.shaderpacks || []).filter(s => !s.disabled),
@@ -5995,7 +6032,8 @@ ipcMain.handle('servers-remove', async (event, { id, deleteFiles = false }) => {
 // Server-Instanz auf den Stand des Modpacks zurücksetzen. Welten, Screenshots und die Serverliste bleiben.
 // Alles landet im Papierkorb, der nächste Start holt Mods, Configs und Vorgaben neu.
 const RESET_PARTS = {
-  settings: ['config', 'options.txt', 'optionsof.txt', 'optionsshaders.txt', '.dp-controls.json'],
+  // Die .dp-Dateien sind Merker zu diesen Dateien (was schon angewendet wurde). Ohne sie käme nach dem Zurücksetzen nichts wieder.
+  settings: ['config', 'options.txt', 'optionsof.txt', 'optionsshaders.txt', '.dp-controls.json', '.dp-graphics.json', '.dp-graphics-preset.json', '.dp-config-once.json', '.dp-preset-once', '.dp-controller-repair.json'],
   mods: ['mods', '.dp-mod-sync.json'],
   packs: ['resourcepacks', 'shaderpacks']
 };
@@ -6017,6 +6055,13 @@ ipcMain.handle('servers-reset', async (event, { id, parts } = {}) => {
     } catch (_e) {
       try { fs.rmSync(target, { recursive: true, force: true }); } catch (err) { failed.push(name); }
     }
+  }
+  // Das gewählte Grafik-Preset gilt nicht mehr, neue Spieler bekommen wieder das Standard-Preset des Servers
+  if (parts.settings) {
+    try {
+      const store = readGfxPresets();
+      if (store.applied?.[`server:${server.id}`]) { delete store.applied[`server:${server.id}`]; writeJsonFile(gfxPresetsPath(), store); }
+    } catch (_e) { /* ohne Merker */ }
   }
   // Eigene Mods gehören zu dieser Server-Instanz und gehen mit
   if (parts.mods) {
@@ -6299,6 +6344,7 @@ function launchInstanceById(id) {
   ensureInstanceFolders(dir);
   markPlayed('instance', instance.id);
   notifyInstancesChanged();
+  try { applyChosenPreset(dir, { start: true }); } catch (e) { console.warn('[Grafik] Preset fehlgeschlagen:', e.message); }
   return launchMinecraft({
     instanceDir: dir,
     noAutoJoin: true,
@@ -6618,7 +6664,8 @@ ipcMain.handle('sync-server-mods', async (event, manifest) => {
     }
   }
   const keepFiles = new Set(loadUserModsState().mods.map(mod => mod.filename));
-  const result = await syncModsToDir(manifest, path.join(getInstanceDir(), 'mods'), keepFiles);
+  const activeServer = getActiveServer();
+  const result = await syncModsToDir(manifest, path.join(getInstanceDir(), 'mods'), keepFiles, { ownerKey: activeServer ? `server:${activeServer.id}` : '' });
   return { ...result, userModNotices };
 });
 
@@ -7157,7 +7204,7 @@ async function syncPacksToDir(packs, targetDir, packTypeName) {
   }
 }
 
-async function syncModsToDir(manifest, modsDir, keepFiles = new Set()) {
+async function syncModsToDir(manifest, modsDir, keepFiles = new Set(), { ownerKey = '' } = {}) {
   try {
     if (!fs.existsSync(modsDir)) fs.mkdirSync(modsDir, { recursive: true });
 
@@ -7324,6 +7371,18 @@ async function syncModsToDir(manifest, modsDir, keepFiles = new Set()) {
     let ownValues;
     try { ownValues = ownGraphics(gameBaseDir); } catch (e) { console.warn('[Grafik]', e.message); }
 
+    // Neue Spieler (kein Preset, noch keine Grafikwerte) bekommen das Standard-Preset des Servers. Nur in Server-Ordnern.
+    if (ownerKey && ownValues) {
+      try {
+        const chosen = chooseDefaultForNewPlayer(gameBaseDir, manifest, ownValues);
+        if (chosen) {
+          const store = readGfxPresets();
+          store.applied = { ...(store.applied || {}), [ownerKey]: { source: 'server', id: chosen.id } };
+          writeJsonFile(gfxPresetsPath(), store);
+        }
+      } catch (e) { console.warn('[Grafik] Standard-Preset fehlgeschlagen:', e.message); }
+    }
+
     // Config-Sync: Vordefinierte Mod-Konfigurationen schreiben & Wover Welcome-Screen deaktivieren
     const targetConfigDir = path.resolve(modsDir, '..', 'config');
     if (manifest.configs && typeof manifest.configs === 'object' && Object.keys(manifest.configs).length > 0) {
@@ -7341,6 +7400,9 @@ async function syncModsToDir(manifest, modsDir, keepFiles = new Set()) {
     if (manifest.defaultShader && !fs.existsSync(path.join(gameBaseDir, 'config', 'iris.properties'))) {
       applyDefaultShader(gameBaseDir, manifest.defaultShader);
     }
+
+    // Das gewählte Grafik-Preset gewinnt zuletzt gegen Configs, Vorgaben und Standard-Shader. Jeder Wert nur einmal.
+    try { applyChosenPreset(gameBaseDir, { start: true, optionsVersion: manifest.graphics?.optionsVersion, defaultShader: manifest.defaultShader }); } catch (e) { console.warn('[Grafik] Preset fehlgeschlagen:', e.message); }
 
     // Tasten-Vorgaben des Modpacks (nach den Configs, damit sie nicht wieder überschrieben werden)
     try { applyControlPresets(manifest.controls, gameBaseDir); } catch (err) { console.warn('[Controls]', err.message); }
