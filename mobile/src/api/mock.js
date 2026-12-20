@@ -319,6 +319,7 @@ export function createMockApi() {
     setControllerBind: async () => ({ success: true }),
     getControlPresets: async () => ({ success: true, controls: {} }),
     setControlPresets: async (area, changes) => ({ success: true, controls: { [area]: Object.fromEntries(Object.entries(changes).filter(([, v]) => v)) } }),
+    uploadControlPresets: async () => ({ success: true, count: 0, controls: {} }),
     localFiles: async ({ op, dir }) => (op === 'list'
       ? { success: true, entries: dir ? [{ name: 'iris.properties', is_file: true, size: 900 }] : [{ name: 'config', is_file: false }, { name: 'mods', is_file: false }, { name: 'Papierkorb', is_file: false }, { name: 'options.txt', is_file: true, size: 4200, modified_at: new Date().toISOString() }] }
       : { success: true, text: 'demo=true' }),

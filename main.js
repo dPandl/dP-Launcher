@@ -1956,7 +1956,11 @@ handleAdmin('graphics-preset-publish', async (event, { id, activate } = {}) => {
 });
 
 // Vorgaben des Modpacks: stehen im Entwurf (draft.controls) und gehen beim Veröffentlichen mit
-handleAdmin('controls-presets-get', () => ({ success: true, controls: readJsonFile(modpackDraftPath())?.controls || {} }));
+// published: zuletzt bekannter veröffentlichter Stand (null = unbekannt)
+handleAdmin('controls-presets-get', () => {
+  const manifest = readJsonFile(manifestCachePath());
+  return { success: true, controls: readJsonFile(modpackDraftPath())?.controls || {}, published: manifest ? (manifest.controls || {}) : null };
+});
 
 handleAdmin('controls-presets-set', (event, { area, changes } = {}) => {
   try {
@@ -1997,7 +2001,7 @@ handleAdmin('controls-presets-upload', async () => {
     const put = await githubRequest(endpoint, { method: 'PUT', body: { message: 'server: Steuerung', content: Buffer.from(JSON.stringify(manifest, null, 2) + '\n', 'utf8').toString('base64'), branch: config.branch, sha: current.data.sha } });
     if (!put.ok) throw new Error(describeGithubError(put, config));
     try { writeJsonFile(manifestCachePath(), manifest); } catch (_e) { /* Cache ist nur eine Zugabe */ }
-    return { success: true, count: ['keys', 'controller', 'radial'].reduce((n, area) => n + Object.keys(controls[area] || {}).length, 0) };
+    return { success: true, controls, count: ['keys', 'controller', 'radial'].reduce((n, area) => n + Object.keys(controls[area] || {}).length, 0) };
   } catch (err) {
     return { success: false, error: err.message };
   }

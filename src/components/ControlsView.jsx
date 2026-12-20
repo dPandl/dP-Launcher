@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Ban, Box, Circle, CircleDot, Gamepad2, Keyboard, RefreshCw, Repeat, RotateCcw, Search, Share2, UploadCloud, X } from 'lucide-react';
+import { AlertTriangle, Ban, Box, Check, Circle, CircleDot, Gamepad2, Keyboard, RefreshCw, Repeat, RotateCcw, Search, Share2, UploadCloud, X } from 'lucide-react';
 import Dropdown from './common/Dropdown';
 import { detectPlatform, getInputGlyph } from '../utils/controllerPrompts';
 import { appAlert, appConfirm } from '../utils/appDialog';
+import { countPresets, diffPresets, findStale, isStale, staleSummary } from '../utils/controlsPresets.js';
 import { createPortal } from 'react-dom';
 import BackButton from './common/BackButton';
 import { registerBackHandler } from '../utils/navigation';
@@ -81,14 +82,18 @@ function PadGlyph({ platform, input }) {
 }
 
 // Vorgabe fürs Modpack: aus -> beim ersten Start -> immer überschreiben
-function PresetButton({ preset, disabled, onChange }) {
-  const [Icon, label, cls, title] = !preset
+// current: die jetzt eingestellte Taste; staleLabel: Name der abweichenden Vorgabe
+function PresetButton({ preset, current, area, staleLabel, disabled, onChange }) {
+  const stale = isStale(area, preset, current);
+  const [Icon, label, cls, title] = stale
+    ? [AlertTriangle, staleLabel, 'stale', 'Die Vorgabe passt nicht mehr zur eingestellten Taste. Klicken: die jetzt eingestellte Taste vorgeben (Immer/Beim ersten Start bleibt).']
+    : !preset
     ? [Circle, 'Nicht vorgeben', '', 'Die Spieler behalten ihre Taste. Klicken: beim ersten Start vorgeben.']
     : preset.force
       ? [Repeat, 'Immer', 'force', 'Wird bei jedem Start gesetzt. Klicken: nicht mehr vorgeben.']
       : [Share2, 'Vorgeben', 'on', 'Gilt beim ersten Start, danach gehört die Taste dem Spieler. Klicken: immer überschreiben.'];
   return (
-    <button type="button" className={`btn-secondary ctl-preset ${cls}`} title={title} disabled={disabled} onClick={() => onChange(!preset ? false : preset.force ? null : true)}>
+    <button type="button" className={`btn-secondary ctl-preset ${cls}`} title={title} disabled={disabled} onClick={() => onChange(stale ? Boolean(preset.force) : !preset ? false : preset.force ? null : true)}>
       <Icon size={12} /><span>{label}</span>
     </button>
   );
@@ -126,6 +131,11 @@ export default function ControlsView({ ownerKey, presets = false }) {
   const [platform, setPlatform] = useState(null); // null = automatisch
   const connectedPad = useConnectedPad();
   const [controls, setControls] = useState({});
+  const [published, setPublished] = useState(null); // zuletzt bekannter hochgeladener Stand, null = unbekannt
+  const [flash, setFlash] = useState(null);
+  const controlsRef = useRef({});
+  const queue = useRef(Promise.resolve());
+  const flashTimer = useRef(null);
   const [uploading, setUploading] = useState(false);
   const [bindings, setBindings] = useState(null);
   const [error, setError] = useState(null);
@@ -134,6 +144,7 @@ export default function ControlsView({ ownerKey, presets = false }) {
   const [selectedKey, setSelectedKey] = useState(null);
   const [capture, setCapture] = useState(null); // Aktion, die auf die nächste Taste wartet
   const [onlyConflicts, setOnlyConflicts] = useState(false);
+  const [onlyStale, setOnlyStale] = useState(false);
 
   const load = useCallback(async () => {
     setBindings(null);
@@ -149,7 +160,9 @@ export default function ControlsView({ ownerKey, presets = false }) {
       setIcons(res.icons || {});
       if (presets) {
         const saved = await window.electronAPI.getControlPresets();
-        setControls(saved?.controls || {});
+        controlsRef.current = saved?.controls || {};
+        setControls(controlsRef.current);
+        setPublished(saved?.published || null);
       }
     } catch (err) {
       setError(err.message);
@@ -172,24 +185,43 @@ export default function ControlsView({ ownerKey, presets = false }) {
       if (!res?.success) throw new Error(res?.error || 'Speichern fehlgeschlagen.');
       setBindings(list => list.map(b => (b.id === id ? { ...b, key: next } : b)));
       // Im Modpack wird eine geänderte Taste zur Vorgabe (beim ersten Start), eine bestehende folgt ihr
-      if (presets) savePresets('keys', { [id]: { value: next, force: Boolean(controls.keys?.[id]?.force) } });
+      if (presets) savePresets('keys', (c) => ({ [id]: { value: next, force: Boolean(c.keys?.[id]?.force) } }));
     } catch (err) {
       setNotice(err.message);
     }
-  }, [ownerKey, presets, controls]);
+  }, [ownerKey, presets]);
 
-  async function savePresets(area, changes) {
-    const res = await window.electronAPI.setControlPresets(area, changes);
-    if (res?.success) setControls(res.controls);
-    else setNotice(res?.error || 'Die Vorgabe konnte nicht gespeichert werden.');
+  // Speichert nacheinander (nie zwei gleichzeitig). changes darf eine Funktion sein, die den dann
+  // aktuellen Stand bekommt, damit eine schnelle zweite Änderung die erste nicht überschreibt.
+  // Gibt true zurück, wenn gespeichert wurde.
+  function savePresets(area, changes) {
+    const run = async () => {
+      try {
+        const res = await window.electronAPI.setControlPresets(area, typeof changes === 'function' ? changes(controlsRef.current) : changes);
+        if (res?.success) { controlsRef.current = res.controls; setControls(res.controls); return true; }
+        setNotice(res?.error || 'Die Vorgabe konnte nicht gespeichert werden.');
+      } catch (err) {
+        setNotice(err?.message || 'Die Vorgabe konnte nicht gespeichert werden.');
+      }
+      return false;
+    };
+    const next = queue.current.then(run);
+    queue.current = next;
+    return next;
   }
+  const showFlash = (text) => {
+    setFlash(text);
+    clearTimeout(flashTimer.current);
+    flashTimer.current = setTimeout(() => setFlash(null), 2500);
+  };
+  useEffect(() => () => clearTimeout(flashTimer.current), []);
 
   const assignPad = async (id, input) => {
     setNotice(null);
     const res = await window.electronAPI.setControllerBind(ownerKey, id, input);
     if (!res?.success) { setNotice(res?.error || 'Speichern fehlgeschlagen.'); return; }
     setController(c => ({ ...c, actions: c.actions.map(a => (a.id === id ? { ...a, input, changed: true } : a)) }));
-    if (presets) savePresets('controller', { [id]: { value: input, force: Boolean(controls.controller?.[id]?.force) } });
+    if (presets) savePresets('controller', (c) => ({ [id]: { value: input, force: Boolean(c.controller?.[id]?.force) } }));
   };
 
   const saveRadial = async (actions) => {
@@ -198,21 +230,29 @@ export default function ControlsView({ ownerKey, presets = false }) {
     if (!res?.success) { setNotice(res?.error || 'Speichern fehlgeschlagen.'); return false; }
     setController(c => ({ ...c, radial: { ...c.radial, actions } }));
     // Eine bestehende Vorgabe folgt dem geänderten Rad
-    if (presets && controls.radial?.menu) savePresets('radial', { menu: { value: JSON.stringify(actions), force: Boolean(controls.radial.menu.force) } });
+    if (presets && controlsRef.current.radial?.menu) savePresets('radial', (c) => (c.radial?.menu ? { menu: { value: JSON.stringify(actions), force: Boolean(c.radial.menu.force) } } : {}));
     return true;
   };
 
   const upload = async () => {
-    const count = ['keys', 'controller', 'radial'].reduce((n, a) => n + Object.keys(controls[a] || {}).length, 0);
-    if (!count) {
+    await queue.current; // erst fertig speichern, dann hochladen
+    const draft = controlsRef.current;
+    const count = countPresets(draft);
+    const diff = diffPresets(draft, published);
+    if (!count && !diff?.total) {
       appAlert('Es gibt noch keine Vorgaben. Ändere eine Taste oder markiere Aktionen mit dem Knopf daneben, dann kannst du sie hochladen.', { warning: true });
       return;
     }
-    if (!(await appConfirm('Die Vorgaben für Tastatur und Controller direkt ins Modpack hochladen, ohne neue Modpack-Version?', { title: 'Steuerung hochladen?', confirmLabel: 'Hochladen', cancelLabel: 'Abbrechen' }))) return;
+    const staleList = findStale(draft, currentValues);
+    const staleText = staleSummary(staleList, staleName, staleLabel);
+    if (!(await appConfirm(`${staleText ? `${staleText}\n\n` : ''}Die Vorgaben für Tastatur und Controller direkt ins Modpack hochladen, ohne neue Modpack-Version?`, { title: 'Steuerung hochladen?', confirmLabel: 'Hochladen', cancelLabel: 'Abbrechen' }))) return;
     setUploading(true);
-    const res = await window.electronAPI.uploadControlPresets();
+    let res;
+    try { res = await window.electronAPI.uploadControlPresets(); } catch (err) { res = { success: false, error: err?.message }; }
     setUploading(false);
-    appAlert(res?.success ? `${res.count} Vorgaben hochgeladen.` : (res?.error || 'Hochladen fehlgeschlagen.'), { warning: !res?.success });
+    if (res?.success && res.controls) setPublished(res.controls);
+    const done = diff ? `${diff.total === 1 ? '1 Änderung' : `${diff.total} Änderungen`} hochgeladen (${res?.count ?? count} Vorgaben insgesamt).` : `${res?.count ?? count} Vorgaben hochgeladen.`;
+    appAlert(res?.success ? done : (res?.error || 'Hochladen fehlgeschlagen.'), { warning: !res?.success });
   };
 
   // Auf die neue Taste oder Maustaste warten (Esc bricht ab)
@@ -245,12 +285,34 @@ export default function ControlsView({ ownerKey, presets = false }) {
   const clashes = (b) => sameKey(b).filter(o => (o.context || 'game') === (b.context || 'game'));
   const conflicts = (b) => clashes(b).length > 0;
   const describe = (o) => (CONTEXTS[o.context] ? `${o.name} (${CONTEXTS[o.context]})` : o.name);
+  // Was gerade eingestellt ist (null = unbekannt), zum Abgleich mit den Vorgaben
+  const currentValues = {
+    keys: Object.fromEntries(bindings.map(b => [b.id, b.key])),
+    controller: Object.fromEntries((controller?.actions || []).filter(a => a.input !== null).map(a => [a.id, a.input])),
+    radial: { menu: controller?.radial?.actions ? JSON.stringify(controller.radial.actions) : null }
+  };
+  const staleList = presets ? findStale(controls, currentValues) : [];
+  // Abweichungen zählen nur für den Bereich, der gerade offen ist
+  const openArea = device === 'keys' ? 'keys' : padView === 'radial' ? 'radial' : 'controller';
+  const staleOpen = staleList.filter(s => s.area === openArea);
+  const staleIds = new Set(staleOpen.map(s => s.id));
+  const staleKeysN = staleList.filter(s => s.area === 'keys').length;
+  const staleRadialN = staleList.filter(s => s.area === 'radial').length;
+  const staleBindsN = staleList.length - staleKeysN - staleRadialN;
+  if (onlyStale && !staleOpen.length) setOnlyStale(false);
+  const staleFilter = onlyStale && staleOpen.length > 0;
   const needle = query.trim().toLowerCase();
   const shown = bindings.filter(b => (!selectedKey || b.key === selectedKey)
     && (!onlyConflicts || conflicts(b))
+    && (!staleFilter || staleIds.has(b.id))
     && (!needle || `${b.name} ${b.group} ${keyLabel(b.key)}`.toLowerCase().includes(needle)));
   const groups = [...new Set(shown.map(b => b.group))].sort((a, b) => (a === 'Minecraft' ? -1 : b === 'Minecraft' ? 1 : a.localeCompare(b, 'de')));
   const conflictCount = bindings.filter(conflicts).length;
+  const resetFilters = () => { setQuery(''); setOnlyConflicts(false); setOnlyStale(false); };
+  // Neue Auswahl zeigt alles auf der Taste; Abwählen (null) lässt die Filter in Ruhe
+  const pickKey = (id) => { if (id) resetFilters(); setSelectedKey(id); };
+  const pickInput = (id) => { if (id) { setQuery(''); setOnlyStale(false); } setSelectedInput(id); };
+  const hiddenOnKey = selectedKey && shown.length === 0 ? (byKey[selectedKey] || []) : [];
 
   const area = device === 'controller' ? 'controller' : 'keys';
   const presetCount = ['keys', 'controller', 'radial'].reduce((n, a) => n + Object.keys(controls[a] || {}).length, 0);
@@ -260,16 +322,47 @@ export default function ControlsView({ ownerKey, presets = false }) {
   const byInput = {};
   // Aktionen im Spiel zuerst, damit auf der Übersicht das Wichtigste steht
   [...(controller?.actions || [])].sort((a, b) => sectionRank(a.group) - sectionRank(b.group)).forEach(a => { if (a.input && a.input !== 'empty') (byInput[a.input] ||= []).push(a); });
-  const padActions = (controller?.actions || []).filter(a => (!selectedInput || a.input === selectedInput) && (!needle || `${a.name} ${a.group} ${a.mod} ${a.hint} ${label(a.input)}`.toLowerCase().includes(needle)));
+  const padActions = (controller?.actions || []).filter(a => (!selectedInput || a.input === selectedInput) && (!staleFilter || openArea !== 'controller' || staleIds.has(a.id)) && (!needle || `${a.name} ${a.group} ${a.mod} ${a.hint} ${label(a.input)}`.toLowerCase().includes(needle)));
   const padGroups = [...new Set(padActions.map(a => a.group))].sort((a, b) => sectionRank(a) - sectionRank(b) || a.localeCompare(b, 'de'));
   const padInputs = Object.keys(PAD_NAMES).map(n => `controlify:${n}`);
   const radialName = (id) => controller?.radial?.names?.[id] || controller?.actions?.find(a => a.id === id)?.name || id.split(/[:/]/).pop().replace(/_/g, ' ');
   const visibleForPreset = device === 'controller' ? padActions.filter(a => a.input !== null).map(a => [a.id, a.input]) : shown.map(b => [b.id, b.key]);
+  const diff = presets ? diffPresets(controls, published) : null;
+  const staleName = (item) => (item.area === 'keys' ? `Tastatur: ${bindings.find(b => b.id === item.id)?.name || item.id}` : item.area === 'controller' ? `Controller: ${controller?.actions?.find(a => a.id === item.id)?.name || item.id}` : 'Auswahlrad');
+  const staleLabel = (item, value) => (item.area === 'keys' ? keyLabel(value) : item.area === 'controller' ? label(value) : 'anderes Rad');
+  const adoptStale = async () => {
+    let ok = true;
+    for (const a of ['keys', 'controller', 'radial']) {
+      const items = staleOpen.filter(s => s.area === a);
+      if (items.length) ok = (await savePresets(a, (c) => Object.fromEntries(items.map(s => [s.id, { value: s.current, force: Boolean(c[a]?.[s.id]?.force) }])))) && ok;
+    }
+    if (ok) showFlash(`${staleOpen.length} übernommen`);
+  };
+  // Kein grünes „Alles hochgeladen“, solange Vorgaben von den eingestellten Tasten abweichen
+  const presetStatus = presets && diff && (diff.total > 0 || !staleList.length) && (diff.total === 0
+    ? <span className="ctl-chip ok"><Check size={13} /><span>Alles hochgeladen</span></span>
+    : <span className="ctl-chip warn"><AlertTriangle size={13} /><span>{diff.total === 1 ? '1 Änderung' : `${diff.total} Änderungen`} noch nicht hochgeladen</span></span>);
+  const areaText = { keys: 'Tastatur & Maus', controller: 'Controller-Tasten', radial: 'Auswahlrad' }[openArea];
+  const staleButton = presets && staleOpen.length > 0 && (
+    <button type="button" className="btn-secondary ctl-chip warn" onClick={adoptStale} title={`Setzt bei den abweichenden Vorgaben im Bereich ${areaText} die jetzt eingestellte Taste. Andere Bereiche bleiben unberührt. Immer/Beim ersten Start bleibt.`}>
+      <AlertTriangle size={13} /><span>{staleOpen.length} abweichende übernehmen</span>
+    </button>
+  );
+  const staleToggle = presets && openArea !== 'radial' && staleOpen.length > 0 && (
+    <button type="button" className={`btn-secondary ctl-chip ${staleFilter ? 'on' : ''}`} aria-pressed={staleFilter} onClick={() => setOnlyStale(v => !v)}>
+      <AlertTriangle size={13} /><span>Nur abweichende zeigen ({staleOpen.length})</span>
+    </button>
+  );
+  const badge = (n, text) => presets && n > 0 && <b className="ctl-badge" title={text} aria-label={text}>{n}</b>;
+  const abw = (n) => `${n} ${n === 1 ? 'abweichende Vorgabe' : 'abweichende Vorgaben'}`;
   const presetBar = presets && (
     <div className="ctl-presetbar">
       <span>{presetCount === 1 ? '1 Vorgabe' : `${presetCount} Vorgaben`} fürs Modpack</span>
-      <button type="button" className="btn-secondary ctl-chip" disabled={!visibleForPreset.length} onClick={() => savePresets(area, Object.fromEntries(visibleForPreset.map(([id, value]) => [id, { value, force: Boolean(controls[area]?.[id]?.force) }])))}>
-        <Share2 size={13} /><span>Alle {visibleForPreset.length} angezeigten vorgeben</span>
+      {presetStatus}
+      {staleButton}
+      {staleToggle}
+      <button type="button" className={`btn-secondary ctl-chip ${flash ? 'ok' : ''}`} disabled={!visibleForPreset.length} onClick={async () => { const n = visibleForPreset.length; if (await savePresets(area, (c) => Object.fromEntries(visibleForPreset.map(([id, value]) => [id, { value, force: Boolean(c[area]?.[id]?.force) }])))) showFlash(`${n} vorgegeben`); }}>
+        {flash ? <Check size={13} /> : <Share2 size={13} />}<span>{flash || `Alle ${visibleForPreset.length} angezeigten vorgeben`}</span>
       </button>
       <button type="button" className="btn-secondary ctl-chip" disabled={!visibleForPreset.length} onClick={() => savePresets(area, Object.fromEntries(visibleForPreset.map(([id]) => [id, null])))}>
         <RotateCcw size={13} /><span>Angezeigte nicht vorgeben</span>
@@ -280,13 +373,13 @@ export default function ControlsView({ ownerKey, presets = false }) {
     </div>
   );
   const presetFor = (kind, id, value) => presets && (
-    <PresetButton preset={controls[kind]?.[id]} disabled={value === null} onChange={(force) => savePresets(kind, { [id]: force === null ? null : { value, force } })} />
+    <PresetButton preset={controls[kind]?.[id]} current={value} area={kind} staleLabel={kind === 'radial' ? 'Vorgabe veraltet' : (controls[kind]?.[id] ? `Vorgabe: ${staleLabel({ area: kind }, controls[kind][id].value)}` : '')} disabled={value === null} onChange={(force) => savePresets(kind, { [id]: force === null ? null : { value, force } })} />
   );
   const tabs = (
     <div className="segmented-control ctl-tabs">
       {[['keys', 'Tastatur & Maus', Keyboard], ['controller', 'Controller', Gamepad2]].map(([id, label, Icon]) => (
-        <button key={id} type="button" className={`segmented-control-btn ${device === id ? 'active' : ''}`} onClick={() => { setDevice(id); setCapture(null); setQuery(''); }}>
-          <Icon size={14} /><span>{label}</span>
+        <button key={id} type="button" className={`segmented-control-btn ${device === id ? 'active' : ''}`} onClick={() => { setDevice(id); setCapture(null); setQuery(''); setOnlyStale(false); }}>
+          <Icon size={14} /><span>{label}</span>{id === 'keys' ? badge(staleKeysN, abw(staleKeysN)) : badge(staleBindsN + staleRadialN, abw(staleBindsN + staleRadialN))}
         </button>
       ))}
     </div>
@@ -308,8 +401,8 @@ export default function ControlsView({ ownerKey, presets = false }) {
         {tabs}
         <div className="segmented-control ctl-tabs ctl-subtabs">
           {[['binds', 'Tasten', Gamepad2], ['radial', 'Auswahlrad', CircleDot]].map(([id, label, Icon]) => (
-            <button key={id} type="button" className={`segmented-control-btn ${padView === id ? 'active' : ''}`} onClick={() => setPadView(id)}>
-              <Icon size={13} /><span>{label}</span>
+            <button key={id} type="button" className={`segmented-control-btn ${padView === id ? 'active' : ''}`} onClick={() => { setPadView(id); setOnlyStale(false); }}>
+              <Icon size={13} /><span>{label}</span>{id === 'binds' ? badge(staleBindsN, abw(staleBindsN)) : badge(staleRadialN, abw(staleRadialN))}
             </button>
           ))}
         </div>
@@ -326,7 +419,7 @@ export default function ControlsView({ ownerKey, presets = false }) {
           />
         ) : (
           <div className="ctl-pad-board">
-            <SvgPadDiagram source={PAD_ART[padPlatform] || PAD_ART.xbox} platform={PAD_ART[padPlatform] ? padPlatform : 'xbox'} byInput={byInput} selected={selectedInput} onSelect={setSelectedInput} labelFor={label} />
+            <SvgPadDiagram source={PAD_ART[padPlatform] || PAD_ART.xbox} platform={PAD_ART[padPlatform] ? padPlatform : 'xbox'} byInput={byInput} selected={selectedInput} onSelect={pickInput} labelFor={label} />
           </div>
         )}
         <div className="ctl-toolbar">
@@ -354,6 +447,8 @@ export default function ControlsView({ ownerKey, presets = false }) {
         {presets && padView === 'radial' && (
           <div className="ctl-presetbar">
             <span>Auswahlrad fürs Modpack</span>
+            {presetStatus}
+            {staleButton}
             {presetFor('radial', 'menu', controller.radial?.actions ? JSON.stringify(controller.radial.actions) : null)}
             <button type="button" className="btn-secondary ctl-chip" onClick={upload} disabled={uploading}>
               {uploading ? <RefreshCw size={13} className="spin" /> : <UploadCloud size={13} />}<span>Jetzt hochladen</span>
@@ -404,7 +499,7 @@ export default function ControlsView({ ownerKey, presets = false }) {
         className={`ctl-key ${used.length ? 'used' : ''} ${clash ? 'multi' : ''} ${selectedKey === item.id ? 'selected' : ''}`}
         style={{ flexGrow: item.w, flexBasis: 0 }}
         title={used.length ? used.map(b => `${describe(b)} - ${b.group}`).join('\n') : 'Nicht belegt'}
-        onClick={() => setSelectedKey(selectedKey === item.id ? null : item.id)}
+        onClick={() => pickKey(selectedKey === item.id ? null : item.id)}
         onFocus={() => setFocusKey(item.id)}
       >
         <span>{item.label}</span>
@@ -421,7 +516,7 @@ export default function ControlsView({ ownerKey, presets = false }) {
           <div className="ctl-main">{ROWS.map((row, i) => <div key={i} className="ctl-row">{row.map(cap)}</div>)}</div>
           {BLOCKS.map((block, b) => <div key={b} className="ctl-block">{block.map((row, i) => <div key={i} className="ctl-row">{row.map(cap)}</div>)}</div>)}
         </div>
-        <MouseDiagram byKey={byKey} selected={selectedKey} onSelect={setSelectedKey} nameOf={(b) => b.name} />
+        <MouseDiagram byKey={byKey} selected={selectedKey} onSelect={pickKey} nameOf={(b) => b.name} />
       </div>
       {/* Nur im TV-Modus sichtbar: auf den Tasten ist zu wenig Platz, und einen Tooltip gibt es mit dem Controller nicht */}
       <div className="ctl-focusinfo" aria-live="polite">
@@ -451,7 +546,13 @@ export default function ControlsView({ ownerKey, presets = false }) {
       {capture && window.electronAPI?.companion && <KeyChooser action={capture} onPick={(id) => assign(capture.id, id)} onClose={() => setCapture(null)} />}
 
       <div className="ctl-list">
-        {selectedKey && shown.length === 0 && <div className="ctl-state"><span>Auf {keyLabel(selectedKey)} liegt nichts. Wähle bei einer Aktion „Ändern“ und drück die Taste.</span></div>}
+        {hiddenOnKey.length > 0 && (
+          <div className="ctl-state">
+            <span>Auf {keyLabel(selectedKey)} liegt: {hiddenOnKey.map(b => b.name).join(', ')}. Die Suche oder der Filter blendet es aus.</span>
+            <button type="button" className="btn-secondary ctl-chip" onClick={resetFilters}><RotateCcw size={13} /><span>Filter zurücksetzen</span></button>
+          </div>
+        )}
+        {selectedKey && shown.length === 0 && hiddenOnKey.length === 0 && <div className="ctl-state"><span>Auf {keyLabel(selectedKey)} liegt nichts. Wähle bei einer Aktion „Ändern“ und drück die Taste.</span></div>}
         {groups.map(group => (
           <div key={group}>
             <h4>{group}</h4>
