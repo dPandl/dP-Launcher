@@ -1,5 +1,23 @@
 export const releaseNotes = [
   {
+    version: '1.0.2',
+    date: '20.12.2026',
+    title: 'Controller und Grafik bleiben, wie du sie einstellst',
+    whatsNew: [
+      'Grafik: Neue Spieler bekommen automatisch die Standard-Voreinstellung des Servers',
+      'Controller: Lang drücken, Doppelbelegungen und Kombinationen aus Controlify 4 werden angezeigt',
+      'Server-Admin: Festlegen, welche Grafik-Voreinstellung neue Spieler bekommen'
+    ],
+    bugFixes: [
+      'Controller: Tasten, Auswahlrad und andere Einstellungen werden mit Controlify 4.1 nicht mehr zurückgesetzt',
+      'Controller: Dadurch verlorene Einstellungen holt der Launcher aus der Sicherung zurück, wenn sie noch da ist',
+      'Grafik: Eine Voreinstellung wirkt auch, wenn du sie vor dem ersten Spielstart oder nach dem Zurücksetzen auswählst'
+    ],
+    adjustments: [
+      'Grafik: Der Launcher zeigt an, wenn Werte erst beim nächsten Spielstart angewendet werden'
+    ]
+  },
+  {
     version: '1.0.1',
     date: '20.12.2026',
     title: 'Steuerung zeigt, was wirklich gilt',
