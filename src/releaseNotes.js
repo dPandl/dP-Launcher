@@ -1,5 +1,20 @@
 export const releaseNotes = [
   {
+    version: '1.0.1',
+    date: '20.12.2026',
+    title: 'Steuerung zeigt, was wirklich gilt',
+    whatsNew: [
+      'Server-Admin: Die Steuerung zeigt, ob alle Vorgaben hochgeladen sind oder wie viele Änderungen noch fehlen',
+      'Server-Admin: Weicht eine Vorgabe von der eingestellten Taste ab, steht das rot daneben und lässt sich übernehmen'
+    ],
+    bugFixes: [
+      'Steuerung: Eine belegte Taste wird nicht mehr als leer angezeigt, wenn noch eine Suche oder ein Filter aktiv ist'
+    ],
+    adjustments: [
+      'Server-Admin: Vor dem Hochladen der Steuerung nennt der Launcher abweichende Vorgaben'
+    ]
+  },
+  {
     version: '1.0.0',
     date: '19.12.2026',
     title: 'Die erste Vollversion',
