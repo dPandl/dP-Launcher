@@ -1,5 +1,20 @@
 export const releaseNotes = [
   {
+    version: '1.0.3',
+    date: '22.12.2026',
+    title: 'Sieh, wer gerade online ist',
+    whatsNew: [
+      'Server und Spielen: Neben „Online“ stehen die Köpfe der Spieler, der Name erscheint beim Drüberfahren',
+      'Handy und TV-Modus: Die Namen stehen direkt neben den Köpfen',
+      'Modpack: Du siehst jetzt, welche Version du installiert hast und welche neu ist'
+    ],
+    bugFixes: [
+      'Modpack: Bei mehreren Servern merkt sich der Launcher die installierte Version für jeden Server einzeln',
+      'Server: Nach dem Wechsel des Servers wird nicht mehr der Status des vorigen angezeigt'
+    ],
+    adjustments: []
+  },
+  {
     version: '1.0.2',
     date: '20.12.2026',
     title: 'Controller und Grafik bleiben, wie du sie einstellst',
