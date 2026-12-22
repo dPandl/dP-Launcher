@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BookOpen, Ellipsis, Globe, Package, Play, RefreshCw, WifiOff } from 'lucide-react';
 import { api } from './api/index.js';
 import { useToast } from './hooks.js';
@@ -75,10 +75,14 @@ export default function App() {
   useEffect(() => { if (tab !== 'mods') setModsTarget(null); }, [tab]);
 
   // Wie im Launcher: Server und Instanzen stehen in den Einstellungen und werden bei Änderungen neu geholt
+  const activeServerRef = useRef(null);
   const reloadLists = useCallback(async () => {
     try {
       const [list, { instances }] = await Promise.all([api.listServers(), api.listInstances()]);
-      setSettings(prev => (prev ? { ...prev, servers: list.servers, activeServerId: list.activeServerId, instances } : prev));
+      setSettings(prev => (prev ? { ...prev, servers: list.servers, activeServerId: list.activeServerId, instances, installedModpacks: list.installedModpacks } : prev));
+      // Die Modliste des vorigen Servers gilt nicht für den neuen
+      if (activeServerRef.current !== list.activeServerId) setManifest(null);
+      activeServerRef.current = list.activeServerId;
     } catch { /* Verbindung meldet sich selbst */ }
     try {
       const res = await api.fetchPublishedModpack();

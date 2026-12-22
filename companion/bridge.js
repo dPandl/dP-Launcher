@@ -8,7 +8,7 @@ const MODRINTH_CDN = 'https://cdn.modrinth.com/';
 
 // Einstellungen, die das Handy nie ändern darf (Anmeldung, Schlüssel, Serverliste, die Anbindung selbst)
 // Auch den Admin-Modus schaltet nur der PC ein, sonst könnte sich ein Handy die Admin-Rechte selbst geben.
-const LOCKED_SETTINGS = ['account', 'bisectConfig', 'githubConfig', 'companion', 'aiConfig', 'servers', 'instances', 'activeServerId', 'adminServer', 'skinHistory', 'customSkins', 'enableAdminMode'];
+const LOCKED_SETTINGS = ['account', 'bisectConfig', 'githubConfig', 'companion', 'aiConfig', 'servers', 'instances', 'activeServerId', 'adminServer', 'skinHistory', 'customSkins', 'enableAdminMode', 'installedModpacks', 'modpackVersionPerServer'];
 
 function safeName(name) {
   const text = String(name ?? '');

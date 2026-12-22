@@ -1,13 +1,15 @@
 import ServerHeading from './common/ServerHeading';
 import React, { useState, useEffect, useRef } from 'react';
-import OnlinePlayers from './common/OnlinePlayers';
-import { Play, RefreshCw, CheckCircle2, AlertCircle, Server, Terminal, FolderOpen, ShieldCheck, LogIn, Copy, Check, Square, Package, X, SlidersHorizontal } from 'lucide-react';
+import ServerLiveStatus from './common/ServerLiveStatus';
+import { Play, RefreshCw, CheckCircle2, AlertCircle, Server, Terminal, FolderOpen, ShieldCheck, LogIn, Copy, Check, Square, Package, X, SlidersHorizontal, ArrowRight } from 'lucide-react';
 import ServerLaunchSettings from './common/ServerLaunchSettings';
 import { ModrinthService } from '../services/modrinthService';
-import { compareVersions, getManifestMods } from '../../modpackUtils.js';
+import { getManifestMods } from '../../modpackUtils.js';
 import { appAlert } from '../utils/appDialog';
 import { getLogLineColor } from '../utils/logFormatter';
 import { resolveServerAddress, getActiveServer } from '../utils/serverAddress';
+import { useServerStatus } from '../utils/useServerStatus';
+import { getModpackVersions } from '../utils/installedModpack';
 
 // Feste Modlisten bestimmen die Spielversion, das alte Format folgt weiter dem Server
 function getTargetGameVersion(manifest, serverPing) {
@@ -35,47 +37,18 @@ export default function PlayView({ manifest, activeSeason, settings, account, on
   const [copiedLogs, setCopiedLogs] = useState(false);
   const [gameStatus, setGameStatus] = useState({ status: 'idle', message: '', percent: 0 });
   const [isStopping, setIsStopping] = useState(false);
-  const [serverPing, setServerPing] = useState(null);
   const [userModNotices, setUserModNotices] = useState([]);
 
   const manifestMods = getManifestMods(manifest);
   const clientModCount = manifestMods.filter(mod => mod.side !== 'server').length;
-  const hasModpackUpdate = compareVersions(manifest?.modpackVersion, settings?.lastSyncedModpackVersion) > 0;
+  const modpack = getModpackVersions(settings, activeServer?.id, manifest);
+  const serverAddress = resolveServerAddress(settings, manifest);
+  const serverPing = useServerStatus(serverAddress);
 
   // Eine andere Modliste ist erst nach dem nächsten Abgleich aktuell
   useEffect(() => {
     setSyncCompleted(false);
   }, [manifest?.modpackVersion, manifestMods.length]);
-
-  useEffect(() => {
-    let timer = null;
-    let cancelled = false;
-
-    const fetchPing = async () => {
-      if (document.hidden) return; // Im Hintergrund pausieren
-      if (gameStatus.status === 'running') return; // Während Minecraft läuft, Pings pausieren
-      if (window.electronAPI?.checkServerStatus) {
-        try {
-          const res = await window.electronAPI.checkServerStatus(resolveServerAddress(settings, manifest));
-          if (!cancelled) setServerPing(res);
-        } catch (e) {}
-      }
-    };
-
-    fetchPing();
-    timer = setInterval(fetchPing, 30000);
-
-    const handleVisibility = () => {
-      if (!document.hidden) fetchPing();
-    };
-    document.addEventListener('visibilitychange', handleVisibility);
-
-    return () => {
-      cancelled = true;
-      if (timer) clearInterval(timer);
-      document.removeEventListener('visibilitychange', handleVisibility);
-    };
-  }, [settings?.serverIp]);
 
   useEffect(() => {
     let unsubscribeProgress = null;
@@ -153,6 +126,7 @@ export default function PlayView({ manifest, activeSeason, settings, account, on
         gameVersion: getTargetGameVersion(target, serverPing),
         loader: target?.loader || 'fabric',
         packComplete,
+        modpackVersion: target?.modpackVersion,
         // Fehlt eine Mod wegen eines Modrinth-Fehlers, darf nichts weggeräumt werden
         cleanOldMods: target?.cleanOldMods !== false && packComplete,
         // Ressourcenpakete, Shader und Configs gehören zum Abgleich, sonst kommen sie bei den Spielern nie an
@@ -175,7 +149,7 @@ export default function PlayView({ manifest, activeSeason, settings, account, on
 
       setSyncCompleted(true);
       if (target?.modpackVersion) {
-        onModpackSynced?.(target.modpackVersion);
+        onModpackSynced?.(target.modpackVersion, result.installedModpacks);
       }
       return true;
     } catch (err) {
@@ -320,8 +294,9 @@ export default function PlayView({ manifest, activeSeason, settings, account, on
         }}
       >
         <div>
-          <div className="badge badge-accent" style={{ marginBottom: '10px' }}>
-            <ShieldCheck size={14} /> Aktiver Server
+          <div className="server-live">
+            <span className="badge badge-accent"><ShieldCheck size={14} /> Aktiver Server</span>
+            <ServerLiveStatus status={serverPing} showNames={settings?.tvMode === true} />
           </div>
           <ServerHeading manifest={manifest} server={activeServer} />
         </div>
@@ -399,11 +374,15 @@ export default function PlayView({ manifest, activeSeason, settings, account, on
       )}
 
       {/* Neue veröffentlichte Modliste */}
-      {hasModpackUpdate && (
+      {modpack.hasUpdate && (
         <div style={{ display: 'flex', gap: '12px', padding: '14px 18px', background: 'var(--color-primary-soft)', border: '1px solid var(--color-primary-border)', borderRadius: '16px', color: 'var(--color-primary-text)', fontSize: '14px' }}>
           <Package size={18} style={{ flexShrink: 0, marginTop: '1px', color: 'var(--color-primary)' }} />
           <div>
-            <div style={{ fontWeight: 700 }}>Modpack-Update v{manifest.modpackVersion} verfügbar</div>
+            <div style={{ fontWeight: 700 }}>{modpack.isKnown ? 'Modpack-Update verfügbar' : modpack.isInstalled ? 'Installierte Modpack-Version unbekannt' : 'Modpack noch nicht installiert'}</div>
+            <div className="modpack-versions">
+              {modpack.isKnown && <><span>Installiert: {modpack.installedText}</span><ArrowRight size={14} aria-hidden="true" /></>}
+              <strong>Neu: v{modpack.published}</strong>
+            </div>
             {manifest.changelog && (
               <div style={{ color: 'var(--text-muted)', fontSize: '13px', marginTop: '4px', whiteSpace: 'pre-wrap' }}>{manifest.changelog}</div>
             )}
@@ -495,39 +474,13 @@ export default function PlayView({ manifest, activeSeason, settings, account, on
               <Server size={20} style={{ color: 'var(--color-primary)' }} />
               <h2 style={{ fontSize: '17px', fontWeight: 700, color: 'var(--text-main)' }}>Server-Konfiguration</h2>
             </div>
-            {serverPing && (
-              <span
-                className="badge"
-                style={{
-                  background: serverPing.online ? 'rgba(16, 185, 129, 0.15)' : 'rgba(239, 68, 68, 0.15)',
-                  color: serverPing.online ? '#10b981' : '#ef4444',
-                  border: `1px solid ${serverPing.online ? 'rgba(16, 185, 129, 0.4)' : 'rgba(239, 68, 68, 0.4)'}`
-                }}
-              >
-                {serverPing.online ? (
-                  <>
-                    <CheckCircle2 size={13} /> Online{serverPing.players ? ` (${serverPing.players.online}/${serverPing.players.max})` : ''}
-                  </>
-                ) : (
-                  <>
-                    <AlertCircle size={13} /> Offline
-                  </>
-                )}
-              </span>
-            )}
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', fontSize: '14px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border-card)', paddingBottom: '8px' }}>
               <span style={{ color: 'var(--text-muted)' }}>Server-Adresse:</span>
-              <span style={{ fontWeight: 700, color: 'var(--text-main)' }}>{resolveServerAddress(settings, manifest) || 'nicht festgelegt'}</span>
+              <span style={{ fontWeight: 700, color: 'var(--text-main)' }}>{serverAddress || 'nicht festgelegt'}</span>
             </div>
-            {serverPing?.online && serverPing.players && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', borderBottom: '1px solid var(--border-card)', paddingBottom: '10px' }}>
-                <span style={{ color: 'var(--text-muted)' }}>Spieler online ({serverPing.players.online}/{serverPing.players.max}):</span>
-                <OnlinePlayers players={serverPing.players} />
-              </div>
-            )}
             <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border-card)', paddingBottom: '8px' }}>
               <span style={{ color: 'var(--text-muted)' }}>Minecraft Version:</span>
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -546,10 +499,16 @@ export default function PlayView({ manifest, activeSeason, settings, account, on
                 {clientModCount} Mods
               </span>
             </div>
-            {manifest?.modpackVersion && manifest.modpackVersion !== '0.0.0' && (
+            {modpack.hasModpack && (
               <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span style={{ color: 'var(--text-muted)' }}>Modpack-Version:</span>
-                <span style={{ fontWeight: 700, color: 'var(--text-main)' }}>v{manifest.modpackVersion}</span>
+                <span style={{ color: 'var(--text-muted)' }}>Installierte Modpack-Version:</span>
+                <span style={{ fontWeight: 700, color: 'var(--text-main)' }}>{modpack.installedText}</span>
+              </div>
+            )}
+            {modpack.hasUpdate && (
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span style={{ color: 'var(--text-muted)' }}>Verfügbare Modpack-Version:</span>
+                <span style={{ fontWeight: 700, color: 'var(--color-primary)' }}>v{modpack.published}</span>
               </div>
             )}
           </div>

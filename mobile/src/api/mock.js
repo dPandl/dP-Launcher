@@ -25,9 +25,9 @@ const instances = [
   { id: 'i1', name: 'Kreativ-Bauwelt', folder: 'kreativ', gameVersion: '1.21.4', loader: 'fabric', loaderVersion: '' }
 ];
 
-// check-server-status: players ist ein Objekt { online, max }
+// check-server-status: players ist ein Objekt { online, max, names }
 const status = {
-  'mc.pasci.example': { success: true, online: true, players: { online: 4, max: 20, names: ['Alex', 'Mia_99', 'Steve'] } },
+  'mc.pasci.example': { success: true, online: true, players: { online: 14, max: 20, names: ['.BedrockTim', 'Alex', 'jeb_', 'Mia_99', 'Notch', 'Steve', 'Technoblade'] } },
   'freunde.example:25570': { success: false, online: false, players: null }
 };
 
@@ -227,7 +227,7 @@ export function createMockApi() {
     downloadAndInstallUpdate: async () => ({ success: true }),
 
     getChatMapAvailability: async () => ({ chat: true, map: true }),
-    listServers: async () => { await wait(120); return { servers, activeServerId, adminServer: null }; },
+    listServers: async () => { await wait(120); return { servers, activeServerId, adminServer: null, installedModpacks: { s1: '2.4.0', s2: null } }; },
     setActiveServer: async (id) => { activeServerId = id; bus('servers-changed').emit(null); return { success: true }; },
     checkServerStatus: async (address) => { await wait(300); return status[address] || { success: false, online: false, players: null }; },
     onServersChanged: on('servers-changed'),

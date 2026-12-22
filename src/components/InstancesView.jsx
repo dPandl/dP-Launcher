@@ -9,6 +9,8 @@ import GraphicsSettings from './common/GraphicsSettings';
 import { Monitor } from 'lucide-react';
 import WindowFields, { JvmArgsField, launchFormValues, launchPayload } from './common/WindowFields';
 import { useServerBannerSrc } from './common/ServerHeading';
+import ServerLiveStatus from './common/ServerLiveStatus';
+import { useServerStatus } from '../utils/useServerStatus';
 import Dialog from './common/Dialog';
 import { ControlsPage } from './ControlsView';
 import { Gamepad2, Keyboard } from 'lucide-react';
@@ -232,7 +234,7 @@ function ModpackStore({ onBack, onInstalled }) {
 }
 
 // Reiter Spielen: eigene Instanzen ohne Server und der Schnellstart zum zuletzt gespielten Server
-export default function InstancesView({ settings, onQuickStart, onOpenMods }) {
+export default function InstancesView({ settings, onQuickStart, onOpenMods, showPlayerNames = settings?.tvMode === true }) {
   const instances = Array.isArray(settings?.instances) ? settings.instances : [];
   const server = lastPlayedServer(settings);
   const quickBannerSrc = useServerBannerSrc(server);
@@ -240,6 +242,8 @@ export default function InstancesView({ settings, onQuickStart, onOpenMods }) {
 
   const [dialog, setDialog] = useState(null); // { type: 'create' | 'edit' | 'remove', ... }
   const [view, setView] = useState('list'); // 'list' | 'modpacks'
+  // Gefragt wird der Server der Schnellstart-Karte, und nur solange sie zu sehen ist
+  const quickStatus = useServerStatus((view === 'list' && server?.address) || null);
   const [notice, setNotice] = useState(null);
   const [controlsFor, setControlsFor] = useState(null); // { key, name }
   const [values, setValues] = useState({ name: '', gameVersion: '', loader: 'fabric', ramMax: '' });
@@ -393,14 +397,14 @@ export default function InstancesView({ settings, onQuickStart, onOpenMods }) {
         {server && quickBannerSrc ? (
           <>
             <img src={quickBannerSrc} alt={server.name} style={{ display: 'block', width: 'min(360px, 100%)', aspectRatio: '3 / 1', objectFit: 'cover', borderRadius: '14px', flexShrink: 0 }} />
-            <div style={{ flex: '1 1 0', minWidth: 0 }} />
+            <div className="quick-live"><ServerLiveStatus status={quickStatus} showNames={showPlayerNames} /></div>
           </>
         ) : (
           <>
         <div style={{ width: '46px', height: '46px', borderRadius: '14px', background: 'var(--color-primary-soft)', color: 'var(--color-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
           <Zap size={22} />
         </div>
-        <div style={{ flex: '1 1 240px', minWidth: 0 }}>
+        <div style={{ flex: '1 1 240px', minWidth: 0, maxWidth: '100%' }}>
           <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--color-primary-text)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Schnellstart</div>
           {server ? (
             <>
@@ -408,6 +412,7 @@ export default function InstancesView({ settings, onQuickStart, onOpenMods }) {
               <div style={{ fontSize: '12.5px', color: 'var(--text-muted)' }}>
                 {server.lastPlayedAt ? `Zuletzt gespielt am ${formatDate(server.lastPlayedAt)}` : 'Noch nicht gespielt'} · {server.address}
               </div>
+              <div className="quick-live"><ServerLiveStatus status={quickStatus} showNames={showPlayerNames} /></div>
             </>
           ) : (
             <div style={{ fontSize: '13.5px', color: 'var(--text-muted)' }}>Noch kein Server. Lege im Reiter Server einen an oder importiere die Datei eines Freundes.</div>

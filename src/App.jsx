@@ -291,7 +291,7 @@ export default function App() {
     if (!window.electronAPI?.onServersChanged) return undefined;
     return window.electronAPI.onServersChanged(async () => {
       const list = await window.electronAPI.listServers();
-      setSettings(prev => ({ ...prev, servers: list.servers, activeServerId: list.activeServerId, adminServer: list.adminServer }));
+      setSettings(prev => ({ ...prev, servers: list.servers, activeServerId: list.activeServerId, adminServer: list.adminServer, installedModpacks: list.installedModpacks }));
       setPublishedManifest(defaultLocalManifest);
       refreshManifest();
       loadAdminData();
@@ -584,7 +584,10 @@ export default function App() {
                     onAutoSyncHandled: () => setAutoSync(false),
                     onOpenProfile: () => handleTabChange('profile'),
                     onRefreshManifest: refreshManifest,
-                    onModpackSynced: (version) => updateSettings({ lastSyncedModpackVersion: version })
+                    onModpackSynced: (version, installedModpacks) => {
+                      setSettings(prev => ({ ...prev, installedModpacks }));
+                      updateSettings({ lastSyncedModpackVersion: version });
+                    }
                   }}
                 />
               )}

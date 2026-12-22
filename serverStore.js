@@ -2,6 +2,8 @@
 // Dieses Modul kennt keinen konkreten Server. Alles kommt vom Nutzer oder aus einer importierten Datei.
 
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 
 export const SERVER_FILE_EXTENSION = 'dpmcserver';
 export const SERVER_FILE_FORMAT = 'dpmcserver';
@@ -211,4 +213,56 @@ export function parseServerFile(text) {
     branch: data.modpack?.branch,
     chatPort: data.chatPort
   });
+}
+
+// ─── Installierte Modpack-Version ───────────────────────────────────────────
+// Sie steht im Merkzettel des letzten Abgleichs im Ordner des Servers. So gilt sie nur für diesen Server
+// und verschwindet mit, wenn der Ordner gelöscht oder zurückgesetzt wird.
+export const MOD_SYNC_FILE = '.dp-mod-sync.json';
+
+function readModSync(instanceDir) {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(instanceDir, MOD_SYNC_FILE), 'utf8')) || null;
+  } catch {
+    return null; // noch nie abgeglichen
+  }
+}
+
+// Version als Text, '' wenn sie unbekannt ist (Abgleich mit einer älteren Launcher-Version), null wenn nichts installiert ist
+export function readInstalledModpackVersion(instanceDir) {
+  const state = readModSync(instanceDir);
+  if (!state) return null;
+  const filenames = Object.values(state.mods || {}).map(mod => mod?.filename).filter(Boolean);
+  if (filenames.length > 0) {
+    // Mods von Hand gelöscht: dann ist auch das Modpack nicht mehr installiert
+    let present;
+    try { present = new Set(fs.readdirSync(path.join(instanceDir, 'mods'))); } catch { return null; }
+    if (!filenames.some(name => present.has(name) || present.has(`${name}.disabled`))) return null;
+  }
+  return state.modpackVersion || '';
+}
+
+// version = '' vergisst die Version (z. B. nach dem Wechsel auf ein anderes Modpack)
+export function writeInstalledModpackVersion(instanceDir, version) {
+  const state = readModSync(instanceDir);
+  if (!state && !version) return;
+  const { modpackVersion, ...rest } = state || {};
+  const next = version ? { ...rest, modpackVersion: version } : rest;
+  fs.writeFileSync(path.join(instanceDir, MOD_SYNC_FILE), JSON.stringify(next, null, 2), 'utf8');
+}
+
+// Früher gab es nur eine gemeinsame Version für alle Server. Sie gehört zu dem Server, der zuletzt abgeglichen wurde.
+// Gibt dessen Ordner zurück oder null, wenn er sich nicht bestimmen lässt.
+export function findLastSyncedInstance(instanceDirs) {
+  const synced = instanceDirs
+    .map(dir => ({ dir, state: readModSync(dir) }))
+    .filter(item => item.state)
+    .sort((a, b) => (Number(b.state.updatedAt) || 0) - (Number(a.state.updatedAt) || 0));
+  if (synced.length > 0) return synced[0].state.modpackVersion ? null : synced[0].dir;
+  if (instanceDirs.length !== 1) return null;
+  try {
+    return fs.readdirSync(path.join(instanceDirs[0], 'mods')).some(file => file.endsWith('.jar')) ? instanceDirs[0] : null;
+  } catch {
+    return null;
+  }
 }

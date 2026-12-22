@@ -38,7 +38,11 @@ import {
   createServerRecord,
   folderNameFor,
   buildServerFile,
-  parseServerFile
+  parseServerFile,
+  MOD_SYNC_FILE,
+  readInstalledModpackVersion,
+  writeInstalledModpackVersion,
+  findLastSyncedInstance
 } from './serverStore.js';
 import {
   sanitizeInstanceInput,
@@ -379,6 +383,26 @@ function migrateBannersToFiles() {
   } catch (err) {
     console.warn('Banner konnten nicht in Dateien umgewandelt werden:', err.message);
   }
+}
+
+// Die gemeinsame Modpack-Version früherer Launcher einmalig dem richtigen Server zuordnen
+function migrateModpackVersion() {
+  try {
+    const { modpackVersionPerServer, lastSyncedModpackVersion: version } = getSettings();
+    if (modpackVersionPerServer) return;
+    if (version && version !== '0.0.0') {
+      const dir = findLastSyncedInstance(getServers().map(server => getInstanceDir(server)));
+      if (dir) writeInstalledModpackVersion(dir, version);
+    }
+    saveSettings({ modpackVersionPerServer: true });
+  } catch (err) {
+    console.warn('Modpack-Version konnte nicht übernommen werden:', err.message);
+  }
+}
+
+// Installierte Modpack-Version je Server: { [serverId]: '1.0.8' | '' (unbekannt) | null (nicht installiert) }
+function installedModpacks() {
+  return Object.fromEntries(getServers().map(server => [server.id, readInstalledModpackVersion(getInstanceDir(server))]));
 }
 
 function migrateLegacySetup() {
@@ -861,6 +885,7 @@ app.whenReady().then(() => {
   if (!hasSingleInstanceLock) return;
   migrateLegacySetup();
   migrateAdminServer();
+  migrateModpackVersion();
   migrateBannersToFiles();
   if (!Array.isArray(getSettings().instances)) saveInstances([]);
   ensureInstanceFolders();
@@ -3125,7 +3150,7 @@ function toRendererSettings(settings) {
   if (!settings) return settings;
   // Tokens und Keys, die nur der Launcher selbst braucht, sieht die Oberfläche nie
   const { githubConfig, companion, aiConfig, ...rendererSettings } = settings;
-  return { ...rendererSettings, account: rendererAccount(settings.account) };
+  return { ...rendererSettings, account: rendererAccount(settings.account), installedModpacks: installedModpacks() };
 }
 
 // Eingebauter Arbeitsspeicher (os.totalmem gilt für Windows, macOS und Linux gleich)
@@ -3149,7 +3174,7 @@ ipcMain.handle('save-settings', (event, newSettings) => {
   // Die Handy-Anbindung (mit ihrem Token) ändert nur der Launcher selbst, nie die Oberfläche über die Einstellungen.
   // Account und Skins auch nicht: Die Einstellungsseite hat oft einen älteren Stand und würde sonst
   // ein frisch erneuertes Token oder eine neue Anmeldung wieder überschreiben.
-  const { githubConfig, servers, activeServerId, adminServer, instances, companion, aiConfig, account, skinHistory, customSkins, ...allowedSettings } = newSettings || {};
+  const { githubConfig, servers, activeServerId, adminServer, instances, companion, aiConfig, account, skinHistory, customSkins, installedModpacks: _installed, ...allowedSettings } = newSettings || {};
   const saved = saveSettings(allowedSettings);
   if (saved) companionBroadcastSettings();
   return toRendererSettings(saved);
@@ -5928,7 +5953,8 @@ ipcMain.handle('chat-map-availability', async () => {
 ipcMain.handle('servers-list', () => ({
   servers: getServers(),
   activeServerId: getSettings().activeServerId || null,
-  adminServer: getSettings().adminServer || null
+  adminServer: getSettings().adminServer || null,
+  installedModpacks: installedModpacks()
 }));
 
 ipcMain.handle('servers-add', (event, input) => {
@@ -5986,6 +6012,11 @@ ipcMain.handle('servers-update', (event, { id, data }) => {
     } catch (err) {
       return { success: false, error: `Der Ordner konnte nicht umbenannt werden: ${err.message}` };
     }
+  }
+
+  // Ein anderes Modpack zählt seine Versionen selbst, die gemerkte passt dann nicht mehr
+  if (['owner', 'repo', 'branch'].some(key => (updated[key] || '') !== (current[key] || ''))) {
+    try { writeInstalledModpackVersion(getInstanceDir(updated), ''); } catch (err) { console.warn('Modpack-Version:', err.message); }
   }
 
   saveServers(servers.map(server => (server.id === id ? updated : server)), getSettings().activeServerId);
@@ -6666,7 +6697,11 @@ ipcMain.handle('sync-server-mods', async (event, manifest) => {
   const keepFiles = new Set(loadUserModsState().mods.map(mod => mod.filename));
   const activeServer = getActiveServer();
   const result = await syncModsToDir(manifest, path.join(getInstanceDir(), 'mods'), keepFiles, { ownerKey: activeServer ? `server:${activeServer.id}` : '' });
-  return { ...result, userModNotices };
+  // Erst nach einem vollständigen Abgleich gilt die neue Version als installiert
+  if (result.success && activeServer && manifest.packComplete && manifest.modpackVersion && manifest.modpackVersion !== '0.0.0') {
+    try { writeInstalledModpackVersion(getInstanceDir(activeServer), manifest.modpackVersion); } catch (err) { console.warn('Modpack-Version:', err.message); }
+  }
+  return { ...result, userModNotices, installedModpacks: installedModpacks() };
 });
 
 // ─── Spieler-Mods: eigene Mods passend zur festen Modliste des Servers ──────
@@ -7216,10 +7251,15 @@ async function syncModsToDir(manifest, modsDir, keepFiles = new Set(), { ownerKe
 
     // Gespeicherter Stand vom letzten Abgleich: welche Datei pro Mod zuletzt kam.
     // Daran erkennen wir neue und aktualisierte Mods. Ohne Stand (erster Start) gilt alles als neu.
-    const statePath = path.join(path.dirname(modsDir), '.dp-mod-sync.json');
+    const statePath = path.join(path.dirname(modsDir), MOD_SYNC_FILE);
     let previousState = null;
+    let previousVersion;
     try {
-      if (fs.existsSync(statePath)) previousState = JSON.parse(fs.readFileSync(statePath, 'utf8'))?.mods || null;
+      if (fs.existsSync(statePath)) {
+        const stored = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+        previousState = stored?.mods || null;
+        previousVersion = stored?.modpackVersion;
+      }
     } catch (_) { previousState = null; }
     const nextState = {};
     const removeFile = (p) => { try { if (fs.existsSync(p)) fs.unlinkSync(p); } catch (e) { console.warn('[ModSync] Konnte nicht löschen:', p, e.message); } };
@@ -7312,7 +7352,7 @@ async function syncModsToDir(manifest, modsDir, keepFiles = new Set(), { ownerKe
     }
 
     try {
-      fs.writeFileSync(statePath, JSON.stringify({ mods: nextState, updatedAt: Date.now() }, null, 2));
+      fs.writeFileSync(statePath, JSON.stringify({ mods: nextState, updatedAt: Date.now(), modpackVersion: previousVersion }, null, 2));
     } catch (e) {
       console.warn('[ModSync] Stand konnte nicht gespeichert werden:', e.message);
     }

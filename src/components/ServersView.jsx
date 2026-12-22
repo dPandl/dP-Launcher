@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import { Globe, Plus, FileDown, FileUp, Pencil, FolderOpen, Trash2, Check, X, Share2, FileText, ChevronDown } from 'lucide-react';
 import { appAlert } from '../utils/appDialog';
 import { getServers, getActiveServer } from '../utils/serverAddress';
+import { getModpackVersions } from '../utils/installedModpack';
 import Dropdown from './common/Dropdown';import PlayView from './PlayView';
 import ServerChangelog from './ServerChangelog';
 import { ControlsPage } from './ControlsView';
@@ -253,7 +254,7 @@ export default function ServersView({ settings, isAdmin = false, onImportFile, p
             </button>
             {showChangelog && (
               <div style={{ paddingBottom: '18px' }}>
-                <ServerChangelog manifest={playViewProps.manifest} isAdmin={isAdmin} onRefreshManifest={playViewProps.onRefreshManifest} />
+                <ServerChangelog manifest={playViewProps.manifest} modpack={getModpackVersions(settings, activeServer.id, playViewProps.manifest)} isAdmin={isAdmin} onRefreshManifest={playViewProps.onRefreshManifest} />
               </div>
             )}
           </div>

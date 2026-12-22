@@ -5667,8 +5667,21 @@ html.tv-osk-open .tv-hints {
 }
 
 /* Spieler, die gerade auf dem Server sind */
+.server-live { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+.quick-live { display: flex; flex: 1 1 220px; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; min-height: 28px; margin-top: 8px; }
+img + .quick-live { margin-top: 0; }
+.modpack-versions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 2px; }
+.player-head { display: inline-grid; place-items: center; flex-shrink: 0; overflow: hidden; border-radius: 22%; background: var(--bg-well); color: var(--text-muted); }
+.player-head img { display: block; width: 100%; height: 100%; }
+.player-heads { display: inline-flex; align-items: center; gap: 5px; }
+.player-heads-item { position: relative; display: inline-flex; border-radius: 7px; outline: none; cursor: default; }
+.player-heads-item:focus-visible { box-shadow: 0 0 0 2px var(--color-primary); }
+.player-heads-more { align-items: center; justify-content: center; min-width: 28px; height: 28px; padding: 0 6px; background: var(--bg-well); border: 1px solid var(--border-card); font-size: 12px; font-weight: 700; color: var(--text-main); }
+.player-heads-tip { position: absolute; top: calc(100% + 7px); left: 50%; z-index: 30; width: max-content; max-width: 240px; padding: 5px 10px; border-radius: 10px; background: var(--bg-card); border: 1px solid var(--border-card); box-shadow: 0 6px 20px rgba(15, 23, 42, 0.22); color: var(--text-main); font-size: 12.5px; font-weight: 600; line-height: 1.4; text-align: center; pointer-events: none; opacity: 0; visibility: hidden; transform: translate(-50%, -3px); transition: opacity 0.12s ease, transform 0.12s ease; }
+.player-heads-item:hover .player-heads-tip,
+.player-heads-item:focus-visible .player-heads-tip { opacity: 1; visibility: visible; transform: translate(-50%, 0); }
 .online-players { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.online-player { display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border-radius: 999px; background: var(--bg-well); border: 1px solid var(--border-card); font-size: 12.5px; font-weight: 600; color: var(--text-main); }
+.online-player { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 4px; border-radius: 999px; background: var(--bg-well); border: 1px solid var(--border-card); font-size: 12.5px; font-weight: 600; color: var(--text-main); }
 .online-players-note { font-size: 12.5px; color: var(--text-muted); }
 
 /* Aufräumen: nicht prüfbare Mods, eingeklappt */

@@ -27,7 +27,7 @@ export function InstancesScreen({ settings, toast, openMods, onBack }) {
   };
   return (
     <Frame title="Instanzen" onBack={onBack}>
-      <InstancesView settings={settings} onQuickStart={quickStart} onOpenMods={(id) => openMods(`instance:${id}`)} />
+      <InstancesView settings={settings} onQuickStart={quickStart} onOpenMods={(id) => openMods(`instance:${id}`)} showPlayerNames />
     </Frame>
   );
 }

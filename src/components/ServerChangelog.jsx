@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Server, Edit3, Save, X, RefreshCw, CheckCircle2, AlertCircle, Calendar, PlusCircle, Sparkles } from 'lucide-react';
 
 // Changelog des ausgewählten Servers (Modpack-Versionen). Admins können ihn hier verfassen.
-export default function ServerChangelog({ manifest, isAdmin = false, onRefreshManifest }) {
+export default function ServerChangelog({ manifest, modpack, isAdmin = false, onRefreshManifest }) {
   const [isEditing, setIsEditing] = useState(false);
   const [editVersion, setEditVersion] = useState('');
   const [editTitle, setEditTitle] = useState('');
@@ -71,6 +71,9 @@ export default function ServerChangelog({ manifest, isAdmin = false, onRefreshMa
             <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
               Minecraft {manifest?.gameVersion || '26.3'} • {manifest?.loader || 'Fabric'} • {manifest?.mods?.length || 0} Mods
             </div>
+            {modpack?.published && (
+              <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Bei dir installiert: {modpack.installedText}</div>
+            )}
           </div>
         </div>
 

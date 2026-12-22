@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Check, ChevronRight, Globe, RefreshCw, Terminal, Users } from 'lucide-react';
+import { ArrowRight, Check, ChevronRight, Globe, RefreshCw, Terminal, Users } from 'lucide-react';
 import { api } from '../api/index.js';
 import { getActiveServer, getServers } from '../../../src/utils/serverAddress.js';
+import { getModpackVersions } from '../../../src/utils/installedModpack.js';
+import OnlinePlayers from '../../../src/components/common/OnlinePlayers.jsx';
 import { Empty } from '../components/Common.jsx';
 import GameDock from '../components/GameDock.jsx';
 import ConsoleScreen from './ConsoleScreen.jsx';
@@ -15,15 +17,26 @@ export default function ServerScreen(props) {
   const [showConsole, setShowConsole] = useState(false);
   const busy = status.status !== 'idle' || sync.running;
 
-  // Erreichbarkeit wie im Launcher: check-server-status liefert players als { online, max }
+  // Erreichbarkeit wie im Launcher: check-server-status liefert players als { online, max, names }.
+  // Solange die Seite offen und sichtbar ist, jede Minute neu
   useEffect(() => {
     let cancelled = false;
-    servers.forEach(server => {
-      api.checkServerStatus(server.address)
-        .then(res => { if (!cancelled) setStatuses(prev => ({ ...prev, [server.id]: res })); })
-        .catch(() => {});
-    });
-    return () => { cancelled = true; };
+    const refresh = () => {
+      if (document.hidden) return;
+      servers.forEach(server => {
+        api.checkServerStatus(server.address)
+          .then(res => { if (!cancelled) setStatuses(prev => ({ ...prev, [server.id]: res })); })
+          .catch(() => {});
+      });
+    };
+    refresh();
+    const timer = setInterval(refresh, 60000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
   }, [servers.map(s => `${s.id}:${s.address}`).join('|')]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function choose(id) {
@@ -55,20 +68,22 @@ export default function ServerScreen(props) {
           {servers.map(server => {
             const sel = server.id === active?.id;
             const st = statuses[server.id];
+            // Die veröffentlichte Version ist nur vom gewählten Server geladen
+            const modpack = getModpackVersions(settings, server.id, sel ? manifest : null);
             const players = st?.players && typeof st.players === 'object' ? st.players : null;
             return (
               <button key={server.id} className={`card row ${sel ? 'sel' : ''}`} disabled={busy} onClick={() => choose(server.id)} aria-pressed={sel}>
                 <span className="ico"><Globe size={22} /></span>
                 <span className="grow">
                   <div className="title">{sel && manifest?.serverName ? manifest.serverName : server.name}</div>
-                  <div className="sub">
-                    {server.address}{sel && manifest?.modpackVersion ? ` · Modpack ${manifest.modpackVersion}` : ''}
-                  </div>
-                  {players?.names?.length > 0 && (
-                    <div className="sub" style={{ whiteSpace: 'normal' }}>
-                      Online: {players.names.join(', ')}{players.online > players.names.length ? ` und ${players.online - players.names.length} weitere` : ''}
+                  <div className="sub">{server.address}</div>
+                  {modpack.hasModpack && (
+                    <div className="sub server-pack">
+                      <span>Modpack: {modpack.installedText}</span>
+                      {modpack.hasUpdate && <strong><ArrowRight size={12} aria-hidden="true" /> Neu: v{modpack.published}</strong>}
                     </div>
                   )}
+                  {st?.online && Number(players?.online) > 0 && <div className="server-players"><OnlinePlayers players={players} /></div>}
                 </span>
                 {st && (
                   <span className={`chip ${st.online ? 'ok' : 'off'}`}>
