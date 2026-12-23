@@ -5,6 +5,7 @@ import os from 'os';
 import path from 'path';
 import { moveToLocalTrash } from './localFiles.js';
 import { peekZip } from './zipPeek.js';
+import { limitText } from './src/utils/limitText.js';
 import { shaderValues, shaderSnapshot, expandShaderBase, shaderUsable, ownShaderIds, writeShaderIds } from './shaderOptions.js';
 
 const toggle = (key, label, hint) => ({ key, label, hint, type: 'toggle' });
@@ -409,7 +410,8 @@ export function readPresets(dir) {
       const active = packs.length > 0 && current.length > 0 && JSON.stringify(presetSelection(current, packs)) === JSON.stringify(current);
       return [{
         id: file, name: String(data.name || file.replace(/\.json$/i, '')), description: String(data.description || ''),
-        icon: typeof data.icon === 'string' && data.icon.startsWith(ICON_PREFIX) ? data.icon : '',
+        // icon: genau der Wert aus der Datei. iconPreview: nur zum Anzeigen, wird nie gespeichert
+        icon: typeof data.icon === 'string' ? data.icon : '', iconPreview: presetIconPreview(dir, data.icon),
         server: Boolean(data.serverPreset), order: Number(data.order) || 0, packs, missing: missing.map(p => p.slice(5)), active
       }];
     } catch { return []; }
@@ -418,21 +420,24 @@ export function readPresets(dir) {
 
 // Vorschaubild eines Packs (pack.png). Gemerkt je Datei, damit nicht bei jedem Öffnen neu gelesen wird.
 const iconCache = new Map();
+const MAX_PNG_BYTES = 600000; // Sehr große Bilder weglassen, sie müssten auch ans Handy
 function pngFrom(file, inner) {
   try {
     const stat = fs.statSync(file);
     const key = `${file}|${inner}|${stat.mtimeMs}`;
     if (!iconCache.has(key)) {
       const data = stat.isDirectory() ? fs.readFileSync(path.join(file, inner)) : peekZip(file, [inner])?.[inner];
-      // Sehr große Bilder weglassen, sie müssten auch ans Handy
-      iconCache.set(key, data && data.length < 600000 ? ICON_PREFIX + data.toString('base64') : '');
+      iconCache.set(key, data && data.length < MAX_PNG_BYTES ? ICON_PREFIX + data.toString('base64') : '');
     }
     return iconCache.get(key);
   } catch { return ''; }
 }
 
 function packIcon(dir, id) {
-  if (id.startsWith('file/')) return pngFrom(path.join(dir, 'resourcepacks', path.basename(id.slice(5))), 'pack.png');
+  if (id.startsWith('file/')) {
+    const name = path.basename(id.slice(5));
+    return !name || name === '.' || name === '..' ? '' : pngFrom(path.join(dir, 'resourcepacks', name), 'pack.png');
+  }
   // Pack aus einer Mod ("mod:name"): liegt in deren JAR
   const [mod, name] = id.split(':');
   if (!name || !/^[\w-]+$/.test(mod) || !/^[\w/-]+$/.test(name)) return '';
@@ -440,6 +445,32 @@ function packIcon(dir, id) {
   if (!jar) return '';
   const file = path.join(dir, 'mods', jar);
   return pngFrom(file, `resourcepacks/${name}/pack.png`) || pngFrom(file, `assets/${mod}/icon.png`) || pngFrom(file, 'icon.png');
+}
+
+// Eigenes Bild der Mod aus config/dppresets/icons: nur ein reiner Dateiname, nur eine echte PNG-Datei
+const isIconFile = (name) => /^[^\\/:]+\.png$/i.test(name);
+const PNG_START = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+function customIcon(dir, name) {
+  if (!isIconFile(name)) return '';
+  try {
+    const file = path.join(dir, 'config', 'dppresets', 'icons', name);
+    const stat = fs.lstatSync(file); // Verknüpfungen könnten aus dem Ordner hinausführen
+    if (!stat.isFile() || stat.size >= MAX_PNG_BYTES) return '';
+    const key = `${file}|${stat.size}|${stat.mtimeMs}`;
+    if (!iconCache.has(key)) {
+      const data = fs.readFileSync(file);
+      iconCache.set(key, data.subarray(0, 8).equals(PNG_START) ? ICON_PREFIX + data.toString('base64') : '');
+    }
+    return iconCache.get(key);
+  } catch { return ''; }
+}
+
+// Das Bild eines Presets zum Anzeigen. Die Mod kennt: leer (automatisch), eingebettetes PNG, "pack:<Pack>" und einen Dateinamen.
+// '' heißt: lässt sich hier nicht anzeigen
+function presetIconPreview(dir, icon) {
+  if (typeof icon !== 'string' || !icon) return '';
+  if (icon.startsWith(ICON_PREFIX)) return icon;
+  return icon.startsWith('pack:') ? packIcon(dir, icon.slice(5)) : customIcon(dir, icon);
 }
 
 // Was sich in ein Preset legen lässt: Dateien im Ordner resourcepacks und Packs aus Mods, die schon irgendwo vorkommen
@@ -468,25 +499,53 @@ const presetFile = (dir, id) => {
   return path.join(presetFolder(dir), id);
 };
 
+const MAX_ICON_LENGTH = 300000; // nur für neu gewählte Bilder
+
+function checkNewIcon(icon) {
+  if (icon.startsWith(ICON_PREFIX)) {
+    if (icon.length >= MAX_ICON_LENGTH) throw new Error('Das Bild ist zu groß. Wähle ein kleineres Bild.');
+    return icon;
+  }
+  if (/^pack:./.test(icon) || isIconFile(icon)) return icon;
+  throw new Error('Dieses Bild lässt sich nicht verwenden. Wähle ein anderes Bild.');
+}
+
+// Welches Bild gespeichert wird. stored: Bild in der Datei, die geändert oder kopiert wird (undefined: keines).
+// iconChange sagt es eindeutig: 'keep' behalten, 'set' neues Bild aus icon, 'remove' entfernen.
+// Ältere Aufrufer schicken nur icon. Ein leerer Wert heißt dort oft nur „nicht darstellbar“ und löscht deshalb nichts.
+function nextIcon({ icon, iconChange }, stored) {
+  if (iconChange === 'remove') return '';
+  if (iconChange === 'keep') return stored;
+  const sent = typeof icon === 'string' ? icon : '';
+  if (iconChange !== 'set' && (!sent || sent === stored)) return stored;
+  return checkNewIcon(sent);
+}
+
 // Gleiches Format wie die Mod. Felder, die der Launcher nicht kennt, bleiben erhalten.
+// Mit id wird das Preset geändert, sonst entsteht ein neues. copyOf: das Preset, dessen Bild eine Kopie übernimmt.
 export function savePreset(dir, preset, { server = false } = {}) {
   if (!hasPresetMod(dir)) throw new Error('Dafür muss die Mod dPPresets installiert sein.');
-  const name = String(preset?.name || '').trim().slice(0, 60);
+  const name = limitText(String(preset?.name || '').trim(), 60);
   if (!name) throw new Error('Gib dem Preset einen Namen.');
   const packs = [...new Set((Array.isArray(preset.packs) ? preset.packs : []).filter(p => typeof p === 'string' && p.trim()))];
   if (!packs.length) throw new Error('Das Preset braucht mindestens ein Pack.');
-  const icon = typeof preset.icon === 'string' && preset.icon.startsWith(ICON_PREFIX) && preset.icon.length < 300000 ? preset.icon : '';
-  fs.mkdirSync(presetFolder(dir), { recursive: true });
   let id = preset.id;
-  let data = { serverPreset: server, order: 0 };
-  if (id) {
-    data = JSON.parse(fs.readFileSync(presetFile(dir, id), 'utf8'));
-  } else {
+  const sourceId = id || preset.copyOf;
+  let source = {};
+  if (sourceId) {
+    const file = presetFile(dir, sourceId);
+    if (!fs.existsSync(file)) throw new Error('Dieses Preset gibt es hier nicht mehr.');
+    source = JSON.parse(fs.readFileSync(file, 'utf8'));
+  }
+  const icon = nextIcon(preset, source.icon) ?? '';
+  const data = id ? source : { serverPreset: server, order: 0 };
+  fs.mkdirSync(presetFolder(dir), { recursive: true });
+  if (!id) {
     const slug = name.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'preset';
     id = `${slug}.json`;
     for (let n = 2; fs.existsSync(presetFile(dir, id)); n++) id = `${slug}-${n}.json`;
   }
-  Object.assign(data, { name, description: String(preset.description || '').trim().slice(0, 200), icon, packs });
+  Object.assign(data, { name, description: limitText(String(preset.description || '').trim(), 200), icon, packs });
   fs.writeFileSync(presetFile(dir, id), JSON.stringify(data, null, 2));
   return id;
 }

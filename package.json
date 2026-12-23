@@ -65,6 +65,7 @@
       "controlPresets.js",
       "src/utils/configParser.js",
       "src/utils/padInput.js",
+      "src/utils/limitText.js",
       "modResolver.js",
       "zipPeek.js",
       "shaderOptions.js",

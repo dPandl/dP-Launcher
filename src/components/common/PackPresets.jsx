@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
-import { Layers, Check, Users, Plus, Pencil, Copy, Trash2, ArrowUp, ArrowDown, X, ImagePlus, Save, RefreshCw, AlertCircle, Send } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { Layers, Check, Users, Plus, Pencil, Copy, Trash2, ArrowUp, ArrowDown, X, ImagePlus, ImageOff, Save, RefreshCw, AlertCircle, Send } from 'lucide-react';
 import { appConfirm } from '../../utils/appDialog';
+import { limitText, limitInput } from '../../utils/limitText';
 import { shareConfigFile } from '../admin/ConfigSyncCard';
 
 // Resourcepack-Presets der Mod dPPresets: anlegen, ändern, aktivieren. In der Testinstanz auch an Spieler senden.
@@ -20,9 +21,37 @@ function PackImage({ src }) {
   return src ? <img className="gfx-pack-icon" src={src} alt="" /> : <span className="gfx-pack-icon"><Layers size={15} /></span>;
 }
 
-function Editor({ draft, setDraft, choices, onSave, onCancel, busy }) {
+// Bild eines Presets. Lässt es sich nicht anzeigen, kommt das Ersatzbild.
+function PresetImage({ src, children }) {
+  const [broken, setBroken] = useState('');
+  return src && broken !== src ? <img src={src} alt="" onError={() => setBroken(src)} /> : children;
+}
+
+function LimitedInput({ value, max, onText, ...props }) {
+  const ref = useRef(null);
+  return <input ref={ref} type="text" value={value} {...props} onChange={(e) => {
+    const next = limitInput(value, e.target.value, e.target.selectionStart ?? e.target.value.length, max);
+    if (next.text !== e.target.value) requestAnimationFrame(() => ref.current?.setSelectionRange(next.caret, next.caret));
+    onText(next.text);
+  }} />;
+}
+
+// Bild im Entwurf: iconChange 'keep' (wie in der Datei), 'set' (neu gewählt, steht in icon) oder 'remove'.
+// preview ist nur zum Anzeigen und wird nie gespeichert.
+const keepIcon = (preset) => ({ iconChange: 'keep', hasIcon: Boolean(preset.icon), preview: preset.iconPreview || '' });
+
+function Editor({ draft, setDraft, choices, onSave, onCancel, busy, setNote }) {
   const free = choices.available.filter(id => !draft.packs.includes(id));
-  const patch = (changes) => setDraft({ ...draft, ...changes });
+  const patch = (changes) => setDraft(current => current && { ...current, ...changes });
+  const pickIcon = async (file) => {
+    try {
+      const icon = await toIcon(file);
+      patch({ iconChange: 'set', icon, hasIcon: true, preview: icon });
+      setNote(null);
+    } catch {
+      setNote({ text: 'Dieses Bild lässt sich nicht öffnen. Wähle ein anderes Bild.', error: true });
+    }
+  };
   const move = (index, step) => {
     const packs = [...draft.packs];
     [packs[index], packs[index + step]] = [packs[index + step], packs[index]];
@@ -34,18 +63,20 @@ function Editor({ draft, setDraft, choices, onSave, onCancel, busy }) {
       <h3>{draft.id ? 'Preset bearbeiten' : 'Neues Preset'}</h3>
       <div className="gfx-preset-head">
         <label className="gfx-icon-pick" title="Symbol wählen">
-          {draft.icon ? <img src={draft.icon} alt="" /> : <ImagePlus size={20} />}
-          <input type="file" accept="image/*" hidden onChange={async (e) => {
+          <PresetImage src={draft.preview}><ImagePlus size={20} /></PresetImage>
+          <input type="file" accept="image/*" hidden onChange={(e) => {
             const file = e.target.files?.[0];
             e.target.value = '';
-            if (file) patch({ icon: await toIcon(file).catch(() => draft.icon) });
+            if (file) pickIcon(file);
           }} />
         </label>
         <div className="gfx-preset-fields">
-          <input type="text" placeholder="Name" maxLength={60} value={draft.name} onChange={(e) => patch({ name: e.target.value })} />
-          <input type="text" placeholder="Beschreibung (freiwillig)" maxLength={200} value={draft.description} onChange={(e) => patch({ description: e.target.value })} />
+          <LimitedInput placeholder="Name" max={60} value={draft.name} onText={(name) => patch({ name })} />
+          <LimitedInput placeholder="Beschreibung (freiwillig)" max={200} value={draft.description} onText={(description) => patch({ description })} />
         </div>
       </div>
+      {draft.hasIcon && !draft.preview && <div className="gfx-note"><AlertCircle size={13} /><span>Das Bild lässt sich hier nicht anzeigen. Es bleibt trotzdem erhalten.</span></div>}
+      {draft.hasIcon && <button type="button" className="btn-secondary gfx-inline" onClick={() => patch({ iconChange: 'remove', icon: '', hasIcon: false, preview: '' })}><ImageOff size={14} /> Bild entfernen</button>}
 
       <div className="gfx-sub">Im Preset, oben liegt über unten</div>
       {!draft.packs.length && <div className="gfx-note"><AlertCircle size={13} /><span>Füge unten Packs hinzu.</span></div>}
@@ -102,11 +133,12 @@ export default function PackPresets({ ownerKey, presets, choices, reload, setNot
     }
   };
 
-  const edit = (preset) => { setNote(null); setDraft({ id: preset.id, name: preset.name, description: preset.description, icon: preset.icon, packs: preset.packs }); };
-  const copy = (preset) => { setNote(null); setDraft({ name: `${preset.name} (Kopie)`.slice(0, 60), description: preset.description, icon: preset.icon, packs: preset.packs }); };
+  const edit = (preset) => { setNote(null); setDraft({ id: preset.id, name: preset.name, description: preset.description, packs: preset.packs, ...keepIcon(preset) }); };
+  const copy = (preset) => { setNote(null); setDraft({ copyOf: preset.id, name: limitText(`${preset.name} (Kopie)`, 60), description: preset.description, packs: preset.packs, ...keepIcon(preset) }); };
 
   const save = async () => {
-    if (await run(() => window.electronAPI.savePreset(ownerKey, draft), 'Preset gespeichert.', 'Das Speichern hat nicht geklappt.')) setDraft(null);
+    const { hasIcon, preview, ...preset } = draft;
+    if (await run(() => window.electronAPI.savePreset(ownerKey, preset), 'Preset gespeichert.', 'Das Speichern hat nicht geklappt.')) setDraft(null);
   };
 
   const remove = async (preset) => {
@@ -124,7 +156,7 @@ export default function PackPresets({ ownerKey, presets, choices, reload, setNot
     if (res) shareConfigFile(res.relPath);
   };
 
-  if (draft) return <Editor draft={draft} setDraft={setDraft} choices={choices} onSave={save} onCancel={() => { setDraft(null); setNote(null); }} busy={busy} />;
+  if (draft) return <Editor draft={draft} setDraft={setDraft} choices={choices} onSave={save} onCancel={() => { setDraft(null); setNote(null); }} busy={busy} setNote={setNote} />;
 
   return (
     <section className="gfx-group">
@@ -132,7 +164,7 @@ export default function PackPresets({ ownerKey, presets, choices, reload, setNot
       {!presets.length && <div className="gfx-note"><AlertCircle size={13} /><span>Noch kein Preset vorhanden.</span></div>}
       {presets.map(preset => (
         <div key={preset.id} className="gfx-preset">
-          {preset.icon ? <img src={preset.icon} alt="" /> : <Layers size={18} />}
+          <PresetImage src={preset.iconPreview}><Layers size={18} /></PresetImage>
           <div className="gfx-preset-text">
             <b>{preset.name}</b>
             <small>{preset.server ? 'Server-Preset, ' : ''}{preset.packs.length} Packs{preset.missing.length ? `, ${preset.missing.length} davon fehlen hier` : ''}{preset.description ? `. ${preset.description}` : ''}</small>
@@ -149,7 +181,7 @@ export default function PackPresets({ ownerKey, presets, choices, reload, setNot
           </div>
         </div>
       ))}
-      <button type="button" className="btn-primary gfx-inline" disabled={busy} onClick={() => { setNote(null); setDraft({ name: '', description: '', icon: '', packs: [] }); }}><Plus size={14} /> Neues Preset</button>
+      <button type="button" className="btn-primary gfx-inline" disabled={busy} onClick={() => { setNote(null); setDraft({ name: '', description: '', packs: [], ...keepIcon({}) }); }}><Plus size={14} /> Neues Preset</button>
     </section>
   );
 }
