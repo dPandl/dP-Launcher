@@ -13,8 +13,8 @@ function log(msg) {
 }
 
 try {
-  // Lade Umgebungsvariablen aus .env falls vorhanden
-  const envFiles = ['.env.local', '.env'];
+  // Lade Umgebungsvariablen aus .env falls vorhanden. Ein schon gesetzter GH_TOKEN (aus dem Tresor) hat Vorrang
+  const envFiles = process.env.GH_TOKEN ? [] : ['.env.local', '.env'];
   for (const file of envFiles) {
     const envPath = path.join(rootDir, file);
     if (fs.existsSync(envPath)) {
