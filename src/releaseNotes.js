@@ -1,5 +1,20 @@
 export const releaseNotes = [
   {
+    version: '1.0.4',
+    date: '23.12.2026',
+    title: 'Preset-Bilder bleiben erhalten',
+    whatsNew: [
+      'Ressourcenpaket-Presets: Der Launcher zeigt auch Bilder aus Paketen und aus dem Icon-Ordner von dPPresets an',
+      'Ressourcenpaket-Presets: Mit „Bild entfernen“ nimmst du das Bild eines Presets wieder weg'
+    ],
+    bugFixes: [
+      'Ressourcenpaket-Presets: Das Bild geht beim Bearbeiten oder Kopieren nicht mehr verloren'
+    ],
+    adjustments: [
+      'Ressourcenpaket-Presets: Ist ein Bild zu groß oder unbrauchbar, sagt der Launcher das jetzt'
+    ]
+  },
+  {
     version: '1.0.3',
     date: '22.12.2026',
     title: 'Sieh, wer gerade online ist',
