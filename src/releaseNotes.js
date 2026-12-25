@@ -1,5 +1,24 @@
 export const releaseNotes = [
   {
+    version: '1.0.5',
+    date: '25.12.2026',
+    title: 'Eigene Mods einfach hinzufügen',
+    whatsNew: [
+      'Mods: Mit „Eigene Mods hinzufügen“ nimmst du eigene .jar-Dateien in deine Instanzen und bei Servern dazu',
+      'Mods: Fehlende Mods wie Fabric API lädt der Launcher beim Hinzufügen automatisch mit',
+      'Instanzen: Vor dem Start prüft der Launcher, ob Mods fehlen, und sagt dir, welche gebraucht werden',
+      'Steam Deck und TV-Modus: Eigene Dateiauswahl im Launcher, die du mit dem Controller bedienst'
+    ],
+    bugFixes: [
+      'Steam Deck: Dateien lassen sich auswählen, auch wenn das Fenster des Systems nicht reagiert',
+      'Mods: Eine selbst installierte Mod geht nach einem Update nicht mehr verloren'
+    ],
+    adjustments: [
+      'Spielstart: Minecraft startet mit den Java-Vorgaben von Mojang, das kann gegen Abstürze helfen',
+      'Steam Deck und TV-Modus: Gespeicherte Dateien landen direkt im Ordner Downloads'
+    ]
+  },
+  {
     version: '1.0.4',
     date: '23.12.2026',
     title: 'Preset-Bilder bleiben erhalten',
