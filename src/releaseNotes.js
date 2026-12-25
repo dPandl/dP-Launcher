@@ -1,5 +1,20 @@
 export const releaseNotes = [
   {
+    version: '1.0.6',
+    date: '25.12.2026',
+    title: 'Neue Mod-Version ersetzt die alte',
+    whatsNew: [
+      'Instanzen: Fügst du eine neue Version einer Mod hinzu, erkennt der Launcher das und ersetzt die alte nach Rückfrage',
+      'Instanzen: Ist die gewählte Datei älter als die installierte, warnt dich der Launcher vorher'
+    ],
+    bugFixes: [
+      'Instanzen: Eine von Hand hinzugefügte Mod liegt nach der Installation aus dem Store nicht mehr doppelt im Ordner'
+    ],
+    adjustments: [
+      'Instanzen: Liegt eine Mod doppelt im Ordner, sagt dir der Launcher das vor dem Start'
+    ]
+  },
+  {
     version: '1.0.5',
     date: '25.12.2026',
     title: 'Eigene Mods einfach hinzufügen',
