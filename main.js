@@ -111,6 +111,7 @@ import {
   planServerSync
 } from './modpackUtils.js';
 import { checkInstanceDependencies } from './instanceDeps.js';
+import { addModsToInstance, findDuplicateMods, installStoreMod } from './instanceMods.js';
 import { createModrinthIo, resolveModInstall, inspectJar, findInstalledConflicts, repairModConflicts } from './modResolver.js';
 import { applyClientDefaults } from './clientDefaults.js';
 import { Worker } from 'worker_threads';
@@ -2518,32 +2519,12 @@ function sortOutModJars(picked) {
   return { files, errors };
 }
 
-// Legt Mods aktiv ab; eine deaktivierte Fassung derselben Datei verschwindet, damit nichts doppelt liegt
-function copyModJars(picked, folder) {
-  const names = [];
-  const errors = [];
-  for (const file of picked) {
-    const filename = path.basename(file);
-    try {
-      const target = path.join(folder, filename);
-      fs.copyFileSync(file, target);
-      fs.rmSync(`${target}.disabled`, { force: true });
-      names.push(filename);
-    } catch (err) {
-      console.error(`Mod ${filename} nicht kopiert:`, err.message);
-      errors.push({ filename, error: 'Die Datei ließ sich nicht kopieren. Ist das Spiel noch offen?' });
-    }
-  }
-  return { count: names.length, names, errors };
-}
-
-localFileHandler('local-files-upload', ({ dir, replaceDisabled }, base) => {
+localFileHandler('local-files-upload', ({ dir }, base) => {
   const picked = pendingLocalUpload;
   pendingLocalUpload = [];
   if (!picked.length) throw new Error('Es ist keine Datei ausgewählt.');
   const folder = path.join(base, cleanRel(dir));
   fs.mkdirSync(folder, { recursive: true });
-  if (replaceDisabled) return copyModJars(picked, folder);
   for (const file of picked) fs.copyFileSync(file, path.join(folder, path.basename(file)));
   return { count: picked.length };
 });
@@ -6570,23 +6551,42 @@ ipcMain.handle('instances-open-folder', async (event, id) => {
 
 ipcMain.handle('instances-launch', (event, id, options) => launchInstanceById(id, options));
 
-// Abhängigkeits-Prüfungen je Mods-Ordner nacheinander, damit Hinzufügen und Start nichts doppelt laden
-const instanceDepRuns = new Map();
+// Prüfen, Hinzufügen und Installieren je Mods-Ordner nacheinander, damit nichts doppelt geladen oder abgelegt wird
+const instanceModRuns = new Map();
+
+function queueInstanceRun(modsDir, task) {
+  const run = (instanceModRuns.get(modsDir) || Promise.resolve()).catch(() => {}).then(task);
+  instanceModRuns.set(modsDir, run);
+  return run;
+}
+
+// Ordner und Einträge einer Instanz, fest für den ganzen Ablauf, auch wenn die Mods-Seite inzwischen etwas anderes zeigt
+function instanceModFiles(instance) {
+  const modsDir = path.join(instanceDirFor(instance), 'mods');
+  const stateFile = path.join(instanceDataDir(instance), 'user-mods.json');
+  return {
+    modsDir,
+    readMods: getJarModsCached,
+    loadState: () => loadUserModsState(stateFile, modsDir),
+    saveState: (state) => saveUserModsState(state, stateFile)
+  };
+}
 
 function checkInstanceMods(instance, { signal, onProgress } = {}) {
   const modsDir = path.join(instanceDirFor(instance), 'mods');
-  const run = (instanceDepRuns.get(modsDir) || Promise.resolve()).catch(() => {}).then(() => checkInstanceDependencies({
-    modsDir,
-    gameVersion: instance.gameVersion,
-    loader: instance.loader,
-    userAgent: 'dP-Launcher',
-    download: downloadVerified,
-    readMods: getJarModsCached,
-    signal,
-    onProgress
-  }));
-  instanceDepRuns.set(modsDir, run);
-  return run;
+  return queueInstanceRun(modsDir, async () => {
+    const result = await checkInstanceDependencies({
+      modsDir,
+      gameVersion: instance.gameVersion,
+      loader: instance.loader,
+      userAgent: 'dP-Launcher',
+      download: downloadVerified,
+      readMods: getJarModsCached,
+      signal,
+      onProgress
+    });
+    return { ...result, duplicates: findDuplicateMods(modsDir, getJarModsCached) };
+  });
 }
 
 ipcMain.handle('instances-check-mods', async (event, id) => {
@@ -6595,6 +6595,24 @@ ipcMain.handle('instances-check-mods', async (event, id) => {
   try {
     return { success: true, ...(await checkInstanceMods(instance)) };
   } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
+// Von Hand gewählte .jar-Dateien (aus local-files-pick) in eine Instanz legen.
+// Liegt dieselbe Mod schon da, kommt erst `needsConfirm` zurück; die Auswahl bleibt dafür liegen.
+ipcMain.handle('instance-mods-add', async (event, { instanceId, confirmed = null } = {}) => {
+  const files = pendingLocalUpload;
+  try {
+    const instance = getInstanceById(instanceId);
+    if (!instance) throw new Error('Instanz nicht gefunden.');
+    if (!files.length) throw new Error('Es ist keine Datei ausgewählt.');
+    const target = instanceModFiles(instance);
+    const result = await queueInstanceRun(target.modsDir, () => addModsToInstance({ ...target, files, confirmed }));
+    if (!result.needsConfirm && pendingLocalUpload === files) pendingLocalUpload = [];
+    return { success: true, ...result };
+  } catch (err) {
+    console.error('Eigene Mods:', err.message);
     return { success: false, error: err.message };
   }
 });
@@ -6630,6 +6648,9 @@ async function prepareInstanceLaunch(instance) {
     if (installed.length) emitGameLog(`[Launcher] Mitinstalliert: ${installed.join(', ')}`);
 
     const problems = [];
+    if (check.duplicates.length) {
+      problems.push(`Diese Mods liegen doppelt im Ordner:\n- ${check.duplicates.map(item => `${item.name}: ${item.files.map(file => `„${file}“`).join(' und ')}`).join('\n- ')}\nBitte lösche oder deaktiviere die Dateien, die du nicht brauchst, bis von jeder Mod nur eine übrig ist.`);
+    }
     if (check.missing.length) {
       problems.push(`Es fehlen Mods:\n- ${check.missing.map(item => `${item.name} (gebraucht von ${item.requiredBy.join(', ')}): ${item.reason}`).join('\n- ')}`);
     }
@@ -7100,8 +7121,39 @@ ipcMain.handle('user-mods-list', () => {
   return state.mods;
 });
 
-ipcMain.handle('user-mods-install', async (event, { projectId, versionId, packMods, gameVersion, loader }) => {
+function storeModWarnings(result) {
+  const warnings = [...result.warnings];
+  if (result.project?.server_side === 'required') {
+    warnings.push(`${result.project.title} muss laut Modrinth auch auf dem Server installiert sein. Ohne das kannst du dich eventuell nicht verbinden.`);
+  }
+  return warnings;
+}
+
+// Eigene Instanz: Hier zählen auch Dateien, die der Store nicht kennt. Dieselbe Mod wird erst nach Rückfrage ersetzt.
+async function installModToInstance(instance, { projectId, versionId, gameVersion, loader, confirmed }) {
+  const target = instanceModFiles(instance);
+  return queueInstanceRun(target.modsDir, async () => {
+    const state = target.loadState();
+    // Eine schon vorhandene Abhängigkeit wird damit zur eigenen Mod
+    const asDependency = state.mods.find(mod => mod.projectId === projectId && mod.autoDependency);
+    if (asDependency && !versionId) {
+      asDependency.autoDependency = false;
+      target.saveState(state);
+      return { success: true, chosen: asDependency, installed: [], skipped: [], warnings: [], mods: state.mods };
+    }
+    const result = await installStoreMod({ ...target, projectId, versionId, gameVersion, loader, confirmed, io: modrinthIo, download: downloadVerified });
+    if (result.needsConfirm) return { success: false, needsConfirm: result.needsConfirm };
+    if (!result.ok) return { success: false, reason: result.reason, skipped: result.skipped, warnings: result.warnings };
+    return { success: true, chosen: result.chosen, installed: result.selected, skipped: result.skipped, warnings: storeModWarnings(result), mods: result.mods };
+  });
+}
+
+ipcMain.handle('user-mods-install', async (event, { projectId, versionId, packMods, gameVersion, loader, instanceId = null, confirmed = null }) => {
   try {
+    const instance = instanceId ? getInstanceById(instanceId) : getEditInstance();
+    if (instanceId && !instance) throw new Error('Instanz nicht gefunden.');
+    if (instance) return await installModToInstance(instance, { projectId, versionId, gameVersion, loader, confirmed });
+
     const state = loadUserModsState();
 
     // Eine schon vorhandene Abhängigkeit wird damit zur eigenen Mod
@@ -7125,11 +7177,7 @@ ipcMain.handle('user-mods-install', async (event, { projectId, versionId, packMo
     }
 
     await downloadUserMods(result.selected);
-
-    const warnings = [...result.warnings];
-    if (result.project?.server_side === 'required') {
-      warnings.push(`${result.project.title} muss laut Modrinth auch auf dem Server installiert sein. Ohne das kannst du dich eventuell nicht verbinden.`);
-    }
+    const warnings = storeModWarnings(result);
 
     const mods = [...state.mods, ...result.selected];
     saveUserModsState({ ...state, mods });

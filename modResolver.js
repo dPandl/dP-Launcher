@@ -71,6 +71,14 @@ function compareParsed(a, b) {
   return comparePrerelease(a.prerelease, b.prerelease);
 }
 
+/** < 0: a ist älter als b, > 0: a ist neuer, null: die Versionsangaben lassen sich nicht vergleichen */
+export function compareModVersions(a, b) {
+  const left = parseVersion(a);
+  const right = parseVersion(b);
+  if (!left || !right || [...left.numbers, ...right.numbers].includes(null)) return null;
+  return compareParsed(left, right);
+}
+
 function matchesTerm(version, term) {
   if (term === '*') return true;
   const match = term.match(/^(>=|<=|>|<|=|\^|~)?(.+)$/);
@@ -423,7 +431,9 @@ export async function repairModConflicts({ mods, gameVersion, loader }, io, { on
  * @param {Object} options
  * @param {string} options.projectRef - Projekt-ID oder Slug
  * @param {string} [options.versionId] - Nur genau diese Version zulassen
- * @param {Object[]} options.existing - Unveränderliche Mods (Modliste des Servers und andere Spieler-Mods)
+ * @param {Object[]} options.existing - Unveränderliche Mods (Modliste des Servers und andere Spieler-Mods).
+ *   Mit `loose: true` (nur Instanzen): Datei im Mods-Ordner, deren Modrinth-Projekt unbekannt ist. Die gesuchte Mod
+ *   darf sie ersetzen, als Abhängigkeit bleibt sie. `off: true`: sie ist deaktiviert.
  * @returns {{ ok: boolean, selected?: Object[], chosen?: Object, skipped: Object[], warnings: string[], reason?: string }}
  */
 export async function resolveModInstall(options, io) {
@@ -498,9 +508,20 @@ async function resolveOnce({ projectRef, versionId = null, existing, gameVersion
       name: mod.name || mod.slug,
       versionId: mod.versionId,
       versionNumber: mod.versionNumber,
+      loose: Boolean(mod.loose),
+      off: Boolean(mod.loose && mod.off),
+      filename: mod.filename,
       bundle: await io.inspect(mod)
     });
   }
+
+  // Eine deaktivierte Datei zählt nur, wenn keine aktive da ist
+  const preferActive = (list, isOff) => (list.some(item => !isOff(item)) ? list.filter(item => !isOff(item)) : list);
+  const warnIfOff = (owner, project) => {
+    if (!owner.off) return;
+    const text = `${owner.name} ist deaktiviert. Bitte schalte „${owner.filename}“ ein, ${project.title} braucht diese Mod.`;
+    if (!warnings.includes(text)) warnings.push(text);
+  };
 
   const tryCandidate = async (project, version, autoDependency) => {
     const file = version.files?.find(f => f.primary) || version.files?.[0];
@@ -523,8 +544,16 @@ async function resolveOnce({ projectRef, versionId = null, existing, gameVersion
 
     // Gleiche Mod unter anderem Projekt, z. B. ein Fork mit derselben Mod-ID
     const rootId = entry.bundle[0]?.id;
-    const duplicate = rootId && env.find(other => other.bundle[0]?.id === rootId);
+    const same = rootId ? env.filter(other => other.bundle[0]?.id === rootId) : [];
+    const duplicate = same.find(other => !other.loose);
     if (duplicate) return { ok: false, reason: `Ist dieselbe Mod wie ${duplicate.name}` };
+    if (same.length > 0) {
+      if (autoDependency) {
+        const [loose] = preferActive(same, other => other.off);
+        return { ok: true, loose, sameVersion: loose.bundle[0].version === entry.bundle[0].version };
+      }
+      env.splice(0, env.length, ...env.filter(other => !same.includes(other)));
+    }
 
     const dependencyIds = new Set(entry.bundle.flatMap(m => Object.keys(m.depends)));
     const declaredByFile = (other) => other.bundle.some(m => dependencyIds.has(m.id) || m.provides.some(p => dependencyIds.has(p)));
@@ -542,7 +571,8 @@ async function resolveOnce({ projectRef, versionId = null, existing, gameVersion
       }
     }
 
-    const conflict = findBreakConflict(entry, env) || findDependentConflict(entry, env);
+    const conflict = findBreakConflict(entry, env.filter(other => !other.off))
+      || findDependentConflict(entry, env.filter(other => !other.off));
     if (conflict) {
       block(conflict.other);
       return { ok: false, reason: conflict.reason };
@@ -564,6 +594,10 @@ async function resolveOnce({ projectRef, versionId = null, existing, gameVersion
       if (depProject && !projectSupportsLoader(depProject, loader)) continue;
       const result = await tryProject(projectId, { autoDependency: true, pinVersionId: dep.version_id });
       if (!result.ok) return { ok: false, reason: result.reason };
+      if (result.loose && dep.version_id && !result.sameVersion && !declaredByFile(result.loose)) {
+        return { ok: false, reason: `Braucht eine andere Version von ${result.loose.name}, installiert ist ${result.loose.versionNumber} („${result.loose.filename}“)` };
+      }
+      if (result.loose) warnIfOff(result.loose, project);
       mod.dependencies.push(result.projectId);
     }
 
@@ -580,8 +614,10 @@ async function resolveOnce({ projectRef, versionId = null, existing, gameVersion
           providers = providersOf(id, env);
           if (providers.length === 0) return { ok: false, reason: `Braucht ${id}, das nicht gefunden wurde` };
         }
+        providers = preferActive(providers, provider => provider.owner.off);
 
         const results = providers.map(provider => versionSatisfies(provider.version, predicate));
+        if (results.some(ok => ok !== false)) warnIfOff(providers[0].owner, project);
         if (results.includes(true)) continue;
         if (results.includes(null)) {
           warnings.push(`${project.title}: Versionsangabe „${id} ${formatPredicate(predicate)}“ ließ sich nicht prüfen.`);
@@ -589,6 +625,9 @@ async function resolveOnce({ projectRef, versionId = null, existing, gameVersion
         }
         const provider = providers[0];
         block(provider.owner);
+        if (provider.owner.loose) {
+          return { ok: false, reason: `Braucht ${provider.owner.name} ${formatPredicate(predicate)}, installiert ist ${provider.version} („${provider.owner.filename}“)` };
+        }
         return {
           ok: false,
           reason: `Braucht ${provider.owner.name} ${formatPredicate(predicate)}, ${provider.owner.fixed ? 'vorgegeben' : 'gewählt'} ist ${provider.version}`
@@ -619,18 +658,22 @@ async function resolveOnce({ projectRef, versionId = null, existing, gameVersion
       candidates = sortCandidates(await io.getVersions(project.id, { gameVersion, loader }));
     }
     if (candidates.length === 0) {
+      // Gibt es bei Modrinth nichts Passendes, zählt die Fassung, die schon im Ordner liegt
+      const [loose] = autoDependency ? preferActive(env.filter(e => e.loose && e.bundle[0]?.id === project.slug), e => e.off) : [];
+      if (loose) return { ok: true, projectId: loose.projectId, loose, sameVersion: false };
       return { ok: false, reason: `${project.title} hat keine Version für ${gameVersion} (${loader})` };
     }
 
     if (!attempted[project.id]) attempted[project.id] = candidates[0].version_number;
     let firstReason = null;
     for (const version of candidates) {
-      const mark = env.length;
+      const mark = [...env];
       const warningMark = warnings.length;
       const result = await tryCandidate(project, version, autoDependency);
+      if (result.loose) return { ok: true, projectId: result.loose.projectId, loose: result.loose, sameVersion: result.sameVersion };
       if (result.ok) return { ok: true, projectId: project.id, entry: result.entry, project };
 
-      env.length = mark;
+      env.splice(0, env.length, ...mark);
       warnings.length = warningMark;
       firstReason = firstReason || result.reason;
       if (collectSkipped) rootSkipped.push({ versionNumber: version.version_number, reason: result.reason });

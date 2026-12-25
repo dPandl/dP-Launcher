@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { FolderOpen, Trash2, ToggleLeft, ToggleRight, RefreshCw, Package, Sparkles, Palette, ShoppingBag, FolderArchive, Search, ArrowUpDown, Sliders, Box, Layers, Globe, ArrowUpCircle, Lock, RotateCcw, FilePlus } from 'lucide-react';
 import { appConfirm, appAlert, showDialog } from '../utils/appDialog';
 import { shortVersion } from '../utils/version.js';
+import { confirmModReplace } from '../utils/confirmModReplace.js';
 import ModrinthStoreView from './ModrinthStoreView';
 import LocalConfigEditor from './LocalConfigEditor';
 import LocalFileExplorer from './LocalFileExplorer';
@@ -246,7 +247,7 @@ export default function ModsManagerView({ manifest, settings, initialInstanceId 
     }
   };
 
-  // Eigene Mods (.jar): in Instanzen einfach kopiert, bei Servern als Mod nur für diesen Spieler eingetragen
+  // Eigene Mods (.jar): in Instanzen einfach abgelegt (dieselbe Mod wird nach Rückfrage ersetzt), bei Servern als Mod nur für diesen Spieler eingetragen
   const [addingMods, setAddingMods] = useState(false);
   const [checkingDeps, setCheckingDeps] = useState(false);
   const targetServerId = targetKey.startsWith('server:') ? targetKey.slice(7) : '';
@@ -301,14 +302,18 @@ export default function ModsManagerView({ manifest, settings, initialInstanceId 
       const errors = [...(picked.errors || [])];
       let added = [];
       if (picked.names.length) {
-        const installed = await window.electronAPI.getInstalledItems('mods');
-        const have = new Set((installed || []).map(item => item.filename.toLowerCase().replace(/\.disabled$/, '')));
-        const existing = picked.names.filter(name => have.has(name.toLowerCase()));
-        if (existing.length && !await appConfirm(`Schon vorhanden: ${existing.join(', ')}. Beim Hinzufügen wird überschrieben. Deaktivierte Mods werden dabei wieder aktiv.`, { title: 'Überschreiben?', confirmLabel: 'Überschreiben', cancelLabel: 'Abbrechen', danger: true })) {
+        const add = (confirmed = null) => (window.electronAPI.addInstanceMods
+          ? window.electronAPI.addInstanceMods({ instanceId: instance.id, confirmed }).catch(() => null)
+          : null);
+        let res = await add();
+        while (res?.needsConfirm) {
+          res = await confirmModReplace(res.needsConfirm, instance.name) ? await add(res.needsConfirm) : { cancelled: true };
+        }
+        if (res?.cancelled) {
           if (!errors.length) return;
         } else {
-          const res = await window.electronAPI.localFilesUpload({ dir: 'mods', replaceDisabled: true });
-          if (!res?.success) { appAlert(res?.error || 'Die Mods konnten nicht kopiert werden.', { warning: true }); return; }
+          if (!res) { appAlert('Bitte Launcher neu starten. Danach kannst du eigene Mods hinzufügen.', { warning: true }); return; }
+          if (!res.success) { appAlert(res.error || 'Die Mods konnten nicht hinzugefügt werden.', { warning: true }); return; }
           added = res.names || [];
           errors.push(...(res.errors || []));
           await loadItems('mods');
@@ -325,6 +330,7 @@ export default function ModsManagerView({ manifest, settings, initialInstanceId 
       }
       const problems = [
         ...errors.map(e => ({ title: e.filename, text: `Nicht hinzugefügt: ${e.error}` })),
+        ...(deps?.duplicates || []).map(item => ({ title: `${item.name} liegt doppelt im Ordner`, text: `${item.files.join(' und ')}. Bitte lösche oder deaktiviere die Dateien, die du nicht brauchst.` })),
         ...(deps?.missing || []).map(item => ({ title: `${item.name} fehlt`, text: `Gebraucht von ${item.requiredBy.join(', ')}. ${item.reason}` })),
         ...(deps?.conflicts || []).map(text => ({ title: 'Passt nicht zusammen', text })),
         ...(deps && !deps.success ? [{ title: 'Benötigte Mods nicht geprüft', text: deps.error }] : [])
@@ -515,7 +521,7 @@ export default function ModsManagerView({ manifest, settings, initialInstanceId 
 
       {/* 2. INHALT JE NACH REITER */}
       {mainTab === 'store' ? (
-        <ModrinthStoreView key={targetKey} manifest={storeManifest} hideHeader={true} openRequest={openRequest} onReturnFromRequest={() => setMainTab('installed')} />
+        <ModrinthStoreView key={targetKey} manifest={storeManifest} instanceId={targetInstance?.id || null} hideHeader={true} openRequest={openRequest} onReturnFromRequest={() => setMainTab('installed')} />
       ) : (
         <div className="glass-card" style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', padding: '16px 18px', overflow: 'hidden' }}>
           {/* Kategorie-Reiter im Stil der Entwurfsliste */}

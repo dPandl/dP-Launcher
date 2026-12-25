@@ -5,10 +5,12 @@ import ModrinthBrowser from './modrinth/ModrinthBrowser';
 import VersionPickDialog from './modrinth/VersionPickDialog';
 import { getProjectUrl, openExternal } from './modrinth/modrinthUi';
 import { getManifestMods } from '../../modpackUtils.js';
+import { confirmModReplace } from '../utils/confirmModReplace.js';
 
 const MAX_SHOWN_REASONS = 3;
 
-export default function ModrinthStoreView({ manifest, hideHeader = false, openRequest = null, onReturnFromRequest = null }) {
+// instanceId: Mods landen in dieser eigenen Instanz, ohne Angabe beim aktiven Server
+export default function ModrinthStoreView({ manifest, instanceId = null, hideHeader = false, openRequest = null, onReturnFromRequest = null }) {
   const [busyKey, setBusyKey] = useState(null);
   const [installedKeys, setInstalledKeys] = useState({});
   const [userMods, setUserMods] = useState([]);
@@ -59,13 +61,21 @@ export default function ModrinthStoreView({ manifest, hideHeader = false, openRe
     setNotice(null);
     try {
       const resolvedPack = await ModrinthService.resolveRequiredMods(getManifestMods(manifest), gameVersion, loader);
-      const result = await window.electronAPI.installUserMod({
+      const install = (confirmed = null) => window.electronAPI.installUserMod({
         projectId: project.id,
         versionId,
         packMods: resolvedPack,
         gameVersion,
-        loader
+        loader,
+        instanceId,
+        confirmed
       });
+      let result = await install();
+      // Liegt dieselbe Mod schon in der Instanz, erst fragen
+      while (result.needsConfirm) {
+        if (!await confirmModReplace(result.needsConfirm, manifest?.serverName)) return;
+        result = await install(result.needsConfirm);
+      }
       if (result.mods) setUserMods(result.mods);
       showInstallResult(project, result, Boolean(versionId));
     } catch (err) {

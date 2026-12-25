@@ -166,6 +166,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   resolveDraftMod: (options) => ipcRenderer.invoke('modpack-resolve-mod', options),
   removeUserMod: (projectId) => ipcRenderer.invoke('user-mods-remove', projectId),
   addLocalUserMods: (options) => ipcRenderer.invoke('user-mods-add-local', options),
+  addInstanceMods: (options) => ipcRenderer.invoke('instance-mods-add', options),
 
   // Modpack-Workflow (Entwurf, Server, Veröffentlichung)
   getModpackDraft: () => ipcRenderer.invoke('modpack-get-draft'),

@@ -1,7 +1,7 @@
 {
   "name": "electron-minecraft-launcher",
   "private": true,
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "Moderner saisonaler Minecraft Server Launcher mit Modrinth-Integration",
   "author": "Pascal",
   "type": "module",
@@ -75,6 +75,7 @@
       "instanceStore.js",
       "jvmArgs.js",
       "instanceDeps.js",
+      "instanceMods.js",
       "filePicker.js",
       "steamIntegration.js",
       "preload.js",
