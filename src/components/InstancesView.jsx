@@ -314,8 +314,22 @@ export default function InstancesView({ settings, onQuickStart, onOpenMods, show
 
   const play = async (instance) => {
     if (!hasApp) return appAlert('Das geht nur in der App.', { warning: true });
-    const res = await window.electronAPI.launchInstance(instance.id);
-    if (!res?.success) failed(res);
+    let res = await window.electronAPI.launchInstance(instance.id);
+    if (res?.blocked) {
+      const added = res.installed?.length ? `Mitinstalliert: ${res.installed.join(', ')}\n\n` : '';
+      const anyway = await showDialog({
+        title: 'Start angehalten',
+        message: `${added}${res.error}`,
+        confirmLabel: 'Trotzdem starten',
+        cancelLabel: 'Abbrechen',
+        icon: 'warning'
+      });
+      if (anyway !== true) return;
+      res = await window.electronAPI.launchInstance(instance.id, { force: true });
+    }
+    if (res?.cancelled) return;
+    if (!res?.success) return failed(res);
+    if (res.installed?.length) setNotice(`Mitinstalliert: ${res.installed.join(', ')}`);
   };
 
   const stop = async () => {
@@ -383,10 +397,10 @@ export default function InstancesView({ settings, onQuickStart, onOpenMods, show
             <div style={{ fontWeight: 700, fontSize: '14px' }}>{gameRunning ? 'Minecraft läuft' : 'Minecraft wird gestartet'}</div>
             {gameStatus.message && <div style={{ fontSize: '12.5px', color: 'var(--text-muted)' }}>{gameStatus.message}</div>}
           </div>
-          {gameRunning && (
+          {(gameRunning || gameStatus.cancellable) && (
             <button type="button" className="btn-secondary" onClick={stop} disabled={isStopping} style={{ color: '#ef4444' }}>
               <Square size={14} />
-              <span>{isStopping ? 'Wird beendet...' : 'Beenden'}</span>
+              <span>{!gameRunning ? 'Abbrechen' : isStopping ? 'Wird beendet...' : 'Beenden'}</span>
             </button>
           )}
         </div>

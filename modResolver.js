@@ -133,7 +133,8 @@ function normalizeFabricMeta(meta) {
     version: String(meta.version ?? ''),
     provides: Array.isArray(meta.provides) ? meta.provides.filter(p => typeof p === 'string') : [],
     depends: meta.depends && typeof meta.depends === 'object' ? meta.depends : {},
-    breaks: meta.breaks && typeof meta.breaks === 'object' ? meta.breaks : {}
+    breaks: meta.breaks && typeof meta.breaks === 'object' ? meta.breaks : {},
+    environment: meta.environment || '*'
   };
 }
 
@@ -204,6 +205,11 @@ export function createModrinthIo({ userAgent, readInspectCache, writeInspectCach
       return (await getJson(`/project/${encodeURIComponent(ref)}/version?${params}`)) || [];
     },
     inspect: async (mod) => {
+      // Selbst hinzugefügte Dateien gibt es nur auf diesem PC, sie haben keine Download-Adresse
+      if (mod.local) {
+        const bytes = findLocalFile?.(mod);
+        return bytes ? inspectJar(bytes) : [];
+      }
       const sha1 = getModSha1(mod);
       if (!sha1) return [];
       if (inspectCache[sha1]) return inspectCache[sha1];

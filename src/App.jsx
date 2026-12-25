@@ -33,6 +33,7 @@ import TvHints from './components/common/TvHints';
 import TvCursor from './components/common/TvCursor';
 import SteamModal from './components/common/SteamModal';
 import CompanionModal from './components/common/CompanionModal';
+import FilePicker from './components/common/FilePicker';
 import AiAssistant from './components/common/AiAssistant';
 import { aiOwners, useHasAiKey } from './utils/aiOwners';
 import TvKeyboard from './components/common/TvKeyboard';
@@ -674,6 +675,9 @@ export default function App() {
           </main>
         </div>
       </div>
+
+      {/* Eigene Dateiauswahl (TV-Modus, Gaming Mode) und Meldung, wohin gespeichert wurde */}
+      <FilePicker />
 
       {/* Zurück-Knopf unten links für Unteransichten */}
       <GlobalBackButton />

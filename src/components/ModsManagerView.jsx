@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { FolderOpen, Trash2, ToggleLeft, ToggleRight, RefreshCw, Package, Sparkles, Palette, ShoppingBag, FolderArchive, Search, ArrowUpDown, Sliders, Box, Layers, Globe, ArrowUpCircle, Lock, RotateCcw } from 'lucide-react';
+import { FolderOpen, Trash2, ToggleLeft, ToggleRight, RefreshCw, Package, Sparkles, Palette, ShoppingBag, FolderArchive, Search, ArrowUpDown, Sliders, Box, Layers, Globe, ArrowUpCircle, Lock, RotateCcw, FilePlus } from 'lucide-react';
 import { appConfirm, appAlert, showDialog } from '../utils/appDialog';
 import { shortVersion } from '../utils/version.js';
 import ModrinthStoreView from './ModrinthStoreView';
@@ -246,6 +246,118 @@ export default function ModsManagerView({ manifest, settings, initialInstanceId 
     }
   };
 
+  // Eigene Mods (.jar): in Instanzen einfach kopiert, bei Servern als Mod nur für diesen Spieler eingetragen
+  const [addingMods, setAddingMods] = useState(false);
+  const [checkingDeps, setCheckingDeps] = useState(false);
+  const targetServerId = targetKey.startsWith('server:') ? targetKey.slice(7) : '';
+  const canAddMods = category === 'mods' && Boolean(targetInstance || targetServerId);
+  const isVanilla = targetInstance ? targetInstance.loader === 'vanilla' : manifest?.loader === 'vanilla';
+
+  // Ohne den neuen Hauptprozess wird nichts kopiert, sonst löscht der nächste Abgleich die Datei wieder
+  const handleAddServerMods = async (serverId) => {
+    const api = window.electronAPI;
+    const ready = await api.addLocalUserMods?.({ probe: true }).catch(() => null);
+    if (!ready?.success) { appAlert('Bitte Launcher neu starten. Danach kannst du eigene Mods hinzufügen.', { warning: true }); return; }
+    const picked = await api.localFilesPick({ jarOnly: true });
+    if (!picked?.success) { appAlert(picked?.error || 'Die Dateien konnten nicht gewählt werden.', { warning: true }); return; }
+    let res = null;
+    if (picked.names.length) {
+      res = await api.addLocalUserMods({ serverId });
+      if (res?.success && res.needsConfirm) {
+        const sure = await appConfirm(`Diese Mods sind schon installiert: ${res.needsConfirm.join(', ')}. Die alte Fassung wird ersetzt. Deaktivierte Mods werden dabei wieder aktiv.`, { title: 'Ersetzen?', confirmLabel: 'Ersetzen', cancelLabel: 'Abbrechen', danger: true });
+        res = sure ? await api.addLocalUserMods({ serverId, replace: true }) : null;
+        if (!sure && !picked.errors?.length) return;
+      }
+      if (res && !res.success) { appAlert(res.error || 'Die Mods konnten nicht hinzugefügt werden.', { warning: true }); return; }
+      await loadItems('mods');
+    }
+    const added = res?.added || [];
+    const problems = [
+      ...[...(picked.errors || []), ...(res?.errors || [])].map(e => ({ title: e.filename, text: `Nicht hinzugefügt: ${e.error}` })),
+      ...(res?.missing || []).map(item => ({ title: `${item.name} fehlt`, text: `Gebraucht von ${item.requiredBy.join(', ')}. ${item.reason}` })),
+      ...(res?.conflicts || []).map(text => ({ title: 'Passt nicht zusammen', text }))
+    ];
+    if (!added.length && !problems.length) return;
+    const lines = [
+      added.length ? `Hinzugefügt: ${added.join(', ')}` : 'Es wurde nichts hinzugefügt',
+      res?.installed?.length ? `Mitinstalliert: ${res.installed.join(', ')}` : '',
+      res?.serverMods?.length ? `Nur bei dir installiert: ${res.serverMods.join(', ')}. Braucht der Server die Mod auch, muss sie dort ebenfalls installiert sein` : ''
+    ];
+    appAlert(`${lines.filter(Boolean).join('. ')}.`, {
+      title: problems.length ? (added.length ? 'Nicht alles hat geklappt' : 'Nicht hinzugefügt') : 'Mods hinzugefügt',
+      warning: problems.length > 0,
+      items: problems.length ? problems : null
+    });
+  };
+
+  const handleAddMods = async () => {
+    if (addingMods || !targetReady || !window.electronAPI?.localFilesPick) return;
+    setAddingMods(true);
+    const instance = targetInstance;
+    try {
+      if (!instance) { await handleAddServerMods(targetServerId); return; }
+      const picked = await window.electronAPI.localFilesPick({ jarOnly: true });
+      if (!picked?.success) { appAlert(picked?.error || 'Die Dateien konnten nicht gewählt werden.', { warning: true }); return; }
+      const errors = [...(picked.errors || [])];
+      let added = [];
+      if (picked.names.length) {
+        const installed = await window.electronAPI.getInstalledItems('mods');
+        const have = new Set((installed || []).map(item => item.filename.toLowerCase().replace(/\.disabled$/, '')));
+        const existing = picked.names.filter(name => have.has(name.toLowerCase()));
+        if (existing.length && !await appConfirm(`Schon vorhanden: ${existing.join(', ')}. Beim Hinzufügen wird überschrieben. Deaktivierte Mods werden dabei wieder aktiv.`, { title: 'Überschreiben?', confirmLabel: 'Überschreiben', cancelLabel: 'Abbrechen', danger: true })) {
+          if (!errors.length) return;
+        } else {
+          const res = await window.electronAPI.localFilesUpload({ dir: 'mods', replaceDisabled: true });
+          if (!res?.success) { appAlert(res?.error || 'Die Mods konnten nicht kopiert werden.', { warning: true }); return; }
+          added = res.names || [];
+          errors.push(...(res.errors || []));
+          await loadItems('mods');
+        }
+      }
+      if (!added.length && !errors.length) return;
+
+      // Fehlende Pflicht-Mods gleich mitladen
+      let deps = null;
+      if (added.length && instance && instance.loader !== 'vanilla' && window.electronAPI.checkInstanceMods) {
+        setCheckingDeps(true);
+        deps = await window.electronAPI.checkInstanceMods(instance.id).catch(err => ({ success: false, error: err.message }));
+        if (deps?.installed?.length) await loadItems('mods');
+      }
+      const problems = [
+        ...errors.map(e => ({ title: e.filename, text: `Nicht hinzugefügt: ${e.error}` })),
+        ...(deps?.missing || []).map(item => ({ title: `${item.name} fehlt`, text: `Gebraucht von ${item.requiredBy.join(', ')}. ${item.reason}` })),
+        ...(deps?.conflicts || []).map(text => ({ title: 'Passt nicht zusammen', text })),
+        ...(deps && !deps.success ? [{ title: 'Benötigte Mods nicht geprüft', text: deps.error }] : [])
+      ];
+      const lines = [
+        added.length ? `Hinzugefügt: ${added.join(', ')}` : 'Es wurde nichts hinzugefügt.',
+        deps?.installed?.length ? `Mitinstalliert: ${deps.installed.join(', ')}` : ''
+      ];
+      appAlert(lines.filter(Boolean).join('. '), {
+        title: problems.length ? (added.length ? 'Nicht alles hat geklappt' : 'Nicht hinzugefügt') : 'Mods hinzugefügt',
+        warning: problems.length > 0,
+        items: problems.length ? problems : null
+      });
+    } finally {
+      setCheckingDeps(false);
+      setAddingMods(false);
+    }
+  };
+
+  const addModsButton = canAddMods && (
+    <button
+      type="button"
+      className="btn-secondary"
+      onClick={handleAddMods}
+      disabled={isVanilla}
+      title={isVanilla ? 'Vanilla lädt keine Mods' : 'Eine oder mehrere eigene Mods (.jar) hinzufügen, die nicht von Modrinth kommen'}
+      style={{ display: 'inline-flex', alignItems: 'center', padding: '6px 12px', fontSize: '12.5px', gap: '6px' }}
+    >
+      {addingMods ? <RefreshCw size={14} className="spin" /> : <FilePlus size={14} />}
+      <span>{checkingDeps ? 'Lade benötigte Mods...' : 'Eigene Mods hinzufügen'}</span>
+    </button>
+  );
+
   // Klick auf eine installierte Datei: über den Datei-Hash das Modrinth-Projekt finden und die Detailseite öffnen
   const [openingFile, setOpeningFile] = useState(null);
   const [openRequest, setOpenRequest] = useState(null);
@@ -465,13 +577,14 @@ export default function ModsManagerView({ manifest, settings, initialInstanceId 
                     )}
                   </div>
                   <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                    Lokaler Ordner deiner Minecraft-Instanz
+                    Lokaler Ordner deiner Minecraft-Instanz{canAddMods && isVanilla ? ' · Vanilla lädt keine Mods' : ''}
                   </span>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <button className="btn-secondary" onClick={() => loadItems(category)} title="Aktualisieren" style={{ padding: '6px 12px', fontSize: '12.5px' }}>
                     <RefreshCw size={14} className={loading ? 'spin' : ''} />
                   </button>
+                  {addModsButton}
                   <button className="btn-secondary" onClick={handleOpenFolder} style={{ padding: '6px 12px', fontSize: '12.5px', gap: '6px' }}>
                     <FolderOpen size={14} />
                     <span>Ordner öffnen</span>
@@ -583,6 +696,7 @@ export default function ModsManagerView({ manifest, settings, initialInstanceId 
                 {items.length === 0 ? (
                   <div style={{ textAlign: 'center', padding: '48px', color: 'var(--text-muted)', fontSize: '14px' }}>
                     In diesem Ordner befinden sich derzeit noch keine Dateien.
+                    {addModsButton && <div style={{ marginTop: '14px' }}>{addModsButton}</div>}
                   </div>
                 ) : filteredAndSortedItems.length === 0 ? (
                   <div style={{ textAlign: 'center', padding: '48px', color: 'var(--text-muted)', fontSize: '14px' }}>

@@ -47,8 +47,7 @@ function collectCandidates() {
 }
 
 function collectCandidatesInner() {
-  const modals = [...document.querySelectorAll(MODAL_SELECTOR)];
-  const root = modals.length ? modals[modals.length - 1] : document.body;
+  const root = topModal() || document.body;
   const found = new Set(root.querySelectorAll(NATIVE_SELECTOR));
   const panes = [];
   root.querySelectorAll('*').forEach(el => {
@@ -94,6 +93,9 @@ function canScroll(el, direction) {
 }
 
 function topModal() {
+  // Die Dateiauswahl liegt immer obenauf, auch wenn danach noch etwas anderes erscheint
+  const front = document.querySelector('[data-top-modal]');
+  if (front) return front;
   const modals = [...document.querySelectorAll(MODAL_SELECTOR)];
   return modals.length ? modals[modals.length - 1] : null;
 }
@@ -280,6 +282,9 @@ export function activateFocus() {
 
 export function goBack() {
   if (keyboardHandler) { keyboardHandler.close(); return; }
+  // Die Dateiauswahl regelt Zurück selbst
+  const front = document.querySelector('[data-top-modal]');
+  if (front) { front.dispatchEvent(new CustomEvent('tv-back')); return; }
   if (forwardToOpenPopup('Escape')) return;
   if (editingSelect) { setSelectEditing(null); return; }
   const active = document.activeElement;
@@ -287,7 +292,7 @@ export function goBack() {
   if (getCurrentBackInfo()) { triggerBack(); return; }
   // Offene Dialoge reagieren auf Escape
   document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
-  const overlay = [...document.querySelectorAll(MODAL_SELECTOR)].pop();
+  const overlay = topModal();
   if (overlay) {
     const close = [...overlay.querySelectorAll('button')].find(b => /schlie|abbre|zurück|nein|ok|fertig/i.test(`${b.textContent} ${b.getAttribute('aria-label') || ''} ${b.title || ''}`));
     if (close) close.click();
@@ -295,6 +300,7 @@ export function goBack() {
 }
 
 function switchTab(delta) {
+  if (document.querySelector('[data-top-modal]')) return;
   const items = [...document.querySelectorAll('.sidebar .nav-item')];
   if (!items.length) return;
   const index = items.findIndex(item => item.classList.contains('active'));

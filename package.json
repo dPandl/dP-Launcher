@@ -73,6 +73,9 @@
       "clientDefaults.js",
       "serverStore.js",
       "instanceStore.js",
+      "jvmArgs.js",
+      "instanceDeps.js",
+      "filePicker.js",
       "steamIntegration.js",
       "preload.js",
       "package.json"

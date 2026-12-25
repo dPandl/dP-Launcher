@@ -14,6 +14,21 @@ if (startupTheme) {
 
 contextBridge.exposeInMainWorld('electronAPI', {
   startupTheme,
+  // Eigene Dateiauswahl (TV-Modus, Steam Gaming Mode)
+  useOwnFilePicker: () => ipcRenderer.sendSync('file-picker-active') === true,
+  pickImageFile: () => ipcRenderer.invoke('pick-image-file'),
+  filePickerList: (id, dir) => ipcRenderer.invoke('file-picker-list', { id, dir }),
+  filePickerFinish: (id, paths) => ipcRenderer.invoke('file-picker-finish', { id, paths }),
+  onFilePickerOpen: (callback) => {
+    const subscription = (event, request) => callback(request);
+    ipcRenderer.on('file-picker-open', subscription);
+    return () => ipcRenderer.removeListener('file-picker-open', subscription);
+  },
+  onFileSaved: (callback) => {
+    const subscription = (event, saved) => callback(saved);
+    ipcRenderer.on('file-saved', subscription);
+    return () => ipcRenderer.removeListener('file-saved', subscription);
+  },
   // Account & Authentication
   loginMicrosoft: () => ipcRenderer.invoke('login-microsoft'),
   loginOffline: (username) => ipcRenderer.invoke('login-offline', username),
@@ -56,7 +71,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   updateInstance: (id, data) => ipcRenderer.invoke('instances-update', { id, data }),
   removeInstance: (id, deleteFiles) => ipcRenderer.invoke('instances-remove', { id, deleteFiles }),
   openInstanceFolder: (id) => ipcRenderer.invoke('instances-open-folder', id),
-  launchInstance: (id) => ipcRenderer.invoke('instances-launch', id),
+  launchInstance: (id, options) => ipcRenderer.invoke('instances-launch', id, options),
+  checkInstanceMods: (id) => ipcRenderer.invoke('instances-check-mods', id),
   setModsTarget: (target) => ipcRenderer.invoke('mods-target-set', target),
   getMinecraftVersions: () => ipcRenderer.invoke('minecraft-versions'),
   installMrpack: (options) => ipcRenderer.invoke('modpack-install-mrpack', options),
@@ -149,6 +165,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   installUserMod: (options) => ipcRenderer.invoke('user-mods-install', options),
   resolveDraftMod: (options) => ipcRenderer.invoke('modpack-resolve-mod', options),
   removeUserMod: (projectId) => ipcRenderer.invoke('user-mods-remove', projectId),
+  addLocalUserMods: (options) => ipcRenderer.invoke('user-mods-add-local', options),
 
   // Modpack-Workflow (Entwurf, Server, Veröffentlichung)
   getModpackDraft: () => ipcRenderer.invoke('modpack-get-draft'),

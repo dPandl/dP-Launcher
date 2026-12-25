@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ListVideo, ImageUp, Save, RefreshCw, AlertCircle, Check, Image as ImageIcon, RotateCcw } from 'lucide-react';
 import { BisectService } from '../../services/bisectService';
 import { readProperty, writeProperty } from '../../utils/serverProps';
+import { pickImageOnClick } from '../../utils/pickImage';
 
 const SIZE = 64;
 
@@ -59,10 +60,13 @@ export default function ServerListingCard({ selectedServer, bisectConfig, isConn
 
   useEffect(() => { load(); }, [serverId, isConnected]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const pick = async (event) => {
+  const pick = (event) => {
     const chosen = event.target.files?.[0];
     event.target.value = '';
-    if (!chosen) return;
+    if (chosen) takeImage(chosen);
+  };
+
+  const takeImage = async (chosen) => {
     setNote(null);
     try {
       setPicked(await toServerIcon(chosen));
@@ -133,7 +137,7 @@ export default function ServerListingCard({ selectedServer, bisectConfig, isConn
       </label>
 
       <div className="listing-actions">
-        <input ref={input} type="file" accept="image/*" onChange={pick} hidden />
+        <input ref={input} type="file" accept="image/*" onChange={pick} onClick={(e) => pickImageOnClick(e, takeImage, (text) => setNote({ text, error: true }))} hidden />
         <button type="button" className="btn-secondary sfx-btn" onClick={() => input.current?.click()} disabled={busy}><ImageUp size={13} /><span>Bild wählen</span></button>
         <button type="button" className="btn-primary sfx-btn" onClick={save} disabled={busy || !changed}>
           {busy ? <RefreshCw size={13} className="spin" /> : <Save size={13} />}

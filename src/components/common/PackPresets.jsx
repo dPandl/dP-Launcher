@@ -3,6 +3,7 @@ import { Layers, Check, Users, Plus, Pencil, Copy, Trash2, ArrowUp, ArrowDown, X
 import { appConfirm } from '../../utils/appDialog';
 import { limitText, limitInput } from '../../utils/limitText';
 import { shareConfigFile } from '../admin/ConfigSyncCard';
+import { pickImageOnClick } from '../../utils/pickImage';
 
 // Resourcepack-Presets der Mod dPPresets: anlegen, ändern, aktivieren. In der Testinstanz auch an Spieler senden.
 const packName = (id) => id.replace(/^file\//, '').replace(/\.zip$/i, '');
@@ -64,7 +65,7 @@ function Editor({ draft, setDraft, choices, onSave, onCancel, busy, setNote }) {
       <div className="gfx-preset-head">
         <label className="gfx-icon-pick" title="Symbol wählen">
           <PresetImage src={draft.preview}><ImagePlus size={20} /></PresetImage>
-          <input type="file" accept="image/*" hidden onChange={(e) => {
+          <input type="file" accept="image/*" hidden onClick={(e) => pickImageOnClick(e, pickIcon, (text) => setNote({ text, error: true }))} onChange={(e) => {
             const file = e.target.files?.[0];
             e.target.value = '';
             if (file) pickIcon(file);

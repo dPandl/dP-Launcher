@@ -53,6 +53,8 @@ import {
   resolveLaunchOptions,
   maxAllocatableRamGb
 } from './instanceStore.js';
+import { buildCustomJvmArgs } from './jvmArgs.js';
+import { isGamingModeSession, shortcutList, createPickSession, writeToFreeName } from './filePicker.js';
 
 // Threadpool für asynchrone I/O-Tasks auf 16 erhöhen, um Freezes zu verhindern
 process.env.UV_THREADPOOL_SIZE = '16';
@@ -79,6 +81,20 @@ try {
 } catch (e) {
   console.warn('MCLC CheckSum Patch konnte nicht geladen werden:', e);
 }
+
+// Nach getNatives ist die Versionsdatei geladen (auch beim ersten Start), customArgs liest MCLC erst danach.
+// Genau dort kommen die Java-Vorgaben von Minecraft dazu.
+try {
+  const Handler = createRequire(import.meta.url)('minecraft-launcher-core/components/handler');
+  const origGetNatives = Handler.prototype.getNatives;
+  Handler.prototype.getNatives = async function () {
+    const nativePath = await origGetNatives.call(this);
+    if (this.options.resolveCustomArgs) this.options.customArgs = await this.options.resolveCustomArgs(this.version);
+    return nativePath;
+  };
+} catch (e) {
+  console.warn('MCLC Patch für Java-Vorgaben konnte nicht geladen werden:', e);
+}
 import {
   INITIAL_MODPACK_VERSION,
   bumpVersion,
@@ -94,6 +110,7 @@ import {
   planModFileState,
   planServerSync
 } from './modpackUtils.js';
+import { checkInstanceDependencies } from './instanceDeps.js';
 import { createModrinthIo, resolveModInstall, inspectJar, findInstalledConflicts, repairModConflicts } from './modResolver.js';
 import { applyClientDefaults } from './clientDefaults.js';
 import { Worker } from 'worker_threads';
@@ -277,6 +294,128 @@ function getActiveServer() {
 function handleAdmin(channel, handler) {
   ipcMain.handle(channel, (event, ...args) => adminContext.run({}, () => handler(event, ...args)));
 }
+
+// ─── Datei-Fenster ──────────────────────────────────────────────────────────
+// Im TV-Modus und in Steams Gaming Mode lässt sich das Systemfenster nicht bedienen: Dann wählt man Dateien im
+// Launcher selbst aus, und gespeichert wird ohne Nachfrage in den Downloads-Ordner.
+const usesOwnFilePicker = () => getSettings().tvMode === true || isGamingModeSession();
+
+let activePick = null; // { id, session, shortcuts, finish }
+let lastPickDir = null; // zuletzt benutzter Ordner, nur für diese Sitzung
+let pickCounter = 0;
+
+// Wie dialog.showOpenDialog, mit denselben Optionen und demselben Ergebnis
+async function openFileDialog(options) {
+  if (!usesOwnFilePicker()) return dialog.showOpenDialog(mainWindow, options);
+  const canceled = { canceled: true, filePaths: [] };
+  const win = mainWindow;
+  if (activePick || phoneContext.getStore() || !win || win.isDestroyed() || win.webContents.isLoading()) return canceled;
+
+  const id = ++pickCounter;
+  const pick = { id, session: null, shortcuts: [], finish: null, ready: null };
+  activePick = pick;
+  const contents = win.webContents;
+  return new Promise(resolve => {
+    const onNavigate = (details) => { if (details.isMainFrame && !details.isSameDocument) pick.finish(null); };
+    const onGone = () => pick.finish(null);
+    let timer = null;
+    pick.finish = (filePaths) => {
+      if (activePick !== pick) return;
+      activePick = null;
+      clearTimeout(timer);
+      if (!contents.isDestroyed()) {
+        contents.removeListener('did-start-navigation', onNavigate);
+        contents.removeListener('render-process-gone', onGone);
+        contents.removeListener('destroyed', onGone);
+      }
+      resolve(filePaths ? { canceled: false, filePaths } : canceled);
+    };
+    pick.ready = () => clearTimeout(timer);
+    contents.on('did-start-navigation', onNavigate);
+    contents.on('render-process-gone', onGone);
+    contents.on('destroyed', onGone);
+
+    (async () => {
+      const folders = { downloads: app.getPath('downloads'), documents: app.getPath('documents'), desktop: app.getPath('desktop') };
+      const shortcuts = await shortcutList(folders);
+      if (activePick !== pick) return;
+      const startDir = lastPickDir && fs.existsSync(lastPickDir) ? lastPickDir
+        : fs.existsSync(folders.downloads) ? folders.downloads : os.homedir();
+      pick.shortcuts = shortcuts;
+      pick.session = createPickSession({ options, startDir, shortcuts });
+      // Meldet sich die Oberfläche nicht, gilt die Auswahl als abgebrochen
+      timer = setTimeout(() => pick.finish(null), 8000);
+      contents.send('file-picker-open', { id, title: options.title || 'Datei auswählen', multi: pick.session.multi, extensions: pick.session.extensions });
+    })().catch(err => {
+      console.error('Dateiauswahl:', err.message);
+      pick.finish(null);
+    });
+  });
+}
+
+const currentPick = (event, id) => (activePick?.session && activePick.id === id && event.sender === mainWindow?.webContents ? activePick : null);
+
+ipcMain.handle('file-picker-list', async (event, { id, dir } = {}) => {
+  const pick = currentPick(event, id);
+  if (!pick) return null;
+  pick.ready();
+  const listing = await pick.session.list(typeof dir === 'string' ? dir : null);
+  if (activePick === pick && !listing.error) lastPickDir = listing.dir;
+  return { ...listing, shortcuts: pick.shortcuts };
+});
+
+ipcMain.handle('file-picker-finish', (event, { id, paths } = {}) => {
+  const pick = currentPick(event, id);
+  if (!pick) return { success: false };
+  if (!paths) {
+    pick.finish(null);
+    return { success: true };
+  }
+  const chosen = pick.session.choose(paths);
+  if (!chosen) return { success: false, error: 'Diese Datei lässt sich nicht auswählen. Sie wurde vielleicht verschoben.' };
+  pick.finish(chosen);
+  return { success: true };
+});
+
+ipcMain.on('file-picker-active', (event) => { event.returnValue = usesOwnFilePicker(); });
+
+// Für die Bild-Felder der Oberfläche (dort gäbe es sonst ebenfalls das Systemfenster)
+ipcMain.handle('pick-image-file', async () => {
+  const result = await openFileDialog({
+    title: 'Bild auswählen',
+    properties: ['openFile'],
+    filters: [{ name: 'Bilder', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'avif'] }]
+  });
+  if (result.canceled) return { canceled: true };
+  try {
+    const file = result.filePaths[0];
+    if (fs.statSync(file).size > 30 * 1024 * 1024) return { error: 'Das Bild ist zu groß (höchstens 30 MB).' };
+    const ext = path.extname(file).slice(1).toLowerCase();
+    return { name: path.basename(file), type: `image/${ext === 'jpg' ? 'jpeg' : ext}`, data: fs.readFileSync(file) };
+  } catch {
+    return { error: 'Das Bild konnte nicht gelesen werden.' };
+  }
+});
+
+// Wie dialog.showSaveDialog. Ohne Fenster steht "auto" im Ergebnis, das Ziel ist dann der Downloads-Ordner
+async function saveFileDialog(options) {
+  if (!usesOwnFilePicker()) return dialog.showSaveDialog(mainWindow, options);
+  return { canceled: false, auto: true, filePath: path.join(app.getPath('downloads'), path.basename(options.defaultPath)) };
+}
+
+// Schreibt das Ergebnis von saveFileDialog: write(ziel, flag) und gibt den benutzten Pfad zurück
+function writeSavedFile(target, write) {
+  if (!target.auto) {
+    write(target.filePath, 'w');
+    return target.filePath;
+  }
+  const saved = writeToFreeName(path.dirname(target.filePath), path.basename(target.filePath), file => write(file, 'wx'));
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('file-saved', { filePath: saved });
+  return saved;
+}
+
+// Den Dateimanager nur dort öffnen, wo man ihn auch wieder schließen kann
+const revealSavedFile = (target, filePath) => { if (!target.auto) shell.showItemInFolder(filePath); };
 
 // ─── Banner als Dateien ─────────────────────────────────────────────────────
 // Banner liegen als PNG im Ordner "banners". In den Einstellungen steht nur ein kurzer Hash.
@@ -505,7 +644,11 @@ let editTarget = null;
 const phoneContext = new AsyncLocalStorage();
 const phoneState = { editTarget: null };
 
+// Der Abgleich vor dem Start meint immer den aktiven Server, auch wenn die Mods-Seite gerade eine Instanz zeigt
+const serverScope = new AsyncLocalStorage();
+
 function currentEditTarget() {
+  if (serverScope.getStore()) return null;
   return phoneContext.getStore() ? phoneContext.getStore().editTarget : editTarget;
 }
 
@@ -1440,7 +1583,7 @@ ipcMain.handle('delete-skin-history-item', (event, id) => {
 });
 
 ipcMain.handle('select-skin-file', async () => {
-  const result = await dialog.showOpenDialog(mainWindow, {
+  const result = await openFileDialog({
     title: 'Minecraft Skin (.png) auswählen',
     filters: [{ name: 'Minecraft Skin (*.png)', extensions: ['png'] }],
     properties: ['openFile']
@@ -2215,14 +2358,15 @@ function getServerSnapshot({ serverId = getSettings().bisectConfig?.serverId, fr
 handleAdmin('server-config-export', async (event, { serverId } = {}) => {
   try {
     const day = new Date().toLocaleDateString('sv-SE') /* JJJJ-MM-TT in Ortszeit */;
-    const target = await dialog.showSaveDialog(mainWindow, { title: 'Server-Configs speichern', defaultPath: path.join(app.getPath('downloads'), `ServerConfig-${day}.zip`), filters: [{ name: 'ZIP-Datei', extensions: ['zip'] }] });
+    const target = await saveFileDialog({ title: 'Server-Configs speichern', defaultPath: path.join(app.getPath('downloads'), `ServerConfig-${day}.zip`), filters: [{ name: 'ZIP-Datei', extensions: ['zip'] }] });
     if (target.canceled || !target.filePath) return { success: false, canceled: true };
     const snapshot = await getServerSnapshot({ serverId, fresh: true, onProgress: (done, total) => { try { event.sender.send('server-export-progress', { done, total }); } catch (_e) { /* Fenster zu */ } } });
     const entries = {};
     for (const file of [...snapshot.files, 'mods.txt']) entries[file] = fs.readFileSync(path.join(snapshot.dir, ...file.split('/')));
-    fs.writeFileSync(target.filePath, zipSync(entries));
-    shell.showItemInFolder(target.filePath);
-    return { success: true, filePath: target.filePath, count: snapshot.files.length, failed: snapshot.failed };
+    const zip = zipSync(entries);
+    const filePath = writeSavedFile(target, (file, flag) => fs.writeFileSync(file, zip, { flag }));
+    revealSavedFile(target, filePath);
+    return { success: true, filePath, count: snapshot.files.length, failed: snapshot.failed };
   } catch (err) {
     console.error('Server-Export:', err.message);
     return { success: false, error: err.message };
@@ -2257,15 +2401,15 @@ serverAdminHandler('server-file-read', async ({ serverId, path: remote }) => {
 
 serverAdminHandler('server-file-download', async ({ serverId, path: remote }) => {
   const file = cleanServerPath(remote);
-  const target = await dialog.showSaveDialog(mainWindow, { title: 'Datei speichern', defaultPath: path.join(app.getPath('downloads'), path.posix.basename(file)) });
+  const target = await saveFileDialog({ title: 'Datei speichern', defaultPath: path.join(app.getPath('downloads'), path.posix.basename(file)) });
   if (target.canceled || !target.filePath) return { canceled: true };
-  fs.writeFileSync(target.filePath, await downloadServerFile(serverId, `/${file}`));
-  shell.showItemInFolder(target.filePath);
+  const data = await downloadServerFile(serverId, `/${file}`);
+  revealSavedFile(target, writeSavedFile(target, (to, flag) => fs.writeFileSync(to, data, { flag })));
   return {};
 });
 
 serverAdminHandler('server-file-pick', async () => {
-  const result = await dialog.showOpenDialog(mainWindow, { title: 'Dateien für den Server auswählen', properties: ['openFile', 'multiSelections'] });
+  const result = await openFileDialog({ title: 'Dateien für den Server auswählen', properties: ['openFile', 'multiSelections'] });
   pendingServerUpload = result.canceled ? [] : result.filePaths;
   return { names: pendingServerUpload.map(file => path.basename(file)) };
 });
@@ -2344,28 +2488,71 @@ let pendingLocalUpload = []; // nur selbst ausgewählte Dateien werden kopiert
 
 localFileHandler('local-files', (payload, base) => runFileOp(base, payload));
 
-localFileHandler('local-files-pick', async () => {
-  const result = await dialog.showOpenDialog(mainWindow, { title: 'Dateien auswählen', properties: ['openFile', 'multiSelections'] });
+// jarOnly (Mods-Seite): nur .jar wählbar, alles außer Fabric-Mods wird mit Grund aussortiert
+localFileHandler('local-files-pick', async ({ jarOnly }) => {
+  const result = await openFileDialog({
+    title: jarOnly ? 'Eigene Mods wählen' : 'Dateien auswählen',
+    properties: ['openFile', 'multiSelections'],
+    ...(jarOnly ? { filters: [{ name: 'Fabric-Mod (.jar)', extensions: ['jar'] }] } : {})
+  });
   pendingLocalUpload = result.canceled ? [] : result.filePaths;
-  return { names: pendingLocalUpload.map(file => path.basename(file)) };
+  if (!jarOnly) return { names: pendingLocalUpload.map(file => path.basename(file)) };
+  const { files, errors } = sortOutModJars(pendingLocalUpload);
+  pendingLocalUpload = files;
+  return { names: files.map(file => path.basename(file)), errors };
 });
 
-localFileHandler('local-files-upload', ({ dir }, base) => {
+function sortOutModJars(picked) {
+  const files = [];
+  const errors = [];
+  for (const file of picked) {
+    const filename = path.basename(file);
+    try {
+      if (!isSafeModFilename(filename)) throw new Error('Der Dateiname ist nicht erlaubt. Er muss auf .jar enden.');
+      readFabricModJson(fs.readFileSync(file));
+      files.push(file);
+    } catch (err) {
+      errors.push({ filename, error: err.message });
+    }
+  }
+  return { files, errors };
+}
+
+// Legt Mods aktiv ab; eine deaktivierte Fassung derselben Datei verschwindet, damit nichts doppelt liegt
+function copyModJars(picked, folder) {
+  const names = [];
+  const errors = [];
+  for (const file of picked) {
+    const filename = path.basename(file);
+    try {
+      const target = path.join(folder, filename);
+      fs.copyFileSync(file, target);
+      fs.rmSync(`${target}.disabled`, { force: true });
+      names.push(filename);
+    } catch (err) {
+      console.error(`Mod ${filename} nicht kopiert:`, err.message);
+      errors.push({ filename, error: 'Die Datei ließ sich nicht kopieren. Ist das Spiel noch offen?' });
+    }
+  }
+  return { count: names.length, names, errors };
+}
+
+localFileHandler('local-files-upload', ({ dir, replaceDisabled }, base) => {
   const picked = pendingLocalUpload;
   pendingLocalUpload = [];
   if (!picked.length) throw new Error('Es ist keine Datei ausgewählt.');
   const folder = path.join(base, cleanRel(dir));
   fs.mkdirSync(folder, { recursive: true });
+  if (replaceDisabled) return copyModJars(picked, folder);
   for (const file of picked) fs.copyFileSync(file, path.join(folder, path.basename(file)));
   return { count: picked.length };
 });
 
 localFileHandler('local-files-download', async ({ path: rel }, base) => {
   const file = path.join(base, cleanRel(rel));
-  const target = await dialog.showSaveDialog(mainWindow, { title: 'Datei speichern', defaultPath: path.join(app.getPath('downloads'), path.basename(file)) });
+  const target = await saveFileDialog({ title: 'Datei speichern', defaultPath: path.join(app.getPath('downloads'), path.basename(file)) });
   if (target.canceled || !target.filePath) return { canceled: true };
-  fs.copyFileSync(file, target.filePath);
-  shell.showItemInFolder(target.filePath);
+  revealSavedFile(target, writeSavedFile(target, (to, flag) => fs.copyFileSync(file, to, flag === 'wx' ? fs.constants.COPYFILE_EXCL : 0)));
   return {};
 });
 
@@ -3069,11 +3256,14 @@ ipcMain.handle('apply-item-update', async (event, { category, filename, versionI
     const backupName = `${Date.now()}-${record.entries.length}-${filename}`;
     fs.copyFileSync(oldPath, path.join(getUpdateBackupDir(), backupName));
 
+    // Den Eintrag merken, solange die alte Datei noch da ist, sonst fällt die Spieler-Mod aus der Liste
+    const baseName = filename.replace(/\.disabled$/, '');
+    const userState = category === 'mods' ? loadUserModsState() : null;
+    const userMod = userState?.mods.find(mod => mod.filename === baseName);
+
     await downloadVerified(file.url, newPath, file.hashes?.sha1);
     if (newPath !== oldPath) fs.rmSync(oldPath, { force: true });
 
-    const baseName = filename.replace(/\.disabled$/, '');
-    const userMod = category === 'mods' ? loadUserModsState().mods.find(mod => mod.filename === baseName) : null;
     saveUpdateRecord({
       at: record.at && batch !== 'new' ? record.at : Date.now(),
       entries: [...record.entries, {
@@ -3089,16 +3279,13 @@ ipcMain.handle('apply-item-update', async (event, { category, filename, versionI
     });
 
     // Mods, die der Spieler selbst installiert hat, bekommen auch ihren Eintrag aktualisiert
-    if (category === 'mods') {
-      const state = loadUserModsState();
-      if (state.mods.some(mod => mod.filename === baseName)) {
-        saveUserModsState({
-          ...state,
-          mods: state.mods.map(mod => (mod.filename === baseName
-            ? { ...mod, filename: file.filename, versionId: version.id, versionNumber: version.version_number, sha1: file.hashes?.sha1, downloadUrl: file.url, size: file.size }
-            : mod))
-        });
-      }
+    if (userMod) {
+      saveUserModsState({
+        ...userState,
+        mods: userState.mods.map(mod => (mod.filename === baseName
+          ? { ...mod, filename: file.filename, versionId: version.id, versionNumber: version.version_number, sha1: file.hashes?.sha1, downloadUrl: file.url, size: file.size }
+          : mod))
+      });
     }
     return { success: true, filename: path.basename(newPath) };
   } catch (err) {
@@ -4426,6 +4613,22 @@ handleAdmin('modpack-publish', async (event, { bumpType = 'patch', customVersion
 // ─── Eigene Mods (nicht von Modrinth) ─────────────────────────────────────
 const CUSTOM_MOD_MAX_BYTES = 90 * 1024 * 1024;
 
+// Liest die fabric.mod.json einer Mod-Datei; wirft mit einfachem Grund, wenn es keine Fabric-Mod ist
+function readFabricModJson(buffer) {
+  let unzipped;
+  try {
+    unzipped = unzipSync(buffer, { filter: f => f.name === 'fabric.mod.json' });
+  } catch {
+    throw new Error('Die Datei ist beschädigt oder keine echte .jar-Datei.');
+  }
+  if (!unzipped['fabric.mod.json']) throw new Error('Das ist keine Fabric-Mod (fabric.mod.json fehlt).');
+  try {
+    return JSON.parse(strFromU8(unzipped['fabric.mod.json']).replace(/^\uFEFF/, '').replace(/[\r\n\t]+/g, ' '));
+  } catch {
+    throw new Error('Die Angaben in der Mod (fabric.mod.json) sind nicht lesbar.');
+  }
+}
+
 // Prüft eine Mod-Datei, legt sie in den lokalen Ordner und liefert den Eintrag für den Entwurf
 function addCustomMod(filename, buffer) {
   const config = getGithubConfig();
@@ -4434,9 +4637,7 @@ function addCustomMod(filename, buffer) {
     if (!isSafeModFilename(filename)) throw new Error('Der Dateiname ist nicht erlaubt.');
     const size = buffer.length;
     if (size > CUSTOM_MOD_MAX_BYTES) throw new Error('Die Datei ist größer als 90 MB und passt nicht ins GitHub-Repository.');
-    const unzipped = unzipSync(buffer, { filter: f => f.name === 'fabric.mod.json' });
-    if (!unzipped['fabric.mod.json']) throw new Error('Das ist keine Fabric-Mod (fabric.mod.json fehlt).');
-    const data = JSON.parse(strFromU8(unzipped['fabric.mod.json']).replace(/^\uFEFF/, '').replace(/[\r\n\t]+/g, ' '));
+    const data = readFabricModJson(buffer);
     const modId = String(data.id || filename.replace(/\.jar$/, '')).toLowerCase().replace(/[^a-z0-9_-]/g, '-');
     const sha1 = crypto.createHash('sha1').update(buffer).digest('hex');
     const environment = data.environment === 'client' ? 'client' : data.environment === 'server' ? 'server' : 'both';
@@ -4481,7 +4682,7 @@ function collectCustomModResults(entries) {
 }
 
 handleAdmin('custom-mod-pick', async () => {
-  const result = await dialog.showOpenDialog(mainWindow, {
+  const result = await openFileDialog({
     title: 'Eigene Mods wählen',
     properties: ['openFile', 'multiSelections'],
     filters: [{ name: 'Fabric-Mod (.jar)', extensions: ['jar'] }]
@@ -4913,15 +5114,15 @@ ipcMain.handle('guides-export', async (event, ids) => {
     };
     const json = JSON.stringify(payload, null, 2) + '\n';
     if (phoneContext.getStore()) return { success: true, count: guides.length, fileName: `${baseName}.json`, data: json };
-    const result = await dialog.showSaveDialog(mainWindow, {
+    const result = await saveFileDialog({
       title: single ? 'Anleitung exportieren' : 'Alle Anleitungen exportieren',
       defaultPath: `${baseName}.json`,
       filters: [{ name: 'JSON (*.json)', extensions: ['json'] }]
     });
     if (result.canceled || !result.filePath) return { success: false, canceled: true };
 
-    fs.writeFileSync(result.filePath, json, 'utf8');
-    return { success: true, count: guides.length, filePath: result.filePath };
+    const filePath = writeSavedFile(result, (to, flag) => fs.writeFileSync(to, json, { encoding: 'utf8', flag }));
+    return { success: true, count: guides.length, filePath };
   } catch (err) {
     console.error('Fehler beim Export der Anleitungen:', err);
     return { success: false, error: err.message };
@@ -4934,7 +5135,7 @@ ipcMain.handle('guides-import', async (event, upload) => {
     let text;
     if (phoneContext.getStore()) text = String(upload?.text || '');
     else {
-      const result = await dialog.showOpenDialog(mainWindow, {
+      const result = await openFileDialog({
         title: 'Anleitungen importieren',
         properties: ['openFile'],
         filters: [{ name: 'JSON (*.json)', extensions: ['json'] }]
@@ -4967,7 +5168,7 @@ ipcMain.handle('guides-import', async (event, upload) => {
 
 ipcMain.handle('guides-upload-image', async () => {
   try {
-    const result = await dialog.showOpenDialog(mainWindow, {
+    const result = await openFileDialog({
       title: 'Bild für Anleitung auswählen',
       properties: ['openFile'],
       filters: [
@@ -5122,7 +5323,7 @@ async function bisectRequest({ method = 'GET', endpoint = '/api/client', body = 
 
 // ─── Direkter Mod-Upload auf den Server (Reine Server-Mods) ────────────────
 ipcMain.handle('select-mod-file', async () => {
-  const result = await dialog.showOpenDialog(mainWindow, {
+  const result = await openFileDialog({
     title: 'Mod-Datei (.jar) für den Server auswählen',
     filters: [{ name: 'Minecraft Mods (*.jar)', extensions: ['jar'] }],
     properties: ['openFile']
@@ -6162,15 +6363,16 @@ ipcMain.handle('servers-export', async (event, { id, name, description, banner }
   }
   const fileName = `${folderNameFor(name || server.name, [], [])}.${SERVER_FILE_EXTENSION}`;
   if (phoneContext.getStore()) return { success: true, fileName, data: buildServerFile(server, name, server.description, fileBanner) };
-  const result = await dialog.showSaveDialog(mainWindow, {
+  const result = await saveFileDialog({
     title: 'Server-Datei speichern',
     defaultPath: path.join(app.getPath('documents'), fileName),
     filters: [{ name: 'dP Launcher Server', extensions: [SERVER_FILE_EXTENSION] }]
   });
   if (result.canceled || !result.filePath) return { success: false, canceled: true };
   try {
-    fs.writeFileSync(result.filePath, buildServerFile(server, name, server.description, fileBanner), 'utf8');
-    return { success: true, filePath: result.filePath };
+    const content = buildServerFile(server, name, server.description, fileBanner);
+    const filePath = writeSavedFile(result, (to, flag) => fs.writeFileSync(to, content, { encoding: 'utf8', flag }));
+    return { success: true, filePath };
   } catch (err) {
     return { success: false, error: err.message };
   }
@@ -6220,7 +6422,7 @@ ipcMain.handle('server-banner-pick', async (event, upload) => {
       ? { success: true, dataUrl: prepared.dataUrl, width: prepared.width, height: prepared.height, bytes: prepared.bytes, originalWidth: prepared.originalWidth }
       : { success: false, error: prepared.error };
   }
-  const result = await dialog.showOpenDialog(mainWindow, {
+  const result = await openFileDialog({
     title: 'Server-Banner wählen (PNG, 30:10)',
     properties: ['openFile'],
     filters: [{ name: 'PNG-Bild', extensions: ['png'] }]
@@ -6259,7 +6461,7 @@ ipcMain.handle('servers-import-pick', async (event, upload) => {
       ? { success: true, server: parsed.server, fileName: String(upload?.fileName || '') }
       : { success: false, error: parsed.error };
   }
-  const result = await dialog.showOpenDialog(mainWindow, {
+  const result = await openFileDialog({
     title: 'Server-Datei öffnen',
     properties: ['openFile'],
     filters: [{ name: 'dP Launcher Server', extensions: [SERVER_FILE_EXTENSION] }]
@@ -6366,17 +6568,119 @@ ipcMain.handle('instances-open-folder', async (event, id) => {
   return { success: true };
 });
 
-ipcMain.handle('instances-launch', (event, id) => launchInstanceById(id));
+ipcMain.handle('instances-launch', (event, id, options) => launchInstanceById(id, options));
 
-function launchInstanceById(id) {
+// Abhängigkeits-Prüfungen je Mods-Ordner nacheinander, damit Hinzufügen und Start nichts doppelt laden
+const instanceDepRuns = new Map();
+
+function checkInstanceMods(instance, { signal, onProgress } = {}) {
+  const modsDir = path.join(instanceDirFor(instance), 'mods');
+  const run = (instanceDepRuns.get(modsDir) || Promise.resolve()).catch(() => {}).then(() => checkInstanceDependencies({
+    modsDir,
+    gameVersion: instance.gameVersion,
+    loader: instance.loader,
+    userAgent: 'dP-Launcher',
+    download: downloadVerified,
+    readMods: getJarModsCached,
+    signal,
+    onProgress
+  }));
+  instanceDepRuns.set(modsDir, run);
+  return run;
+}
+
+ipcMain.handle('instances-check-mods', async (event, id) => {
   const instance = getInstanceById(id);
   if (!instance) return { success: false, error: 'Instanz nicht gefunden.' };
+  try {
+    return { success: true, ...(await checkInstanceMods(instance)) };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
+// Läuft gerade die Prüfung vor dem Start, lässt sie sich hierüber abbrechen
+let instancePrep = null;
+// Am Handy gibt es keinen Knopf „Trotzdem starten“: Ein zweiter Start innerhalb von 5 Minuten zählt dafür
+const phoneBlockedLaunches = new Map();
+const PHONE_FORCE_MS = 5 * 60 * 1000;
+
+// Gibt null zurück, wenn gestartet werden kann, sonst die Antwort für die Oberfläche
+async function prepareInstanceLaunch(instance) {
+  const prep = new AbortController();
+  instancePrep = prep;
+  launchInFlight = true;
+  const status = (message) => {
+    if (!prep.signal.aborted) setGameStatus('preparing', message, 3, { cancellable: true });
+  };
+  let installed = [];
+  try {
+    status('Prüfe benötigte Mods...');
+    let onAbort;
+    const aborted = new Promise((_, reject) => {
+      onAbort = () => reject(prep.signal.reason);
+      prep.signal.addEventListener('abort', onAbort, { once: true });
+    });
+    const check = await Promise.race([
+      checkInstanceMods(instance, { signal: prep.signal, onProgress: name => status(`Lade benötigte Mod „${name}“...`) }),
+      aborted
+    ]);
+    prep.signal.throwIfAborted();
+    installed = check.installed;
+    if (installed.length) emitGameLog(`[Launcher] Mitinstalliert: ${installed.join(', ')}`);
+
+    const problems = [];
+    if (check.missing.length) {
+      problems.push(`Es fehlen Mods:\n- ${check.missing.map(item => `${item.name} (gebraucht von ${item.requiredBy.join(', ')}): ${item.reason}`).join('\n- ')}`);
+    }
+    if (check.conflicts.length) problems.push(`${modConflictText(check.conflicts)}\nBitte die Versionen in der Instanz anpassen.`);
+    return { installed, blocked: problems.length ? problems.join('\n\n') : null };
+  } catch (err) {
+    if (prep.signal.aborted) return { installed, cancelled: true };
+    console.warn('[PreLaunchCheck] Prüfung fehlgeschlagen:', err);
+    return { installed, blocked: `Die Mods ließen sich nicht prüfen: ${err.message}` };
+  } finally {
+    // Nach einem Abbruch gehört der Status schon wieder anderen
+    if (instancePrep === prep) {
+      instancePrep = null;
+      launchInFlight = false;
+      setGameStatus('idle', '', 0);
+    }
+  }
+}
+
+async function launchInstanceById(id, { force = false } = {}) {
+  const instance = getInstanceById(id);
+  if (!instance) return { success: false, error: 'Instanz nicht gefunden.' };
+  if (launchInFlight || activeMinecraftProcess) return { success: false, error: 'Minecraft wird bereits gestartet.' };
   const dir = instanceDirFor(instance);
   ensureInstanceFolders(dir);
+
+  const fromPhone = Boolean(phoneContext.getStore());
+  const forcedByPhone = fromPhone && Date.now() - (phoneBlockedLaunches.get(instance.id) || 0) < PHONE_FORCE_MS;
+  phoneBlockedLaunches.delete(instance.id);
+  let installed = [];
+  // Ohne Konto startet ohnehin nichts, das meldet launchMinecraft
+  if (!force && !forcedByPhone && instance.loader !== 'vanilla' && getSettings().account) {
+    const prepared = await prepareInstanceLaunch(instance);
+    if (prepared.cancelled) return { success: false, cancelled: true, error: 'Start abgebrochen.' };
+    installed = prepared.installed;
+    if (prepared.blocked) {
+      emitGameLog(`[Fehler] ${prepared.blocked}`);
+      if (fromPhone) phoneBlockedLaunches.set(instance.id, Date.now());
+      return {
+        success: false,
+        blocked: true,
+        installed,
+        error: fromPhone ? `${prepared.blocked}\n\nTippe noch einmal auf Start, um trotzdem zu starten.` : prepared.blocked
+      };
+    }
+  }
+
   markPlayed('instance', instance.id);
   notifyInstancesChanged();
   try { applyChosenPreset(dir, { start: true }); } catch (e) { console.warn('[Grafik] Preset fehlgeschlagen:', e.message); }
-  return launchMinecraft({
+  const result = await launchMinecraft({
     instanceDir: dir,
     noAutoJoin: true,
     gameVersion: instance.gameVersion,
@@ -6384,6 +6688,7 @@ function launchInstanceById(id) {
     loaderVersion: instance.loaderVersion,
     launchOverrides: instance
   });
+  return installed.length ? { ...result, installed } : result;
 }
 
 // Die Mods-Seite wählt, welche Instanz sie bearbeitet (null = der aktive Server)
@@ -6683,7 +6988,19 @@ ipcMain.handle('download-modrinth-file', async (event, { url, filename, category
 });
 
 // Server-Sync: Lädt die im Manifest angegebenen Modrinth-Dateien herunter
+let syncRunning = 0;
 ipcMain.handle('sync-server-mods', async (event, manifest) => {
+  syncRunning += 1;
+  try {
+    // Werden gerade eigene Mods hinzugefügt, erst danach abgleichen, sonst gelten sie als fremd
+    await localUserModsRun?.catch(() => {});
+    return await serverScope.run(true, () => syncServerMods(manifest));
+  } finally {
+    syncRunning -= 1;
+  }
+});
+
+async function syncServerMods(manifest) {
   let userModNotices = [];
   // Ohne vollständige Modliste lässt sich nicht beurteilen, was zu ihr passt
   if (manifest.packComplete) {
@@ -6702,7 +7019,7 @@ ipcMain.handle('sync-server-mods', async (event, manifest) => {
     try { writeInstalledModpackVersion(getInstanceDir(activeServer), manifest.modpackVersion); } catch (err) { console.warn('Modpack-Version:', err.message); }
   }
   return { ...result, userModNotices, installedModpacks: installedModpacks() };
-});
+}
 
 // ─── Spieler-Mods: eigene Mods passend zur festen Modliste des Servers ──────
 const modrinthIo = createModrinthIo({
@@ -6712,14 +7029,14 @@ const modrinthIo = createModrinthIo({
   findLocalFile: (mod) => {
     if (!isSafeModFilename(mod.filename)) return null;
     // Eigene Mods des Modpacks liegen im Ordner custom-mods, bis sie veröffentlicht sind
-    const candidates = [path.join(getEditInstanceDir(), 'mods', mod.filename), path.join(customModsDir(), mod.filename)];
+    const candidates = [...userModPaths(mod.filename), path.join(customModsDir(), mod.filename)];
     const localPath = candidates.find(candidate => fs.existsSync(candidate));
     return localPath ? fs.readFileSync(localPath) : null;
   }
 });
 
-function userModPaths(filename) {
-  const base = path.join(getEditInstanceDir(), 'mods', filename);
+function userModPaths(filename, modsDir = path.join(getEditInstanceDir(), 'mods')) {
+  const base = path.join(modsDir, filename);
   return [base, `${base}.disabled`];
 }
 
@@ -6736,14 +7053,14 @@ function pruneOrphanUserMods(mods) {
 }
 
 // Von Hand gelöschte Dateien zählen als entfernt
-function loadUserModsState() {
-  const state = readJsonFile(userModsPath(), {});
-  const present = (state.mods || []).filter(mod => userModPaths(mod.filename).some(p => fs.existsSync(p)));
+function loadUserModsState(file = userModsPath(), modsDir = path.join(getEditInstanceDir(), 'mods')) {
+  const state = readJsonFile(file, {});
+  const present = (state.mods || []).filter(mod => userModPaths(mod.filename, modsDir).some(p => fs.existsSync(p)));
   return { mods: pruneOrphanUserMods(present), packFingerprint: state.packFingerprint ?? null };
 }
 
-function saveUserModsState(state) {
-  writeJsonFile(userModsPath(), state);
+function saveUserModsState(state, file = userModsPath()) {
+  writeJsonFile(file, state);
 }
 
 function getClientPackMods(packMods) {
@@ -6751,7 +7068,7 @@ function getClientPackMods(packMods) {
 }
 
 function getPackFingerprint(packMods, gameVersion) {
-  const versions = getClientPackMods(packMods).map(mod => mod.versionId || mod.filename).sort();
+  const versions = getClientPackMods(packMods).map(mod => `${mod.disabled ? '-' : ''}${mod.versionId || mod.filename}`).sort();
   return `${gameVersion}|${versions.join(',')}`;
 }
 
@@ -6889,7 +7206,10 @@ async function reconcileUserMods(packMods, { gameVersion, loader }) {
   const accepted = [];
   const notices = [];
 
-  for (const mod of state.mods.filter(entry => !entry.autoDependency)) {
+  // Selbst hinzugefügte Dateien bleiben, wie sie sind: nie bei Modrinth nachfragen oder neu laden
+  if (state.mods.some(mod => mod.local)) await keepLocalUserMods({ state, clientPack, accepted, notices, gameVersion, loader });
+
+  for (const mod of state.mods.filter(entry => !entry.autoDependency && !entry.local)) {
     if (clientPack.some(packMod => packMod.projectId === mod.projectId)) {
       notices.push(`${mod.name} gehört jetzt zur Modliste des Servers.`);
       continue;
@@ -6924,6 +7244,334 @@ async function reconcileUserMods(packMods, { gameVersion, loader }) {
   saveUserModsState({ mods: accepted, packFingerprint });
   return notices;
 }
+
+// ─── Selbst hinzugefügte .jar-Dateien auf Servern ───────────────────────────
+// Sie stehen als Spieler-Mod mit `local: true` in user-mods.json und überleben so jeden Abgleich.
+
+// Die Mods der Serverliste, die beim Spieler landen, samt ihrem Inhalt
+async function inspectPackMods(packMods) {
+  const entries = packMods.filter(mod => mod.side !== 'server' && !mod.disabled)
+    .map(mod => ({ mod, file: mod.filename || `${mod.slug}.jar`, mods: [] }));
+  await runPool(entries, 6, async (entry) => { entry.mods = await modrinthIo.inspect(entry.mod); });
+  return entries;
+}
+
+// Kennungen, unter denen eine Datei selbst auftritt (ohne nur mitgebrachte Bibliotheken)
+const rootModIds = (mods) => (mods[0] ? [mods[0].id, ...mods[0].provides] : []);
+
+function packContains(pack, filename, mods) {
+  const ids = rootModIds(mods);
+  return pack.some(entry => entry.file.toLowerCase() === filename.toLowerCase()
+    || rootModIds(entry.mods).some(id => ids.includes(id)));
+}
+
+// Abgleich nach geänderter Serverliste: eigene Dateien und ihre Zusatz-Mods in `accepted` übernehmen
+async function keepLocalUserMods({ state, clientPack, accepted, notices, gameVersion, loader }) {
+  const pack = await inspectPackMods(clientPack);
+  const readState = (mod) => {
+    const file = userModPaths(mod.filename).find(p => fs.existsSync(p));
+    return file ? getJarModsCached(file) : [];
+  };
+  const queue = [];
+  const keep = (mod) => {
+    accepted.push(mod);
+    queue.push(...(mod.dependencies || []));
+  };
+
+  for (const mod of state.mods.filter(entry => entry.local && !entry.autoDependency)) {
+    if (packContains(pack, mod.filename, readState(mod))) {
+      notices.push(`${mod.name} gehört jetzt zur Modliste des Servers. Deine eigene Fassung wurde entfernt.`);
+    } else keep(mod);
+  }
+
+  const seen = new Set();
+  while (queue.length) {
+    const id = queue.shift();
+    const mod = state.mods.find(entry => entry.projectId === id && entry.autoDependency);
+    if (!mod || seen.has(id) || accepted.some(entry => entry.projectId === id)) continue;
+    seen.add(id);
+    if (mod.local) {
+      if (!packContains(pack, mod.filename, readState(mod))) keep(mod);
+      continue;
+    }
+    if (clientPack.some(packMod => packMod.projectId === id)) continue;
+    const options = { projectRef: id, existing: [...clientPack, ...accepted], gameVersion, loader };
+    let result = await resolveModInstall({ ...options, versionId: mod.versionId }, modrinthIo);
+    if (!result.ok && !result.alreadyPresent) result = await resolveModInstall(options, modrinthIo);
+    if (result.ok) {
+      result.selected.forEach(selected => keep({ ...selected, autoDependency: true }));
+    } else if (!result.alreadyPresent && !packContains(pack, mod.filename, readState(mod))) {
+      notices.push(`${mod.name} wurde entfernt, weil sie nicht mehr zur Modliste des Servers passt: ${result.reason} Eine deiner eigenen Mods braucht sie.`);
+    }
+  }
+
+  const active = accepted.filter(mod => mod.local && fs.existsSync(userModPaths(mod.filename)[0]))
+    .map(mod => ({ file: mod.filename, mods: readState(mod) }));
+  const before = new Set(findInstalledConflicts(pack));
+  for (const conflict of findInstalledConflicts([...pack, ...active])) {
+    if (!before.has(conflict)) notices.push(`Eine eigene Mod passt nicht mehr zum Server: ${conflict}. Entferne oder ersetze sie unter „Mods & Addons“.`);
+  }
+}
+
+// Die Modliste des Servers, gegen die eine eigene Datei geprüft wird; null, wenn es noch keine gibt
+async function serverModList(server) {
+  if (getActiveServer()?.id === server.id) {
+    const published = await fetchPublishedModpack();
+    if (published.source !== 'bundled' && getActiveServer()?.id === server.id) return published.manifest;
+  }
+  const cached = readJsonFile(path.join(serverDataDir(server), 'manifest-cache.json'));
+  return isValidManifest(cached) ? cached : null;
+}
+
+// Zu welchem Modrinth-Projekt eine nachgeladene Datei gehört
+async function modrinthVersionBySha1(sha1) {
+  try {
+    const res = await fetch(`https://api.modrinth.com/v2/version_file/${sha1}?algorithm=sha1`, {
+      headers: { 'User-Agent': 'dP-Launcher' },
+      signal: AbortSignal.timeout(15000)
+    });
+    return res.ok ? await res.json() : null;
+  } catch {
+    return null;
+  }
+}
+
+function localModEntry(filename, bytes, mods, extra = {}) {
+  const sha1 = crypto.createHash('sha1').update(bytes).digest('hex');
+  return {
+    local: true,
+    projectId: `local:${mods[0].id}`,
+    slug: mods[0].id,
+    name: mods[0].name,
+    versionId: `local:${sha1}`,
+    versionNumber: mods[0].version,
+    filename,
+    sha1,
+    size: bytes.length,
+    autoDependency: false,
+    dependencies: [],
+    addedAt: Date.now(),
+    ...extra
+  };
+}
+
+/**
+ * Fügt ausgewählte .jar-Dateien einem Server als eigene Mods des Spielers hinzu.
+ * Alle Pfade stehen am Anfang fest; ein Wechsel auf der Mods-Seite ändert mitten im Ablauf nichts.
+ * @returns {Promise<Object>} { needsConfirm } oder { added, installed, errors, missing, conflicts, serverMods }
+ */
+async function addLocalUserMods({ serverId, files, replace = false }) {
+  const busy = () => {
+    if (syncRunning > 0) return 'Die Mods werden gerade abgeglichen. Bitte warte, bis das fertig ist.';
+    if (launchInFlight) return 'Minecraft wird gerade gestartet. Bitte beende es zuerst.';
+    return serverBusyError();
+  };
+  if (busy()) throw new Error(busy());
+  if (!files.length) throw new Error('Es ist keine Datei ausgewählt.');
+  const server = [getActiveServer(), ...getServers()].find(item => item && item.id === serverId);
+  if (!server) throw new Error('Server nicht gefunden.');
+  const serverDir = getInstanceDir(server);
+  if (!fs.existsSync(serverDir)) throw new Error('Für diesen Server gibt es noch keinen Spielordner. Starte ihn einmal, danach kannst du eigene Mods hinzufügen.');
+  const modsDir = path.join(serverDir, 'mods');
+  const stateFile = path.join(serverDataDir(server), 'user-mods.json');
+
+  const manifest = await serverModList(server);
+  if (!manifest) throw new Error('Die Modliste des Servers ist noch nicht geladen. Bitte prüfe deine Internetverbindung und versuche es noch einmal.');
+  const gameVersion = manifest.gameVersion || '26.3';
+  const loader = String(manifest.loader || 'fabric').toLowerCase();
+  if (!['fabric', 'quilt'].includes(loader)) throw new Error('Eigene Mods gehen nur bei Fabric-Servern.');
+  const packMods = getManifestMods(manifest);
+  if (packMods.some(mod => mod.side !== 'server' && !mod.disabled && !getModSha1(mod))) {
+    throw new Error('Die Modliste des Servers ist unvollständig. Deine Mod ließe sich nicht prüfen.');
+  }
+  let pack;
+  try {
+    pack = await inspectPackMods(packMods);
+  } catch (err) {
+    throw new Error(`Die Modliste des Servers ließ sich nicht prüfen: ${err.message}`);
+  }
+
+  const state = loadUserModsState(stateFile, modsDir);
+  const folder = (fs.existsSync(modsDir) ? fs.readdirSync(modsDir) : [])
+    .filter(name => /\.jar(\.disabled)?$/i.test(name))
+    .map(name => ({ file: name.replace(/\.disabled$/i, ''), disabled: /\.disabled$/i.test(name), path: path.join(modsDir, name) }))
+    .map(item => ({ ...item, mods: getJarModsCached(item.path) }));
+  const packFiles = new Set(pack.map(entry => entry.file.toLowerCase()));
+  const sameFile = (a, b) => a.toLowerCase() === b.toLowerCase();
+
+  // 1. Was davon darf überhaupt dazu?
+  const errors = [];
+  const wanted = [];
+  const askFor = [];
+  for (const source of files) {
+    const filename = path.basename(source);
+    const reject = (error) => errors.push({ filename, error });
+    let bytes;
+    let mods = [];
+    try {
+      bytes = fs.readFileSync(source);
+      mods = inspectJar(bytes);
+    } catch { /* gemeldet über die leere Liste */ }
+    if (!mods.length) { reject('Die Angaben in der Mod sind nicht lesbar.'); continue; }
+    if (packContains(pack, filename, mods)) { reject(`${mods[0].name} gehört schon zum Modpack des Servers.`); continue; }
+    const ids = rootModIds(mods);
+    if (wanted.some(item => sameFile(item.filename, filename) || rootModIds(item.mods).some(id => ids.includes(id)))) {
+      reject('Dieselbe Mod ist zweimal ausgewählt.');
+      continue;
+    }
+    const old = folder.filter(item => !packFiles.has(item.file.toLowerCase())
+      && (sameFile(item.file, filename) || rootModIds(item.mods).some(id => ids.includes(id))));
+    const entry = localModEntry(filename, bytes, mods);
+    const identical = old.length === 1 && !old[0].disabled && old[0].file === filename
+      && state.mods.some(mod => mod.local && !mod.autoDependency && mod.filename === filename && mod.sha1 === entry.sha1);
+    if (identical) { reject('Ist schon hinzugefügt.'); continue; }
+    if (old.length) askFor.push(`${filename} (ersetzt ${old.map(item => item.file).join(', ')})`);
+    wanted.push({ source, filename, mods, entry, old });
+  }
+  if (askFor.length && !replace) return { needsConfirm: askFor };
+
+  // 2. Verträgt es sich mit den Mods des Servers und den eigenen?
+  const replacedFiles = new Set(wanted.flatMap(item => item.old.map(old => old.file)));
+  const userFiles = state.mods.filter(mod => !replacedFiles.has(mod.filename))
+    .map(mod => folder.find(item => item.file === mod.filename && !item.disabled) || folder.find(item => item.file === mod.filename))
+    .filter(Boolean);
+  const present = [...pack, ...userFiles.filter(item => !item.disabled)];
+  const accepted = [];
+  for (const item of wanted) {
+    const before = new Set(findInstalledConflicts(present));
+    const candidate = { file: item.filename, mods: item.mods };
+    const conflict = findInstalledConflicts([...present, candidate]).find(message => !before.has(message));
+    if (conflict) { errors.push({ filename: item.filename, error: conflict }); continue; }
+    present.push(candidate);
+    accepted.push(item);
+  }
+  const result = { added: [], installed: [], errors, missing: [], conflicts: [], serverMods: [] };
+  if (!accepted.length) return result;
+
+  // 3. Fehlende Pflicht-Mods in einem Zwischenordner nachladen
+  const staging = fs.mkdtempSync(path.join(os.tmpdir(), 'dp-local-mods-'));
+  try {
+    const stillReplaced = new Set(accepted.flatMap(item => item.old.map(old => old.file)));
+    for (const item of accepted) fs.copyFileSync(item.source, path.join(staging, item.filename));
+    for (const item of folder) {
+      if (stillReplaced.has(item.file)) continue;
+      const isUser = state.mods.some(mod => mod.filename === item.file);
+      // Abgeschaltete Mods (auch aus der Serverliste) zählen nicht als vorhanden, werden aber als Grund genannt
+      if (isUser || (item.disabled && packFiles.has(item.file.toLowerCase()))) {
+        fs.copyFileSync(item.path, path.join(staging, path.basename(item.path)));
+      }
+    }
+    const switchedOff = new Set(folder.filter(item => item.disabled && !folder.some(other => !other.disabled && other.file === item.file)).map(item => item.file.toLowerCase()));
+    const deps = await checkInstanceDependencies({
+      modsDir: staging,
+      gameVersion,
+      loader,
+      userAgent: 'dP-Launcher',
+      download: downloadVerified,
+      extraActive: pack.filter(entry => entry.mod.required || !switchedOff.has(entry.file.toLowerCase()))
+    });
+    result.missing = deps.missing;
+    result.conflicts = deps.conflicts;
+
+    const added = [];
+    for (const filename of deps.installed) {
+      const source = path.join(staging, filename);
+      const bytes = fs.readFileSync(source);
+      const mods = inspectJar(bytes);
+      const entry = localModEntry(filename, bytes, mods, { autoDependency: true });
+      const version = await modrinthVersionBySha1(entry.sha1);
+      const file = version?.files?.find(f => f.hashes?.sha1 === entry.sha1);
+      // Von Modrinth bekannt: als normale Zusatz-Mod führen, damit Store und Abgleich sie wiedererkennen
+      if (file && isAllowedModUrl(file.url)) {
+        Object.assign(entry, { local: false, projectId: version.project_id, versionId: version.id, versionNumber: version.version_number, downloadUrl: file.url });
+      }
+      added.push({ source, filename, mods, entry, old: [] });
+    }
+
+    // 4. Kopieren und eintragen
+    if (busy()) throw new Error(busy());
+    fs.mkdirSync(modsDir, { recursive: true });
+    const current = loadUserModsState(stateFile, modsDir);
+    let mods = current.mods;
+    const copied = [];
+    for (const item of [...accepted, ...added]) {
+      try {
+        const target = path.join(modsDir, item.filename);
+        fs.copyFileSync(item.source, target);
+        fs.rmSync(`${target}.disabled`, { force: true });
+        const ids = rootModIds(item.mods);
+        // Nachgeladene Mods verdrängen lose Reste derselben Mod, die keinem Eintrag gehören
+        const loose = item.entry.autoDependency ? folder.filter(old => !packFiles.has(old.file.toLowerCase())
+          && !mods.some(mod => mod.filename === old.file) && rootModIds(old.mods).some(id => ids.includes(id))) : [];
+        for (const old of [...item.old, ...loose]) {
+          if (!sameFile(old.file, item.filename)) fs.rmSync(old.path, { force: true });
+        }
+        const oldFiles = new Set([...item.old.map(old => old.file), item.filename]);
+        const gone = mods.filter(mod => oldFiles.has(mod.filename) || mod.projectId === item.entry.projectId);
+        const goneIds = new Set(gone.map(mod => mod.projectId));
+        mods = [...mods.filter(mod => !gone.includes(mod)), item.entry].map(mod => ({
+          ...mod,
+          dependencies: (mod.dependencies || []).map(id => (goneIds.has(id) ? item.entry.projectId : id))
+        }));
+        copied.push(item);
+      } catch (err) {
+        console.error(`Mod ${item.filename} nicht kopiert:`, err.message);
+        errors.push({ filename: item.filename, error: 'Die Datei ließ sich nicht kopieren. Ist das Spiel noch offen?' });
+      }
+    }
+
+    // Beziehungen: welche eigene oder nachgeladene Mod braucht welche andere
+    const bundles = new Map(mods.map((mod) => {
+      const file = userModPaths(mod.filename, modsDir).find(p => fs.existsSync(p));
+      return [mod.projectId, file ? getJarModsCached(file) : []];
+    }));
+    const fromPack = (id) => pack.some(entry => entry.mods.some(m => m.id === id || m.provides.includes(id)));
+    const linked = new Set([...copied.map(item => item.entry.projectId), ...mods.filter(mod => mod.local).map(mod => mod.projectId)]);
+    mods = mods.map((mod) => {
+      if (!linked.has(mod.projectId)) return mod;
+      const needed = bundles.get(mod.projectId).flatMap(m => Object.keys(m.depends)).filter(id => !fromPack(id));
+      const dependencies = mods.filter(other => other !== mod
+        && bundles.get(other.projectId).some(m => needed.includes(m.id) || m.provides.some(p => needed.includes(p))))
+        .map(other => other.projectId);
+      return { ...mod, dependencies };
+    });
+
+    const remaining = pruneOrphanUserMods(mods);
+    const keptFiles = new Set(remaining.map(mod => mod.filename));
+    for (const mod of mods.filter(entry => !keptFiles.has(entry.filename))) {
+      userModPaths(mod.filename, modsDir).forEach(file => fs.rmSync(file, { force: true }));
+    }
+    saveUserModsState({ ...current, mods: remaining }, stateFile);
+
+    result.added = copied.filter(item => !item.entry.autoDependency).map(item => item.filename);
+    result.installed = copied.filter(item => item.entry.autoDependency).map(item => item.filename);
+    result.serverMods = copied.filter(item => !item.entry.autoDependency && item.mods[0].environment !== 'client').map(item => item.mods[0].name);
+    return result;
+  } finally {
+    try { fs.rmSync(staging, { recursive: true, force: true }); } catch { /* Zwischenordner */ }
+  }
+}
+
+let localUserModsRun = null;
+
+// Die Dateien stammen aus der Auswahl von local-files-pick; probe fragt nur, ob dieser Weg schon da ist
+ipcMain.handle('user-mods-add-local', async (event, { serverId, replace = false, probe = false } = {}) => {
+  if (probe) return { success: true };
+  if (localUserModsRun) return { success: false, error: 'Es werden gerade schon Mods hinzugefügt.' };
+  const files = pendingLocalUpload;
+  try {
+    localUserModsRun = addLocalUserMods({ serverId, files, replace });
+    const result = await localUserModsRun;
+    // Für die Rückfrage bleibt die Auswahl liegen
+    if (!result.needsConfirm && pendingLocalUpload === files) pendingLocalUpload = [];
+    return { success: true, ...result };
+  } catch (err) {
+    console.error('Eigene Mods:', err.message);
+    return { success: false, error: err.message };
+  } finally {
+    localUserModsRun = null;
+  }
+});
 
 // Ersetzt die Zieldatei erst nach erfolgreicher Prüfung
 // Eigene Mods: Liegt die Datei schon im lokalen Ordner (vor dem Veröffentlichen), wird sie von dort kopiert
@@ -7239,6 +7887,10 @@ async function syncPacksToDir(packs, targetDir, packTypeName) {
   }
 }
 
+function modConflictText(conflicts) {
+  return `Die Mods passen nicht zusammen:\n- ${conflicts.join('\n- ')}`;
+}
+
 async function syncModsToDir(manifest, modsDir, keepFiles = new Set(), { ownerKey = '' } = {}) {
   try {
     if (!fs.existsSync(modsDir)) fs.mkdirSync(modsDir, { recursive: true });
@@ -7389,7 +8041,7 @@ async function syncModsToDir(manifest, modsDir, keepFiles = new Set(), { ownerKe
         .map(f => ({ file: f, mods: getJarModsCached(path.join(modsDir, f)) }))
     );
     if (conflicts.length > 0) {
-      throw new Error(`Die Mods passen nicht zusammen:\n- ${conflicts.join('\n- ')}\nBitte die Versionen im Modpack anpassen.`);
+      throw new Error(`${modConflictText(conflicts)}\nBitte die Versionen im Modpack anpassen.`);
     }
 
     // Pack-Sync: Ressourcenpakete & Shader abgleichen
@@ -7469,8 +8121,8 @@ let activeMinecraftProcess = null;
 let currentGameStatus = { status: 'idle', message: '', percent: 0 };
 let lastGameStatusTime = 0;
 
-function setGameStatus(status, message = '', percent = 0) {
-  currentGameStatus = { status, message, percent };
+function setGameStatus(status, message = '', percent = 0, extra = {}) {
+  currentGameStatus = { status, message, percent, ...extra };
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('game-status', currentGameStatus);
   }
@@ -8125,6 +8777,13 @@ ipcMain.handle('reset-game-status', () => {
 });
 
 ipcMain.handle('kill-game', async () => {
+  if (instancePrep) {
+    instancePrep.abort();
+    instancePrep = null;
+    launchInFlight = false;
+    setGameStatus('idle', '', 0);
+    return { success: true };
+  }
   return killMinecraftProcess();
 });
 
@@ -8388,7 +9047,7 @@ async function launchMinecraftNow(launchConfig = {}) {
       emitGameLog(`[Launcher] Bereite Minecraft ${gameVersion} (${loader}) vor...`);
       emitGameLog(`[Launcher] Spieler: ${account.name} (${account.type})`);
       emitGameLog(`[Launcher] Speicher: ${ramMin}G Min / ${ramMax}G Max`);
-      if (launchOptions.jvmArgs.length) emitGameLog(`[Launcher] Java-Argumente: ${launchOptions.jvmArgs.join(' ')}`);
+      if (launchOptions.jvmArgs.length) emitGameLog(`[Launcher] Eigene Java-Argumente: ${launchOptions.jvmArgs.join(' ')}`);
       emitGameLog(`[Launcher] Überprüfe Java-Laufzeitumgebung...`);
     }
 
@@ -8507,6 +9166,18 @@ async function launchMinecraftNow(launchConfig = {}) {
       },
       javaPath: finalJavaPath,
       ...(launchOptions.jvmArgs.length ? { customArgs: launchOptions.jvmArgs } : {}),
+      resolveCustomArgs: (versionJson) => buildCustomJvmArgs({
+        versionJson,
+        javaPath: finalJavaPath,
+        userArgs: launchOptions.jvmArgs,
+        values: {
+          // Eigener Ordner: Läge etwas in natives/<Version>, würde MCLC dort nichts mehr entpacken
+          natives_directory: path.join(gameDir, 'natives', `${gameVersion}-temp`),
+          launcher_name: 'dP-Launcher',
+          launcher_version: app.getVersion()
+        },
+        log: emitGameLog
+      }),
       quickPlay: quickPlayOpt,
       ...(launchOptions.windowMode === 'fullscreen' ? { window: { fullscreen: true } } : {}),
       ...(launchOptions.windowMode === 'custom' ? { window: { width: launchOptions.windowWidth, height: launchOptions.windowHeight } } : {}),
