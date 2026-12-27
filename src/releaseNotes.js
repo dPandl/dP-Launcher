@@ -1,5 +1,21 @@
 export const releaseNotes = [
   {
+    version: '1.0.7',
+    date: '27.12.2026',
+    title: 'Steuerung mit dPController',
+    whatsNew: [
+      'Steuerung: Der Launcher unterstützt jetzt die Mod dPController, mit den fertigen Belegungen „Legacy“ und „Modern“',
+      'Steuerung: Auswahlräder lassen sich je Situation einstellen, zum Beispiel ein eigenes Rad fürs Auto',
+      'Ressourcenpaket-Presets: Eigene Bilder aus dem Icon-Ordner werden an die Spieler mitgeschickt'
+    ],
+    bugFixes: [
+      'Server-Admin: „Einmal überschreiben“, „Bei allen aktivieren“ und Grafik-Vorgaben kommen jetzt bei den Spielern an'
+    ],
+    adjustments: [
+      'Steuerung: dPController ersetzt Controlify. Vorgaben für Controlify werden nicht übernommen'
+    ]
+  },
+  {
     version: '1.0.6',
     date: '25.12.2026',
     title: 'Neue Mod-Version ersetzt die alte',
