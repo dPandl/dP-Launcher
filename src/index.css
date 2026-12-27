@@ -5285,11 +5285,9 @@ html.tv-osk-open .tv-hints {
 .ctl-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 16px; height: 16px; padding: 0 5px; margin-left: 6px; border-radius: 8px; background: #ef4444; color: #fff; font-size: 10.5px; font-weight: 700; line-height: 1; }
 .ctl-chip.ok { color: #10b981 !important; border-color: #10b981 !important; }
 .ctl-glyph { width: 30px; height: 30px; object-fit: contain; flex-shrink: 0; }
-.ctl-pad { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 10px; flex-shrink: 0; }
-.ctl-pad-group h5 { margin: 0 0 5px; font-size: 11.5px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.4px; }
-.ctl-pad-group > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
 .ctl-pad-key { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 9px; border-radius: 12px; border: 1px solid var(--border-card); background: var(--bg-well); color: var(--text-muted); font-family: inherit; text-align: left; cursor: pointer; }
 .ctl-pad-key.used { background: var(--color-primary-soft); border-color: var(--color-primary-border, var(--color-primary)); color: var(--text-main); }
+.ctl-pad-key:disabled { opacity: 0.55; cursor: not-allowed; }
 .ctl-pad-key.selected { box-shadow: 0 0 0 2px var(--color-primary); }
 .ctl-pad-key > span { min-width: 0; display: flex; flex-direction: column; }
 .ctl-pad-key strong { font-size: 10.5px; opacity: 0.75; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -5513,6 +5511,38 @@ html.tv-osk-open .tv-hints {
 .pd-callout.hl .pd-label { filter: brightness(1.2); border-color: var(--color-primary); }
 .pd-callout.selected .pd-label { box-shadow: inset 0 0 0 2px var(--color-primary); }
 
+/* Controller (dPController): Karten für fertige Belegung und Räder, Tasten je Aktion, Auswahl einer Taste */
+.ctl-note { display: flex; gap: 6px; align-items: flex-start; padding: 8px 10px; border-radius: 12px; border: 1px solid var(--border-card); background: var(--bg-well); font-size: 12px; color: var(--text-muted); flex-shrink: 0; }
+.ctl-note svg { flex-shrink: 0; margin-top: 1px; }
+.ctl-cards { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; flex-shrink: 0; }
+.ctl-card { flex: 1 1 220px; max-width: 420px; display: flex; align-items: flex-start; gap: 9px; padding: 9px 13px; border-radius: 14px; border: 1px solid var(--border-card); background: var(--bg-well); color: var(--text-muted); font-family: inherit; text-align: left; cursor: pointer; }
+.ctl-card:hover { border-color: var(--color-primary-border, var(--color-primary)); }
+.ctl-card.on { border-color: var(--color-primary); background: var(--color-primary-soft); }
+.ctl-card strong { display: block; font-size: 13px; color: var(--text-main); }
+.ctl-card small { display: block; margin-top: 1px; font-size: 11.5px; line-height: 1.35; }
+.ctl-card-mark { width: 18px; height: 18px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; border: 1px solid var(--border-card); color: #fff; }
+.ctl-card.on .ctl-card-mark { background: var(--color-primary); border-color: var(--color-primary); }
+.ctl-extras { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px; flex-shrink: 0; }
+.ctl-pad-key .ctl-glyph { width: 24px; height: 24px; }
+.ctl-pad-key > svg { flex-shrink: 0; }
+.ctl-list h5 { margin: 8px 0 4px; font-size: 11.5px; color: var(--text-muted); }
+.ctl-hold svg { vertical-align: -2px; }
+.pad-chips { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; max-width: 52%; }
+.pad-chip { display: inline-flex; border-radius: 10px; border: 1px solid var(--border-card); background: var(--bg-card); overflow: hidden; }
+.pad-chip button { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 2px 10px 2px 6px; border: 0; background: transparent; color: var(--text-main); font-family: inherit; font-size: 12px; cursor: pointer; }
+.pad-chip button:hover:not(:disabled) { background: var(--color-primary-soft); }
+.pad-chip button:disabled { cursor: default; }
+.pad-chip .ctl-glyph { width: 22px; height: 22px; }
+.pad-chip .pad-chip-x { padding: 2px 8px; border-left: 1px solid var(--border-card); color: var(--text-muted); }
+.pad-chip .pad-chip-x:disabled { opacity: 0.35; }
+.pad-add { display: inline-flex; align-items: center; gap: 5px; min-height: 32px; padding: 4px 10px !important; font-size: 12px; }
+.pad-chooser .modal-content { width: 860px; max-width: 100%; max-height: min(720px, 90vh); display: flex; flex-direction: column; gap: 12px; padding: 18px; }
+.pad-chooser-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.pad-chooser-head small { display: block; margin-top: 2px; font-size: 12px; color: var(--text-muted); }
+.pad-chooser-keys { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px; overflow-y: auto; padding: 3px; }
+/* Paddles, Trackpads und Zusatztasten sind kleine Pixelbilder */
+.ctl-glyph[src*="png"], .guide-key img[src*="png"] { image-rendering: pixelated; }
+
 /* Tastatur mit Gehäuse und Tastenkappen */
 .ctl-board { flex-direction: row; align-items: flex-start; gap: 14px; }
 .ctl-keyboard { flex: 1; min-width: 720px; padding: 12px; border-radius: 16px; background: linear-gradient(180deg, rgba(255, 255, 255, 0.04), rgba(0, 0, 0, 0.18)); border: 1px solid var(--border-card); box-shadow: 0 10px 24px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.06); }
@@ -5552,6 +5582,8 @@ html.tv-osk-open .tv-hints {
 .rad-slot.off path { cursor: default; stroke-opacity: 0.2; }
 .rad-slot.selected path { fill: var(--color-primary); stroke: var(--text-main); stroke-width: 2; }
 .rad-text { height: 100%; display: flex; align-items: center; justify-content: center; text-align: center; font-size: 9px; hyphens: auto; font-weight: 700; line-height: 1.15; color: var(--text-main); overflow: hidden; }
+button.rad-text { width: 100%; padding: 0; border: 0; background: none; font-family: inherit; cursor: pointer; }
+button.rad-text:disabled { cursor: default; }
 .rad-slot.free .rad-text { color: var(--text-muted); }
 .rad-hub { fill: var(--bg-card); stroke: var(--border-card); }
 .rad-hub-text { fill: var(--text-muted); font-size: 18px; font-weight: 800; text-anchor: middle; dominant-baseline: central; }
@@ -5818,10 +5850,13 @@ html.tv-mode { --titlebar-height: 0px; }
 .tv-mode .ctl-focusinfo strong { color: var(--color-primary); white-space: nowrap; }
 .tv-mode .ctl-key[data-tv-focus],
 .tv-mode .ctl-pad-key[data-tv-focus],
+.tv-mode .pad-chooser button[data-tv-focus],
 .tv-mode .ctl button[data-tv-focus] { outline: 3px solid #fff; outline-offset: 0; background: var(--color-primary); color: #fff; box-shadow: 0 0 0 7px var(--color-primary), 0 0 28px 10px var(--color-glow); z-index: 20; }
 .tv-mode .ctl-key[data-tv-focus] { transform: scale(1.12); }
-.tv-mode .ctl button[data-tv-focus] :is(strong, small, span) { color: #fff; opacity: 1; }
+.tv-mode .ctl button[data-tv-focus] :is(strong, small, span),
+.tv-mode .pad-chooser button[data-tv-focus] :is(strong, small, span) { color: #fff; opacity: 1; }
 .tv-mode .ctl-action:has([data-tv-focus]) { content-visibility: visible; border-color: var(--color-primary); background: var(--color-primary-soft); box-shadow: 0 0 0 2px var(--color-primary); }
+.tv-mode .ctl-action:has([data-tv-focus]) .pad-chip { overflow: visible; }
 .tv-mode .ctl-keyboard, .tv-mode .ctl-board { overflow: visible; }
 .tv-mode .ctl { padding-left: 10px; padding-right: 10px; scroll-padding: 90px 0; }
 .tv-mode .ctl button { scroll-margin: 90px 0; }

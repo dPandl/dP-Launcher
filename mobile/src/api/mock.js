@@ -1,4 +1,5 @@
 import { demoConfigs } from './demoConfigs.js';
+import { withPresets } from '../../../src/utils/controlsPresets.js';
 // Beispieldaten für die Entwicklung ohne PC (npm run dev:mobile oder ?demo).
 // Gleiche Funktionen wie window.electronAPI (preload.js) und gleiche Antwort-Formen wie die ipcMain-Kanäle in main.js.
 // Wenn sich dort eine Antwort ändert, muss sie hier mitziehen.
@@ -82,6 +83,24 @@ async function iconsFor(slugs) {
       (res.ok ? await res.json() : []).forEach(p => iconCache.set(p.slug, p));
     } catch { /* ohne Netz ohne Icons */ }
   }
+}
+
+// Controller-Belegung wie von der Mod dPController
+function demoController() {
+  const action = (id, name, inputs, extra = {}) => ({ id, store: 'bindings', name, hint: '', mod: id.startsWith('key.') ? 'Minecraft' : 'dPController', section: '', layers: ['in_game'], group: 'Im Spiel', inputs, defaults: inputs, hold: null, changed: false, rebindable: true, allowStick: false, required: false, ...extra });
+  const names = { 'key.chat': { name: 'Chat öffnen', mod: 'Minecraft' }, 'key.screenshot': { name: 'Screenshot aufnehmen', mod: 'Minecraft' }, 'dpc:crafting': { name: 'Handwerk', mod: 'dPController' } };
+  return {
+    platform: 'steamdeck', source: 'file', newer: false, layout: 'LEGACY', layoutKnown: true, ownKeys: false, broken: false, controlify: false,
+    layouts: [{ id: 'LEGACY', name: 'Legacy', description: 'Die bisherige Belegung' }, { id: 'MODERN', name: 'Modern', description: 'Inventartaste halten öffnet das Handwerk' }],
+    actions: [
+      action('key.jump', 'Springen', ['SOUTH']), action('key.inventory', 'Inventar öffnen/schließen', ['NORTH'], { required: true }),
+      action('key.attack', 'Angreifen/Abbauen', ['RIGHT_TRIGGER', 'RIGHT_TOUCHPAD']), action('dpc:crafting', 'Handwerk', ['WEST']), action('dpc:radial', 'Aktionsrad', ['DPAD_LEFT']),
+      action('dpc:fly_up', 'Nach oben fliegen', ['DPAD_UP'], { store: 'flyBindings', group: 'Kreativ (nur im Flug)', layers: ['fly'] }),
+      action('mod:automobility:horn', 'Hupe', ['LEFT_STICK'], { store: 'modBindings', group: 'Fahren', mod: 'dPAutomobility', layers: ['automobility:driving'], allowStick: true })
+    ],
+    reserved: { bindings: { GUIDE: 'Diese Taste gehört dem Controller selbst.' }, flyBindings: {}, modBindings: {} },
+    wheels: [{ id: 'main', name: 'Normal', situation: 'Im Spiel', mod: 'dPController', pageSize: 8, maxEntries: null, entries: ['key.chat', 'key.screenshot'], hidden: 0, defaults: ['key.chat', 'key.screenshot'], changed: false, candidates: Object.keys(names), names }]
+  };
 }
 
 export function createMockApi() {
@@ -195,7 +214,7 @@ export function createMockApi() {
     exportServerConfigs: async () => { await wait(600); return { success: true, count: 182, failed: [] }; },
 
     // Steuerung, Skins, Server und Instanzen verwalten, Update und Steam
-    getKeybinds: async () => ({ success: true, controller: { hasProfile: true, platform: 'steamdeck', radial: { actions: ['controlify:jump', 'controlify:inventory'] }, actions: [{ id: 'controlify:jump', name: 'Springen', group: 'Im Spiel', mod: 'Controlify', input: 'controlify:button/south', hint: '' }, { id: 'controlify:inventory', name: 'Inventar öffnen', group: 'Im Inventar', mod: 'Controlify', input: 'controlify:button/north', hint: '' }] }, icons: {}, bindings: [
+    getKeybinds: async () => ({ success: true, controller: demoController(), icons: {}, bindings: [
       { id: 'key.jump', name: 'Springen', key: 'key.keyboard.space', group: 'Bewegung', context: 'game' },
       { id: 'key.inventory', name: 'Inventar öffnen', key: 'key.keyboard.e', group: 'Inventar', context: 'game' },
       { id: 'key.waystones.open', name: 'Wegsteine öffnen', key: 'key.keyboard.g', group: 'Waystones', context: 'game' }
@@ -288,7 +307,7 @@ export function createMockApi() {
         { id: 'key.jump', key: 'key.keyboard.space', name: 'Springen', group: 'Minecraft' },
         { id: 'key.inventory', key: 'key.keyboard.e', name: 'Inventar öffnen/schließen', group: 'Minecraft' }
       ],
-      controller: { platform: 'xbox', actions: [{ id: 'controlify:jump', name: 'Springen', mod: 'Controlify', input: 'controlify:button/south' }] }
+      controller: demoController()
     }),
 
     // Server-Admin
@@ -314,11 +333,13 @@ export function createMockApi() {
     getKeybinds: async () => ({ success: true, bindings: [
       { id: 'key.forward', key: 'key.keyboard.w', name: 'Vorwärts', group: 'Minecraft' }, { id: 'key.use', key: 'key.mouse.right', name: 'Benutzen', group: 'Minecraft' },
       { id: 'key.sneak', key: 'key.keyboard.left.shift', name: 'Schleichen', group: 'Minecraft' }, { id: 'key.create.toolmenu', key: 'key.keyboard.left.alt', name: 'Werkzeugmenü', group: 'Create' },
-      { id: 'key.create.toolbelt', key: 'key.keyboard.left.alt', name: 'Werkzeuggürtel', group: 'Create' }, { id: 'key.zoom', key: 'key.keyboard.c', name: 'Zoom', group: 'Zoomify' } ], controller: { platform: 'xbox', hasProfile: true, actions: [['controlify:jump', 'Springen', 'button/south'], ['controlify:inventory', 'Inventar', 'button/north'], ['controlify:drop', 'Fallen lassen', 'button/dpad_down'], ['controlify:attack', 'Angreifen', 'axis/right_trigger'], ['controlify:use', 'Benutzen', 'axis/left_trigger'], ['controlify:drop_inventory', 'Stapel fallen lassen', 'button/north']].map(([id, name, input]) => ({ id, name, mod: 'Controlify', group: id.includes('inventory') ? 'Im Inventar' : 'Im Spiel', hint: id === 'controlify:jump' ? '' : 'Beispiel-Erklärung für die Demo.', input: 'controlify:' + input, changed: false })) } }),
+      { id: 'key.create.toolbelt', key: 'key.keyboard.left.alt', name: 'Werkzeuggürtel', group: 'Create' }, { id: 'key.zoom', key: 'key.keyboard.c', name: 'Zoom', group: 'Zoomify' } ], controller: demoController(), icons: {} }),
     setKeybind: async () => ({ success: true }),
-    setControllerBind: async () => ({ success: true }),
+    setControllerBind: async () => ({ success: true, changed: [] }),
+    setControllerLayout: async () => ({ success: true }),
+    setControllerRadial: async () => ({ success: true }),
     getControlPresets: async () => ({ success: true, controls: {} }),
-    setControlPresets: async (area, changes) => ({ success: true, controls: { [area]: Object.fromEntries(Object.entries(changes).filter(([, v]) => v)) } }),
+    setControlPresets: async (area, changes) => ({ success: true, controls: withPresets({}, area, changes) }),
     uploadControlPresets: async () => ({ success: true, count: 0, controls: {} }),
     localFiles: async ({ op, dir }) => (op === 'list'
       ? { success: true, entries: dir ? [{ name: 'iris.properties', is_file: true, size: 900 }] : [{ name: 'config', is_file: false }, { name: 'mods', is_file: false }, { name: 'Papierkorb', is_file: false }, { name: 'options.txt', is_file: true, size: 4200, modified_at: new Date().toISOString() }] }

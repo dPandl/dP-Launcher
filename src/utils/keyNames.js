@@ -1,6 +1,6 @@
 // Lesbare Namen für Tasten und Controller-Knöpfe, gemeinsam für Steuerung und Anleitungen
 
-import { describeText } from './padInput.js';
+import { padInputsOf } from './padInput.js';
 
 export const UNBOUND = 'key.keyboard.unknown';
 export const k = (name) => `key.keyboard.${name}`;
@@ -25,32 +25,29 @@ MOUSE.forEach(([id, label]) => { LABELS[id] = `Maus ${label}`; });
 export const keyLabel = (id) => (id === UNBOUND ? 'Nicht belegt' : LABELS[id] || id.replace(/^key\.(keyboard|mouse)\./, '').replace(/\./g, ' ').toUpperCase());
 
 export const PAD_NAMES = {
-  'button/south': 'A / Kreuz (unten)', 'button/east': 'B / Kreis (rechts)', 'button/west': 'X / Quadrat (links)', 'button/north': 'Y / Dreieck (oben)',
-  'button/left_shoulder': 'LB / L1', 'button/right_shoulder': 'RB / R1', 'axis/left_trigger': 'LT / L2', 'axis/right_trigger': 'RT / R2',
-  'button/left_stick': 'Linken Stick drücken', 'button/right_stick': 'Rechten Stick drücken', 'button/start': 'Start / Menü', 'button/back': 'Select / Ansicht', 'button/guide': 'Guide',
-  'button/dpad_up': 'Steuerkreuz hoch', 'button/dpad_down': 'Steuerkreuz runter', 'button/dpad_left': 'Steuerkreuz links', 'button/dpad_right': 'Steuerkreuz rechts',
-  'axis/left_stick_up': 'Linker Stick hoch', 'axis/left_stick_down': 'Linker Stick runter', 'axis/left_stick_left': 'Linker Stick links', 'axis/left_stick_right': 'Linker Stick rechts',
-  'axis/right_stick_up': 'Rechter Stick hoch', 'axis/right_stick_down': 'Rechter Stick runter', 'axis/right_stick_left': 'Rechter Stick links', 'axis/right_stick_right': 'Rechter Stick rechts',
-  'button/misc_1': 'Zusatztaste', 'button/left_paddle_1': 'Paddle links 1', 'button/right_paddle_1': 'Paddle rechts 1', 'button/left_paddle_2': 'Paddle links 2', 'button/right_paddle_2': 'Paddle rechts 2', 'button/touchpad_1': 'Touchpad'
+  SOUTH: 'A / Kreuz (unten)', EAST: 'B / Kreis (rechts)', WEST: 'X / Quadrat (links)', NORTH: 'Y / Dreieck (oben)',
+  LEFT_SHOULDER: 'LB / L1', RIGHT_SHOULDER: 'RB / R1', LEFT_TRIGGER: 'LT / L2', RIGHT_TRIGGER: 'RT / R2',
+  LEFT_STICK: 'Linken Stick drücken', RIGHT_STICK: 'Rechten Stick drücken', START: 'Start / Menü', BACK: 'Select / Ansicht', GUIDE: 'Guide',
+  DPAD_UP: 'Steuerkreuz hoch', DPAD_DOWN: 'Steuerkreuz runter', DPAD_LEFT: 'Steuerkreuz links', DPAD_RIGHT: 'Steuerkreuz rechts',
+  'LEFT_Y-': 'Linker Stick hoch', 'LEFT_Y+': 'Linker Stick runter', 'LEFT_X-': 'Linker Stick links', 'LEFT_X+': 'Linker Stick rechts',
+  'RIGHT_Y-': 'Rechter Stick hoch', 'RIGHT_Y+': 'Rechter Stick runter', 'RIGHT_X-': 'Rechter Stick links', 'RIGHT_X+': 'Rechter Stick rechts',
+  MISC1: 'Zusatztaste', PADDLE_LEFT1: 'Paddle links 1', PADDLE_RIGHT1: 'Paddle rechts 1', PADDLE_LEFT2: 'Paddle links 2', PADDLE_RIGHT2: 'Paddle rechts 2', TOUCHPAD: 'Touchpad drücken', RIGHT_TOUCHPAD: 'Rechtes Trackpad drücken'
 };
 // Tasten mit dem Namen, der auf dem jeweiligen Controller steht (Sticks und Steuerkreuz sind überall gleich)
-const STEAM_NAMES = { 'button/south': 'A (unten)', 'button/east': 'B (rechts)', 'button/west': 'X (links)', 'button/north': 'Y (oben)', 'button/left_shoulder': 'L1', 'button/right_shoulder': 'R1', 'axis/left_trigger': 'L2', 'axis/right_trigger': 'R2', 'button/back': 'Ansicht', 'button/start': 'Menü' };
+const STEAM_NAMES = { SOUTH: 'A (unten)', EAST: 'B (rechts)', WEST: 'X (links)', NORTH: 'Y (oben)', LEFT_SHOULDER: 'L1', RIGHT_SHOULDER: 'R1', LEFT_TRIGGER: 'L2', RIGHT_TRIGGER: 'R2', BACK: 'Ansicht', START: 'Menü', PADDLE_LEFT1: 'L4', PADDLE_LEFT2: 'L5', PADDLE_RIGHT1: 'R4', PADDLE_RIGHT2: 'R5', MISC1: 'Schnellzugriff', GUIDE: 'Steam-Taste', TOUCHPAD: 'Linkes Trackpad drücken' };
 const PLATFORM_NAMES = {
-  xbox: { 'button/south': 'A (unten)', 'button/east': 'B (rechts)', 'button/west': 'X (links)', 'button/north': 'Y (oben)', 'button/left_shoulder': 'LB', 'button/right_shoulder': 'RB', 'axis/left_trigger': 'LT', 'axis/right_trigger': 'RT', 'button/back': 'Ansicht', 'button/start': 'Menü' },
-  ps: { 'button/south': 'Kreuz (unten)', 'button/east': 'Kreis (rechts)', 'button/west': 'Quadrat (links)', 'button/north': 'Dreieck (oben)', 'button/left_shoulder': 'L1', 'button/right_shoulder': 'R1', 'axis/left_trigger': 'L2', 'axis/right_trigger': 'R2', 'button/back': 'Create / Share', 'button/start': 'Options', 'button/left_stick': 'L3 (linken Stick drücken)', 'button/right_stick': 'R3 (rechten Stick drücken)' },
-  switch: { 'button/south': 'B (unten)', 'button/east': 'A (rechts)', 'button/west': 'Y (links)', 'button/north': 'X (oben)', 'button/left_shoulder': 'L', 'button/right_shoulder': 'R', 'axis/left_trigger': 'ZL', 'axis/right_trigger': 'ZR', 'button/back': 'Minus', 'button/start': 'Plus' },
+  xbox: { SOUTH: 'A (unten)', EAST: 'B (rechts)', WEST: 'X (links)', NORTH: 'Y (oben)', LEFT_SHOULDER: 'LB', RIGHT_SHOULDER: 'RB', LEFT_TRIGGER: 'LT', RIGHT_TRIGGER: 'RT', BACK: 'Ansicht', START: 'Menü', GUIDE: 'Xbox-Taste' },
+  ps: { SOUTH: 'Kreuz (unten)', EAST: 'Kreis (rechts)', WEST: 'Quadrat (links)', NORTH: 'Dreieck (oben)', LEFT_SHOULDER: 'L1', RIGHT_SHOULDER: 'R1', LEFT_TRIGGER: 'L2', RIGHT_TRIGGER: 'R2', BACK: 'Create / Share', START: 'Options', LEFT_STICK: 'L3 (linken Stick drücken)', RIGHT_STICK: 'R3 (rechten Stick drücken)', GUIDE: 'PS-Taste' },
+  switch: { SOUTH: 'B (unten)', EAST: 'A (rechts)', WEST: 'Y (links)', NORTH: 'X (oben)', LEFT_SHOULDER: 'L', RIGHT_SHOULDER: 'R', LEFT_TRIGGER: 'ZL', RIGHT_TRIGGER: 'ZR', BACK: 'Minus', START: 'Plus', GUIDE: 'Home', MISC1: 'Aufnahme' },
   steamdeck: STEAM_NAMES,
   steamcontroller: STEAM_NAMES
 };
-const buttonLabel = (input, platform) => {
-  const key = String(input).replace('controlify:', '');
-  return PLATFORM_NAMES[platform]?.[key] || PAD_NAMES[key] || String(input).split('/').pop().replace(/_/g, ' ');
-};
-// input: Text der Belegung (siehe padInput.js): einfache Taste oder Liste mit Gesten, z. B. "Steuerkreuz runter (lang drücken)"
-export const padLabel = (input, platform) => {
-  if (input === null) return 'Standard der Mod';
-  if (input === 'empty') return 'Nicht belegt';
-  if (String(input).startsWith('[')) return describeText(input, (i) => buttonLabel(i, platform)) || 'Nicht belegt';
-  return buttonLabel(input, platform);
-};
+const buttonLabel = (input, platform) => PLATFORM_NAMES[platform]?.[input] || PAD_NAMES[input] || input;
+// input: Text der Belegung (siehe padInput.js), "" = nicht belegt, mehrere Tasten mit Komma
+export const padLabel = (input, platform) => padInputsOf(input).map(i => buttonLabel(i, platform)).join(' oder ') || 'Nicht belegt';
 
+// Nur die Tasten, die es an diesem Controller gibt (zwei Trackpads haben nur Steam Deck und Steam Controller)
+export function inputsOnPad(input, platform) {
+  const steam = /^steam/.test(platform || '');
+  return padInputsOf(input).filter(i => (i === 'RIGHT_TOUCHPAD' ? steam : i === 'TOUCHPAD' ? steam || platform === 'ps' : true));
+}

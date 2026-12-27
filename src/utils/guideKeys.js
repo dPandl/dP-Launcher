@@ -1,39 +1,60 @@
 // Tasten in Anleitungen: gespeichert wird nur die Aktion, angezeigt die Taste, die beim Leser wirklich belegt ist.
 //   {{taste:key.jump}}                        Taste der Aktion, Controller-Knopf automatisch dazu
-//   {{taste:key.jump|controlify:jump}}        Controller-Aktion selbst gewählt
+//   {{taste:key.jump|dpc:crafting}}           Controller-Aktion (Mod dPController) selbst gewählt
 //   {{taste:key.jump|-}}                      ohne Controller
-//   {{taste:|automobility:horn_automobile}}   nur Controller
+//   {{taste:|mod:automobility:horn}}          nur Controller
+// Ältere Anleitungen nennen noch Aktionen der Mod Controlify ("controlify:jump"), siehe padIds.
 import { useEffect, useSyncExternalStore } from 'react';
+import { inputsOnPad } from './keyNames.js';
 
-export const KEY_TOKEN_SOURCE = '\\{\\{taste:([a-zA-Z0-9_.\\-]*)(?:\\|([a-z0-9_.:/\\-]*))?\\}\\}';
+export const KEY_TOKEN_SOURCE = '\\{\\{taste:([a-zA-Z0-9_.\\-]*)(?:\\|([a-zA-Z0-9_.:/\\-]*))?\\}\\}';
 export const keyToken = (key, pad) => `{{taste:${key || ''}${pad ? `|${pad}` : ''}}}`;
 
-// Controlify benennt viele Aktionen anders als Minecraft und die Mods
+// Aktionen von Controlify -> dieselbe Aktion bei dPController. Meist ist das einfach die Minecraft-Taste.
+const CONTROLIFY = {
+  walk_forward: 'key.forward', walk_backward: 'key.back', strafe_left: 'key.left', strafe_right: 'key.right',
+  jump: 'key.jump', sneak: 'key.sneak', toggle_sneak: 'key.sneak', sprint: 'key.sprint', toggle_sprint: 'key.sprint', attack: 'key.attack', use: 'key.use',
+  drop: 'key.drop', drop_ingame: 'key.drop', drop_stack: 'key.drop', inventory: 'key.inventory', open_chat: 'key.chat', swap_hands: 'key.swapOffhand', pick_block: 'key.pickItem', pick_block_nbt: 'key.pickItem',
+  change_perspective: 'key.togglePerspective', show_player_list: 'key.playerlist', take_screenshot: 'key.screenshot', toggle_hud_visibility: 'key.toggleGui',
+  pause: 'dpc:pause', next_slot: 'dpc:hotbar_next', prev_slot: 'dpc:hotbar_prev', radial_menu: 'dpc:radial'
+};
+const VOICECHAT = { mute_microphone: 'key.mute_microphone', ptt_hold: 'key.push_to_talk', ptt_toggle: 'key.push_to_talk', whisper_hold: 'key.whisper', whisper_toggle: 'key.whisper' };
+// Tasten der Tastatur, deren Gegenstück am Controller anders heißt
 const PAD_ACTIONS = {
-  'key.forward': 'controlify:walk_forward', 'key.back': 'controlify:walk_backward', 'key.left': 'controlify:strafe_left', 'key.right': 'controlify:strafe_right',
-  'key.jump': 'controlify:jump', 'key.sneak': 'controlify:sneak', 'key.sprint': 'controlify:sprint', 'key.attack': 'controlify:attack', 'key.use': 'controlify:use',
-  'key.drop': 'controlify:drop', 'key.inventory': 'controlify:inventory', 'key.chat': 'controlify:open_chat', 'key.swapOffhand': 'controlify:swap_hands',
-  'key.pickItem': 'controlify:pick_block', 'key.togglePerspective': 'controlify:change_perspective', 'key.playerlist': 'controlify:show_player_list',
-  'key.screenshot': 'controlify:take_screenshot', 'key.toggleGui': 'controlify:toggle_hud_visibility',
-  'key.automobility.toggle_vehicle_high_beams': 'automobility:cycle_lights_automobile',
-  'key.automobility.toggle_vehicle_left_signal': 'automobility:signal_left_automobile',
-  'key.automobility.toggle_vehicle_right_signal': 'automobility:signal_right_automobile',
-  'key.automobility.toggle_vehicle_hazards': 'automobility:hazards_automobile',
-  'key.mute_microphone': 'voicechat:mute_microphone'
+  'key.automobility.toggle_vehicle_high_beams': 'mod:automobility:cycle_lights',
+  'key.automobility.toggle_vehicle_left_signal': 'mod:automobility:signal_left',
+  'key.automobility.toggle_vehicle_right_signal': 'mod:automobility:signal_right',
+  'key.automobility.toggle_vehicle_hazards': 'mod:automobility:hazards'
 };
-export const autoPadAction = (key) => PAD_ACTIONS[key] || '';
+export const autoPadAction = (key) => PAD_ACTIONS[key] || key || '';
 
-// dPAutomobility legt seine Controller-Standards erst im Spiel fest (ModernControlifyAdapter.java), in den Dateien steht nichts
-const CODE_DEFAULTS = Object.fromEntries(Object.entries({
-  accelerate: 'axis/right_trigger', brake: 'axis/left_trigger', drift: 'button/south', steer_left: 'axis/left_stick_left', steer_right: 'axis/left_stick_right',
-  horn: 'button/left_stick', cycle_lights: 'button/dpad_up', signal_left: 'button/west', signal_right: 'button/east', hazards: 'button/dpad_down', change_camera: 'button/right_shoulder'
-}).map(([name, input]) => [`automobility:${name}_automobile`, `controlify:${input}`]));
+// Mögliche heutige Namen zu einer Controller-Aktion aus einer Anleitung, der beste zuerst
+export function padIds(id) {
+  const [, ns, name] = String(id || '').match(/^([^:]+):(.+)$/) || [];
+  if (!ns || ns === 'dpc' || ns === 'mod') return id ? [id] : [];
+  if (ns === 'controlify') return CONTROLIFY[name] ? [CONTROLIFY[name]] : [];
+  if (ns === 'controlify_modded') return [name, `key.${name}`];
+  if (ns === 'voicechat' && VOICECHAT[name]) return [VOICECHAT[name]];
+  return [`mod:${ns}:${name}`, `mod:${ns}:${name.replace(/_automobile$/, '')}`];
+}
 
-// Belegung einer Controller-Aktion: die eigene, sonst der bekannte Standard der Mod
-export const padInputOf = (action) => {
-  const input = action ? action.input ?? CODE_DEFAULTS[action.id] : null;
-  return input && input !== 'empty' ? input : null;
-};
+// Welche Aktionen und Tasten ein Tastenzeichen in der Anleitung meint
+export function resolveKeyRef(data, keyId, padId) {
+  const actions = data?.controller?.actions || [];
+  const find = (ids) => ids.map(id => actions.find(a => a.id === id)).find(Boolean) || null;
+  const action = padId === '-' ? null : (padId && find(padIds(padId))) || (keyId ? find([autoPadAction(keyId)]) : null);
+  // Nur für den Controller geschrieben, aber die Aktion gibt es dort nicht: dann wenigstens die Taste der Tastatur
+  const key = keyId || (!action && padId && padId !== '-' ? padIds(padId).find(id => data?.bindings?.some(b => b.id === id)) || '' : '');
+  return { key, binding: key ? data?.bindings?.find(b => b.id === key) || null : null, action, ...padInputOf(action, data?.controller?.platform) };
+}
+
+// Tasten einer Controller-Aktion am Controller des Lesers. hold: Die Taste wird gehalten (z. B. Inventartaste = Handwerk)
+export function padInputOf(action, platform) {
+  const input = inputsOnPad(action?.inputs, platform).join(',');
+  if (input) return { input, hold: false };
+  const held = inputsOnPad(action?.hold?.inputs, platform).join(',');
+  return { input: held || null, hold: Boolean(held) };
+}
 
 let state = { data: null, loadedAt: 0 };
 let loading = false;

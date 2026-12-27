@@ -1,29 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Ban, Box, Check, Circle, CircleDot, Gamepad2, Keyboard, RefreshCw, Repeat, RotateCcw, Search, Share2, UploadCloud, X } from 'lucide-react';
-import Dropdown from './common/Dropdown';
-import { detectPlatform, getInputGlyph } from '../utils/controllerPrompts';
+import { AlertTriangle, Ban, Check, Circle, Gamepad2, Keyboard, RefreshCw, Repeat, RotateCcw, Search, Share2, UploadCloud, X } from 'lucide-react';
+import { detectPlatform } from '../utils/controllerPrompts';
 import { appAlert, appConfirm } from '../utils/appDialog';
-import { countPresets, diffPresets, findStale, isStale, staleSummary } from '../utils/controlsPresets.js';
+import { BIND_AREAS, countPresets, diffPresets, findStale, isStale, presetsIn, staleSummary } from '../utils/controlsPresets.js';
 import { createPortal } from 'react-dom';
 import BackButton from './common/BackButton';
 import { registerBackHandler } from '../utils/navigation';
-import SvgPadDiagram from './controls/SvgPadDiagram';
-import steamdeckSvg from '../assets/controller/steamdeck.svg?raw';
-import steamControllerSvg from '../assets/controller/steamcontroller.svg?raw';
-import xboxSvg from '../assets/controller/xbox.svg?raw';
-import playstationSvg from '../assets/controller/playstation.svg?raw';
-import switchSvg from '../assets/controller/switch.svg?raw';
-
-// Selbst gezeichnete Controller je Familie
-const PAD_ART = { xbox: xboxSvg, ps: playstationSvg, switch: switchSvg, steamdeck: steamdeckSvg, steamcontroller: steamControllerSvg };
 import MouseDiagram from './controls/MouseDiagram';
-import RadialEditor from './controls/RadialEditor';
+import ControllerControls, { ModTag, padValues } from './controls/ControllerControls';
 
 // Steuerung: zeigt, was auf Tastatur und Maus liegt, und ändert die Belegung in options.txt.
 // ownerKey "server:<id>" / "instance:<id>"; ohne Angabe das Ziel der Mods-Seite.
 
-import { BLOCKS, MOUSE, PAD_NAMES, ROWS, UNBOUND, k, keyLabel, padLabel } from '../utils/keyNames.js';
-import { padInputsOf } from '../utils/padInput.js';
+import { BLOCKS, MOUSE, ROWS, UNBOUND, k, keyLabel, padLabel } from '../utils/keyNames.js';
 export { keyLabel };
 
 // Browser-Taste (Position) -> Minecraft-Name
@@ -64,28 +53,10 @@ function useConnectedPad() {
   return model;
 }
 
-// Von welcher Mod eine Aktion kommt, mit deren Icon
-function ModTag({ name, icons }) {
-  return (
-    <span className="ctl-mod">
-      {icons[name] ? <img src={icons[name]} alt="" draggable={false} /> : <Box size={12} />}
-      <span>{name}</span>
-    </span>
-  );
-}
-
-const SECTION_ORDER = ['Im Spiel', 'In Menüs', 'Im Inventar', 'Virtuelle Maus (Zeiger in Menüs)', 'Radialmenü (Auswahlrad)', 'Fehlersuche (F3)', 'Sonstiges'];
-const sectionRank = (name) => { const i = SECTION_ORDER.indexOf(name); return i < 0 ? SECTION_ORDER.length : i; };
-
-function PadGlyph({ platform, input }) {
-  const src = input && input !== 'empty' ? getInputGlyph(platform, input) : null;
-  return src ? <img src={src} alt="" className="ctl-glyph" draggable={false} /> : null;
-}
-
 // Vorgabe fürs Modpack: aus -> beim ersten Start -> immer überschreiben
 // current: die jetzt eingestellte Taste; staleLabel: Name der abweichenden Vorgabe
-function PresetButton({ preset, current, area, staleLabel, disabled, onChange }) {
-  const stale = isStale(area, preset, current);
+function PresetButton({ preset, current, area, layout, staleLabel, disabled, onChange }) {
+  const stale = isStale(area, preset, current, layout);
   const [Icon, label, cls, title] = stale
     ? [AlertTriangle, staleLabel, 'stale', 'Die Vorgabe passt nicht mehr zur eingestellten Taste. Klicken: die jetzt eingestellte Taste vorgeben (Immer/Beim ersten Start bleibt).']
     : !preset
@@ -125,11 +96,9 @@ export default function ControlsView({ ownerKey, presets = false }) {
   const [controller, setController] = useState(null);
   const [icons, setIcons] = useState({});
   const [device, setDevice] = useState('keys');
-  const [selectedInput, setSelectedInput] = useState(null);
   const [focusKey, setFocusKey] = useState(null);
   const opened = useRef(false);
   const [padView, setPadView] = useState('binds'); // 'binds' oder 'radial'
-  const [platform, setPlatform] = useState(null); // null = automatisch
   const connectedPad = useConnectedPad();
   const [controls, setControls] = useState({});
   const [published, setPublished] = useState(null); // zuletzt bekannter hochgeladener Stand, null = unbekannt
@@ -138,6 +107,7 @@ export default function ControlsView({ ownerKey, presets = false }) {
   const queue = useRef(Promise.resolve());
   const flashTimer = useRef(null);
   const [uploading, setUploading] = useState(false);
+  const [keysError, setKeysError] = useState(null); // Tastatur noch nicht lesbar (nie gespielt), Controller aber schon
   const [bindings, setBindings] = useState(null);
   const [error, setError] = useState(null);
   const [notice, setNotice] = useState(null);
@@ -154,9 +124,10 @@ export default function ControlsView({ ownerKey, presets = false }) {
       const res = await window.electronAPI.getKeybinds(ownerKey);
       if (!res?.success) throw new Error(res?.error || 'Die Steuerung konnte nicht gelesen werden.');
       setBindings(res.bindings);
+      setKeysError(res.keysError || null);
       setController(res.controller || null);
       // Im TV-Modus sitzt man mit dem Controller davor: beim Öffnen gleich dessen Belegung zeigen
-      if (!opened.current && res.controller && document.documentElement.classList.contains('tv-mode')) setDevice('controller');
+      if (!opened.current && res.controller && !res.controller.missing && document.documentElement.classList.contains('tv-mode')) setDevice('controller');
       opened.current = true;
       setIcons(res.icons || {});
       if (presets) {
@@ -186,7 +157,7 @@ export default function ControlsView({ ownerKey, presets = false }) {
       if (!res?.success) throw new Error(res?.error || 'Speichern fehlgeschlagen.');
       setBindings(list => list.map(b => (b.id === id ? { ...b, key: next } : b)));
       // Im Modpack wird eine geänderte Taste zur Vorgabe (beim ersten Start), eine bestehende folgt ihr
-      if (presets) savePresets('keys', (c) => ({ [id]: { value: next, force: Boolean(c.keys?.[id]?.force) } }));
+      if (presets) savePresets('keys', (c) => ({ [id]: { value: next, force: Boolean(presetsIn(c, 'keys')[id]?.force) } }));
     } catch (err) {
       setNotice(err.message);
     }
@@ -217,23 +188,16 @@ export default function ControlsView({ ownerKey, presets = false }) {
   };
   useEffect(() => () => clearTimeout(flashTimer.current), []);
 
-  const assignPad = async (id, input) => {
-    setNotice(null);
-    const res = await window.electronAPI.setControllerBind(ownerKey, id, input);
-    if (!res?.success) { setNotice(res?.error || 'Speichern fehlgeschlagen.'); return; }
-    setController(c => ({ ...c, actions: c.actions.map(a => (a.id === id ? { ...a, input, changed: true } : a)) }));
-    if (presets) savePresets('controller', (c) => ({ [id]: { value: input, force: Boolean(c.controller?.[id]?.force) } }));
+  // Mehrere Vorgaben setzen, "Immer/Beim ersten Start" bleibt wie es ist. list: [[bereich, aktion, wert], ...]
+  const adopt = async (list, layout = controller?.layout) => {
+    let ok = true;
+    for (const area of [...new Set(list.map(e => e[0]))]) {
+      ok = (await savePresets(area, (c) => Object.fromEntries(list.filter(e => e[0] === area).map(([, id, value]) => [id, presetOf(area, value, presetsIn(c, area)[id]?.force, layout)])))) && ok;
+    }
+    return ok;
   };
-
-  const saveRadial = async (actions) => {
-    setNotice(null);
-    const res = await window.electronAPI.setControllerRadial(ownerKey, actions);
-    if (!res?.success) { setNotice(res?.error || 'Speichern fehlgeschlagen.'); return false; }
-    setController(c => ({ ...c, radial: { ...c.radial, actions } }));
-    // Eine bestehende Vorgabe folgt dem geänderten Rad
-    if (presets && controlsRef.current.radial?.menu) savePresets('radial', (c) => (c.radial?.menu ? { menu: { value: JSON.stringify(actions), force: Boolean(c.radial.menu.force) } } : {}));
-    return true;
-  };
+  // Tasten im Spiel und im Flug gelten nur zusammen mit der gewählten fertigen Belegung
+  const presetOf = (area, value, force, layout = controller?.layout) => ({ value, force: Boolean(force), ...(['bindings', 'flyBindings'].includes(area) && layout ? { layout } : {}) });
 
   const upload = async () => {
     await queue.current; // erst fertig speichern, dann hochladen
@@ -289,16 +253,16 @@ export default function ControlsView({ ownerKey, presets = false }) {
   // Was gerade eingestellt ist (null = unbekannt), zum Abgleich mit den Vorgaben
   const currentValues = {
     keys: Object.fromEntries(bindings.map(b => [b.id, b.key])),
-    controller: Object.fromEntries((controller?.actions || []).filter(a => a.input !== null).map(a => [a.id, a.input])),
-    radial: { menu: controller?.radial?.actions ? JSON.stringify(controller.radial.actions) : null }
+    ...padValues(controller)
   };
   const staleList = presets ? findStale(controls, currentValues) : [];
   // Abweichungen zählen nur für den Bereich, der gerade offen ist
-  const openArea = device === 'keys' ? 'keys' : padView === 'radial' ? 'radial' : 'controller';
-  const staleOpen = staleList.filter(s => s.area === openArea);
-  const staleIds = new Set(staleOpen.map(s => s.id));
+  const inBinds = (a) => a === 'layout' || BIND_AREAS.includes(a);
+  const isOpen = (a) => (device === 'keys' ? a === 'keys' : padView === 'radial' ? a === 'wheels' : inBinds(a));
+  const staleOpen = staleList.filter(s => isOpen(s.area));
+  const staleIds = new Set(staleOpen.map(s => (s.area === 'keys' ? s.id : `${s.area} ${s.id}`)));
   const staleKeysN = staleList.filter(s => s.area === 'keys').length;
-  const staleRadialN = staleList.filter(s => s.area === 'radial').length;
+  const staleRadialN = staleList.filter(s => s.area === 'wheels').length;
   const staleBindsN = staleList.length - staleKeysN - staleRadialN;
   if (onlyStale && !staleOpen.length) setOnlyStale(false);
   const staleFilter = onlyStale && staleOpen.length > 0;
@@ -312,70 +276,70 @@ export default function ControlsView({ ownerKey, presets = false }) {
   const resetFilters = () => { setQuery(''); setOnlyConflicts(false); setOnlyStale(false); };
   // Neue Auswahl zeigt alles auf der Taste; Abwählen (null) lässt die Filter in Ruhe
   const pickKey = (id) => { if (id) resetFilters(); setSelectedKey(id); };
-  const pickInput = (id) => { if (id) { setQuery(''); setOnlyStale(false); } setSelectedInput(id); };
   const hiddenOnKey = selectedKey && shown.length === 0 ? (byKey[selectedKey] || []) : [];
 
-  const area = device === 'controller' ? 'controller' : 'keys';
-  const presetCount = ['keys', 'controller', 'radial'].reduce((n, a) => n + Object.keys(controls[a] || {}).length, 0);
-  // Selbst gewählt, sonst der angeschlossene Controller, sonst der zuletzt im Spiel benutzte
-  const padPlatform = platform || connectedPad || controller?.platform || 'xbox';
-  const label = (input) => padLabel(input, padPlatform);
-  const byInput = {};
-  // Aktionen im Spiel zuerst, damit auf der Übersicht das Wichtigste steht
-  [...(controller?.actions || [])].sort((a, b) => sectionRank(a.group) - sectionRank(b.group)).forEach(a => { padInputsOf(a.input).forEach(i => (byInput[i] ||= []).push(a)); });
-  const padActions = (controller?.actions || []).filter(a => (!selectedInput || padInputsOf(a.input).includes(selectedInput)) && (!staleFilter || openArea !== 'controller' || staleIds.has(a.id)) && (!needle || `${a.name} ${a.group} ${a.mod} ${a.hint} ${label(a.input)}`.toLowerCase().includes(needle)));
-  const padGroups = [...new Set(padActions.map(a => a.group))].sort((a, b) => sectionRank(a) - sectionRank(b) || a.localeCompare(b, 'de'));
-  const padInputs = Object.keys(PAD_NAMES).map(n => `controlify:${n}`);
-  const radialName = (id) => controller?.radial?.names?.[id] || controller?.actions?.find(a => a.id === id)?.name || id.split(/[:/]/).pop().replace(/_/g, ' ');
-  const visibleForPreset = device === 'controller' ? padActions.filter(a => a.input !== null).map(a => [a.id, a.input]) : shown.map(b => [b.id, b.key]);
+  const presetCount = countPresets(controls);
+  const label = (input) => padLabel(input, connectedPad || controller?.platform || 'xbox');
   const diff = presets ? diffPresets(controls, published) : null;
-  const staleName = (item) => (item.area === 'keys' ? `Tastatur: ${bindings.find(b => b.id === item.id)?.name || item.id}` : item.area === 'controller' ? `Controller: ${controller?.actions?.find(a => a.id === item.id)?.name || item.id}` : 'Auswahlrad');
-  const staleLabel = (item, value) => (item.area === 'keys' ? keyLabel(value) : item.area === 'controller' ? label(value) : 'anderes Rad');
+  const padAction = (item) => controller?.actions?.find(a => a.store === item.area && a.id === item.id)?.name || item.id;
+  const layoutName = (id) => controller?.layouts?.find(l => l.id === id)?.name || id;
+  const staleName = (item) => (item.area === 'keys' ? `Tastatur: ${bindings.find(b => b.id === item.id)?.name || item.id}`
+    : item.area === 'layout' ? 'Fertige Belegung'
+    : item.area === 'wheels' ? `Auswahlrad „${controller?.wheels?.find(w => w.id === item.id)?.name || item.id}“`
+    : `Controller: ${padAction(item)}`);
+  const staleLabel = (item, value) => (item.area === 'keys' ? keyLabel(value) : item.area === 'layout' ? layoutName(value) : item.area === 'wheels' ? 'anderes Rad' : label(value));
   const adoptStale = async () => {
-    let ok = true;
-    for (const a of ['keys', 'controller', 'radial']) {
-      const items = staleOpen.filter(s => s.area === a);
-      if (items.length) ok = (await savePresets(a, (c) => Object.fromEntries(items.map(s => [s.id, { value: s.current, force: Boolean(c[a]?.[s.id]?.force) }])))) && ok;
-    }
-    if (ok) showFlash(`${staleOpen.length} übernommen`);
+    const n = staleOpen.length;
+    if (await adopt(staleOpen.map(s => [s.area, s.id, s.current]))) showFlash(`${n} übernommen`);
   };
   // Kein grünes „Alles hochgeladen“, solange Vorgaben von den eingestellten Tasten abweichen
   const presetStatus = presets && diff && (diff.total > 0 || !staleList.length) && (diff.total === 0
     ? <span className="ctl-chip ok"><Check size={13} /><span>Alles hochgeladen</span></span>
     : <span className="ctl-chip warn"><AlertTriangle size={13} /><span>{diff.total === 1 ? '1 Änderung' : `${diff.total} Änderungen`} noch nicht hochgeladen</span></span>);
-  const areaText = { keys: 'Tastatur & Maus', controller: 'Controller-Tasten', radial: 'Auswahlrad' }[openArea];
+  const areaText = device === 'keys' ? 'Tastatur & Maus' : padView === 'radial' ? 'Auswahlräder' : 'Controller-Tasten';
   const staleButton = presets && staleOpen.length > 0 && (
     <button type="button" className="btn-secondary ctl-chip warn" onClick={adoptStale} title={`Setzt bei den abweichenden Vorgaben im Bereich ${areaText} die jetzt eingestellte Taste. Andere Bereiche bleiben unberührt. Immer/Beim ersten Start bleibt.`}>
       <AlertTriangle size={13} /><span>{staleOpen.length} abweichende übernehmen</span>
     </button>
   );
-  const staleToggle = presets && openArea !== 'radial' && staleOpen.length > 0 && (
+  const staleToggle = presets && !(device === 'controller' && padView === 'radial') && staleOpen.length > 0 && (
     <button type="button" className={`btn-secondary ctl-chip ${staleFilter ? 'on' : ''}`} aria-pressed={staleFilter} onClick={() => setOnlyStale(v => !v)}>
       <AlertTriangle size={13} /><span>Nur abweichende zeigen ({staleOpen.length})</span>
     </button>
   );
   const badge = (n, text) => presets && n > 0 && <b className="ctl-badge" title={text} aria-label={text}>{n}</b>;
   const abw = (n) => `${n} ${n === 1 ? 'abweichende Vorgabe' : 'abweichende Vorgaben'}`;
-  const presetBar = presets && (
+  const uploadButton = (
+    <button type="button" className="btn-secondary ctl-chip" onClick={upload} disabled={uploading}>
+      {uploading ? <RefreshCw size={13} className="spin" /> : <UploadCloud size={13} />}<span>Jetzt hochladen</span>
+    </button>
+  );
+  // visible: [[bereich, aktion, wert], ...], was gerade in der Liste steht
+  const presetBar = (visible) => (
     <div className="ctl-presetbar">
       <span>{presetCount === 1 ? '1 Vorgabe' : `${presetCount} Vorgaben`} fürs Modpack</span>
       {presetStatus}
       {staleButton}
       {staleToggle}
-      <button type="button" className={`btn-secondary ctl-chip ${flash ? 'ok' : ''}`} disabled={!visibleForPreset.length} onClick={async () => { const n = visibleForPreset.length; if (await savePresets(area, (c) => Object.fromEntries(visibleForPreset.map(([id, value]) => [id, { value, force: Boolean(c[area]?.[id]?.force) }])))) showFlash(`${n} vorgegeben`); }}>
-        {flash ? <Check size={13} /> : <Share2 size={13} />}<span>{flash || `Alle ${visibleForPreset.length} angezeigten vorgeben`}</span>
+      <button type="button" className={`btn-secondary ctl-chip ${flash ? 'ok' : ''}`} disabled={!visible.length} onClick={async () => { if (await adopt(visible)) showFlash(`${visible.length} vorgegeben`); }}>
+        {flash ? <Check size={13} /> : <Share2 size={13} />}<span>{flash || `Alle ${visible.length} angezeigten vorgeben`}</span>
       </button>
-      <button type="button" className="btn-secondary ctl-chip" disabled={!visibleForPreset.length} onClick={() => savePresets(area, Object.fromEntries(visibleForPreset.map(([id]) => [id, null])))}>
+      <button type="button" className="btn-secondary ctl-chip" disabled={!visible.length} onClick={() => [...new Set(visible.map(e => e[0]))].forEach(area => savePresets(area, Object.fromEntries(visible.filter(e => e[0] === area).map(([, id]) => [id, null]))))}>
         <RotateCcw size={13} /><span>Angezeigte nicht vorgeben</span>
       </button>
-      <button type="button" className="btn-secondary ctl-chip" onClick={upload} disabled={uploading}>
-        {uploading ? <RefreshCw size={13} className="spin" /> : <UploadCloud size={13} />}<span>Jetzt hochladen</span>
-      </button>
+      {uploadButton}
     </div>
   );
-  const presetFor = (kind, id, value) => presets && (
-    <PresetButton preset={controls[kind]?.[id]} current={value} area={kind} staleLabel={kind === 'radial' ? 'Vorgabe veraltet' : (controls[kind]?.[id] ? `Vorgabe: ${staleLabel({ area: kind }, controls[kind][id].value)}` : '')} disabled={value === null} onChange={(force) => savePresets(kind, { [id]: force === null ? null : { value, force } })} />
-  );
+  const presetFor = (area, id, value) => {
+    if (!presets) return null;
+    const preset = presetsIn(controls, area)[id];
+    const other = preset?.layout && preset.layout !== controller?.layout;
+    return (
+      <PresetButton preset={preset} current={value} area={area} layout={controller?.layout} disabled={value === null}
+        staleLabel={!preset ? '' : other ? `Vorgabe für ${layoutName(preset.layout)}` : area === 'wheels' ? 'Vorgabe veraltet' : `Vorgabe: ${staleLabel({ area }, preset.value)}`}
+        onChange={(force) => savePresets(area, { [id]: force === null ? null : presetOf(area, value, force) })} />
+    );
+  };
   const tabs = (
     <div className="segmented-control ctl-tabs">
       {[['keys', 'Tastatur & Maus', Keyboard], ['controller', 'Controller', Gamepad2]].map(([id, label, Icon]) => (
@@ -386,107 +350,42 @@ export default function ControlsView({ ownerKey, presets = false }) {
     </div>
   );
 
-  if (device === 'controller' && !controller) {
-    return (
-      <div className="ctl">
-        {tabs}
-        <div className="ctl-state"><Gamepad2 size={28} /><span>Hier ist die Mod Controlify nicht installiert. Mit ihr siehst und änderst du an dieser Stelle die Controller-Belegung.</span></div>
-      </div>
-    );
-  }
-
   if (device === 'controller') {
     return (
-      <div className="ctl">
-        <div className="ctl-tabrow">
-        {tabs}
-        <div className="segmented-control ctl-tabs ctl-subtabs">
-          {[['binds', 'Tasten', Gamepad2], ['radial', 'Auswahlrad', CircleDot]].map(([id, label, Icon]) => (
-            <button key={id} type="button" className={`segmented-control-btn ${padView === id ? 'active' : ''}`} onClick={() => { setPadView(id); setOnlyStale(false); }}>
-              <Icon size={13} /><span>{label}</span>{id === 'binds' ? badge(staleBindsN, abw(staleBindsN)) : badge(staleRadialN, abw(staleRadialN))}
-            </button>
-          ))}
-        </div>
-        </div>
-        {padView === 'radial' ? (
-          <RadialEditor
-            radial={controller.radial}
-            nameOf={radialName}
-            opener={controller.actions.find(a => a.id === 'controlify:radial_menu')}
-            platform={padPlatform}
-            padLabel={label}
-            disabled={!controller.hasProfile || !controller.radial?.actions}
-            onSave={saveRadial}
-          />
-        ) : (
-          <div className="ctl-pad-board">
-            <SvgPadDiagram source={PAD_ART[padPlatform] || PAD_ART.xbox} platform={PAD_ART[padPlatform] ? padPlatform : 'xbox'} byInput={byInput} selected={selectedInput} onSelect={pickInput} labelFor={label} />
-          </div>
-        )}
-        <div className="ctl-toolbar">
-          <Dropdown value={padPlatform} onChange={(e) => setPlatform(e.target.value)} aria-label="Symbole für Controller" style={{ width: '150px', height: '36px', fontSize: '12.5px' }}>
-            <option value="xbox">Xbox</option>
-            <option value="ps">PlayStation</option>
-            <option value="switch">Switch</option>
-            <option value="steamdeck">Steam Deck</option>
-            <option value="steamcontroller">Steam Controller</option>
-          </Dropdown>
-          {padView === 'binds' && selectedInput && (
-            <button type="button" className="btn-secondary ctl-chip on" onClick={() => setSelectedInput(null)}>
-              <Gamepad2 size={13} /><span>{label(selectedInput)}</span><X size={13} />
-            </button>
-          )}
-          {padView === 'binds' && (
-            <label className="shots-search">
-              <Search size={15} />
-              <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Aktion, Mod oder Taste suchen" aria-label="Controller-Belegung suchen" />
-            </label>
-          )}
-          <button type="button" className="btn-secondary shots-icon-btn" onClick={load} title="Neu laden" aria-label="Neu laden"><RefreshCw size={15} /></button>
-        </div>
-        {padView === 'binds' && presetBar}
-        {presets && padView === 'radial' && (
-          <div className="ctl-presetbar">
-            <span>Auswahlrad fürs Modpack</span>
-            {presetStatus}
-            {staleButton}
-            {presetFor('radial', 'menu', controller.radial?.actions ? JSON.stringify(controller.radial.actions) : null)}
-            <button type="button" className="btn-secondary ctl-chip" onClick={upload} disabled={uploading}>
-              {uploading ? <RefreshCw size={13} className="spin" /> : <UploadCloud size={13} />}<span>Jetzt hochladen</span>
-            </button>
-          </div>
-        )}
-        {!controller.hasProfile && <div className="ai-error"><AlertTriangle size={14} /><span>Controlify hat hier noch kein Profil. Zum Ändern starte das Spiel einmal mit angeschlossenem Controller.</span></div>}
-        {notice && <div className="ai-error"><AlertTriangle size={14} /><span>{notice}</span></div>}
-        {padView === 'binds' && <div className="ctl-list">
-          {padGroups.map(group => (
-            <div key={group}>
-              <h4>{group}</h4>
-              {padActions.filter(a => a.group === group).map(a => (
-                <div key={a.id} className="ctl-action">
-                  <div className="ctl-name">
-                    <span>{a.name}</span>
-                    <ModTag name={a.mod} icons={icons} />
-                    {selectedInput && <em className="ctl-context">{a.group}</em>}
-                    {a.changed && <em className="ctl-context">geändert</em>}
-                    {a.hint && <small className="calm" title={a.hint}>{a.hint}</small>}
-                  </div>
-                  {presetFor('controller', a.id, a.input)}
-                  <PadGlyph platform={padPlatform} input={a.input} />
-                  <Dropdown value={a.input || ''} onChange={(e) => e.target.value && assignPad(a.id, e.target.value)} disabled={!controller.hasProfile} aria-label={`Taste für ${a.name}`} style={{ width: '210px', height: '32px', fontSize: '12px' }}>
-                    {a.input === null && <option value="">Standard der Mod</option>}
-                    <option value="empty">Nicht belegt</option>
-                    {(a.input && a.input !== 'empty' && !padInputs.includes(a.input) ? [a.input, ...padInputs] : padInputs).map(input => <option key={input} value={input}>{label(input)}</option>)}
-                  </Dropdown>
-                </div>
-              ))}
+      <ControllerControls
+        ownerKey={ownerKey}
+        controller={controller}
+        setController={setController}
+        icons={icons}
+        tabs={tabs}
+        connectedPad={connectedPad}
+        staleIds={staleIds}
+        staleFilter={staleFilter}
+        view={padView}
+        setView={(id) => { setPadView(id); setOnlyStale(false); }}
+        badges={{ binds: badge(staleBindsN, abw(staleBindsN)), radial: badge(staleRadialN, abw(staleRadialN)) }}
+        notice={notice}
+        setNotice={setNotice}
+        reload={load}
+        presets={presets ? {
+          controls,
+          save: adopt,
+          button: presetFor,
+          bar: presetBar,
+          wheelBar: (wheel) => (
+            <div className="ctl-presetbar">
+              <span>Rad „{wheel.name}“ fürs Modpack</span>
+              {presetStatus}
+              {staleButton}
+              {presetFor('wheels', wheel.id, wheel.entries)}
+              {uploadButton}
             </div>
-          ))}
-          {!padActions.length && <div className="ctl-state"><span>Nichts gefunden.</span></div>}
-        </div>}
-      </div>
+          )
+        } : null}
+      />
     );
   }
+  if (keysError) return <div className="ctl">{tabs}<div className="ctl-state"><Keyboard size={28} /><span>{keysError}</span></div></div>;
 
   const cap = (item, idx) => {
     if (!item.id) return <span key={idx} className="ctl-key empty" style={{ flexGrow: item.w, flexBasis: 0 }} />;
@@ -541,7 +440,7 @@ export default function ControlsView({ ownerKey, presets = false }) {
         )}
         <button type="button" className="btn-secondary shots-icon-btn" onClick={load} title="Neu laden" aria-label="Neu laden"><RefreshCw size={15} /></button>
       </div>
-      {presetBar}
+      {presets && presetBar(shown.map(b => ['keys', b.id, b.key]))}
       {notice && <div className="ai-error"><AlertTriangle size={14} /><span>{notice}</span></div>}
 
       {capture && window.electronAPI?.companion && <KeyChooser action={capture} onPick={(id) => assign(capture.id, id)} onClose={() => setCapture(null)} />}

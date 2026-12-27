@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
-import { Trash2, RefreshCw, ArrowUpCircle, RotateCcw, AlertCircle, ToggleLeft, ToggleRight, Search, ArrowUpDown, Copy, Check, Sparkles, Layers, Box, Star, Sliders, FilePlus, Lock, LockOpen } from 'lucide-react';
+import { Trash2, RefreshCw, ArrowUpCircle, RotateCcw, AlertCircle, ToggleLeft, ToggleRight, Search, ArrowUpDown, Copy, Check, Sparkles, Layers, Box, Star, Sliders, FilePlus, Lock, LockOpen, Gamepad2 } from 'lucide-react';
 import {
   removeModFromDraft,
   updateModInDraft,
@@ -21,6 +21,7 @@ import { ModrinthService } from '../../services/modrinthService';
 import { ProjectIcon } from '../modrinth/modrinthUi';
 import Dropdown from '../common/Dropdown';
 import { appAlert, appConfirm, showDialog } from '../../utils/appDialog';
+import { isControlifyMod, isDpControllerMod } from '../../utils/padInput.js';
 import LocalConfigEditor from '../LocalConfigEditor';
 import ControlsView from '../ControlsView';
 import { Keyboard } from 'lucide-react';
@@ -141,6 +142,12 @@ export default function ModpackEditor({ draft, published, warnings, onDraftChang
   const changedSlugs = new Set(diff.changed.map(m => m.slug));
 
   const totalMods = draft?.mods?.length || 0;
+  // Der Launcher unterstützt dPController. Controlify daneben beißt sich damit, allein bekommt es hier keine Einstellungen.
+  const activeDraftMods = (draft?.mods || []).filter(m => !m.disabled);
+  const controllerNote = !activeDraftMods.some(isControlifyMod) ? null
+    : activeDraftMods.some(isDpControllerMod)
+      ? 'Im Entwurf sind dPController und Controlify. Nur eine der beiden Mods gehört ins Modpack, am besten nimmst du Controlify heraus.'
+      : 'Im Entwurf ist die Mod Controlify. Der Launcher unterstützt jetzt dPController: Nur damit kannst du Controller-Tasten ansehen, ändern und vorgeben.';
   const disabledCount = (draft?.mods || []).filter(m => m.disabled).length;
   const activeCount = totalMods - disabledCount;
 
@@ -821,6 +828,12 @@ export default function ModpackEditor({ draft, published, warnings, onDraftChang
               )}
             </div>
 
+            {controllerNote && (
+              <div style={{ display: 'flex', gap: '10px', padding: '10px 14px', marginBottom: '12px', background: 'rgba(245, 158, 11, 0.15)', border: '1px solid rgba(245, 158, 11, 0.3)', borderRadius: '12px', color: '#fbbf24', fontSize: '12.5px', flexShrink: 0 }}>
+                <Gamepad2 size={16} style={{ flexShrink: 0, marginTop: '2px' }} />
+                <div>{controllerNote}</div>
+              </div>
+            )}
             {warnings.length > 0 && (
               <div style={{ display: 'flex', gap: '10px', padding: '10px 14px', marginBottom: '12px', background: 'rgba(245, 158, 11, 0.15)', border: '1px solid rgba(245, 158, 11, 0.3)', borderRadius: '12px', color: '#fbbf24', fontSize: '12.5px', flexShrink: 0 }}>
                 <AlertCircle size={16} style={{ flexShrink: 0, marginTop: '2px', color: '#fbbf24' }} />

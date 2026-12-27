@@ -2,6 +2,7 @@
 // Mitgenommen werden nur Config-Dateien. Konten, Sitzungen, Verläufe und Schlüsseldateien bleiben auf dem Server,
 // Passwörter und Tokens in den übrigen Dateien werden ersetzt.
 
+import { isPrivateConfig } from './src/utils/privateConfigs.js';
 import fs from 'fs';
 import path from 'path';
 
@@ -46,7 +47,7 @@ export async function takeServerSnapshot({ list, download, dir, onProgress = () 
       }
       for (const entry of entries) {
         const relative = `${folder}/${entry.name}`;
-        if (/[\\/]|^\.\.?$/.test(entry.name) || PRIVATE_PATH.test(relative)) continue;
+        if (/[\\/]|^\.\.?$/.test(entry.name) || PRIVATE_PATH.test(relative) || isPrivateConfig(relative)) continue;
         if (entry.is_file === false) nextLevel.push(relative);
         else if (CONFIG_FILE.test(entry.name) && (entry.size || 0) <= MAX_SIZE) wanted.push(relative);
       }

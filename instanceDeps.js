@@ -87,6 +87,8 @@ function findDisabled(id, disabled) {
     const root = entry.mods[0];
     if (!root) return false;
     if (matches(root, id)) return true;
+    // Ist dPController nur ausgeschaltet, soll nicht das echte Controlify dazukommen: Er bringt die Brücke dafür selbst mit
+    if (id === 'controlify' && root.id === 'dpcontroller') return entry.mods.some(mod => matches(mod, id));
     return isFabricApiId(id) && root.id === 'fabric-api' && entry.mods.some(mod => matches(mod, id));
   });
 }

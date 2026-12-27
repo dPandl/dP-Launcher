@@ -290,6 +290,7 @@ export function createCompanionBridge(deps) {
     'keybinds-get': { admin: ([ownerKey]) => ownerKey === 'test', pass: true },
     'keybinds-set': { admin: ([options]) => options?.ownerKey === 'test', pass: true },
     'controller-set': { admin: ([options]) => options?.ownerKey === 'test', pass: true },
+    'controller-layout-set': { admin: ([options]) => options?.ownerKey === 'test', pass: true },
     'controller-radial-set': { admin: ([options]) => options?.ownerKey === 'test', pass: true },
     'controls-presets-get': { admin: true },
     'controls-presets-set': { admin: true, pass: true },

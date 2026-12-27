@@ -249,6 +249,9 @@ function providersOf(id, env) {
   return preferTopLevel(providers);
 }
 
+// dPController mit der eingebetteten Mini-Mod „controlify“
+const hasControlifyBridge = (entry) => entry.bundle[0]?.id === 'dpcontroller' && entry.bundle.some(mod => mod.id === 'controlify');
+
 // Fabric ersetzt eingebettete Mods (Jar-in-Jar) durch eine richtig installierte Mod mit derselben ID.
 // Voxy bringt z. B. einen Platzhalter „sodiumprovider“ (gibt sich als Sodium 0.9.4 aus) mit,
 // der nicht zählt, sobald das echte Sodium installiert ist.
@@ -592,6 +595,13 @@ async function resolveOnce({ projectRef, versionId = null, existing, gameVersion
       // Unterstützt das Projekt den Loader der Instanz gar nicht, gehört es zu einem anderen Loader.
       const depProject = await io.getProject(projectId);
       if (depProject && !projectSupportsLoader(depProject, loader)) continue;
+      // dPController bringt für Mods, die Controlify brauchen, eine kleine Brücke mit. Das echte Controlify gehört nicht daneben.
+      const bridge = depProject?.slug === 'controlify' && preferActive(env.filter(hasControlifyBridge), other => other.off)[0];
+      if (bridge) {
+        warnIfOff(bridge, project);
+        mod.dependencies.push(bridge.projectId);
+        continue;
+      }
       const result = await tryProject(projectId, { autoDependency: true, pinVersionId: dep.version_id });
       if (!result.ok) return { ok: false, reason: result.reason };
       if (result.loose && dep.version_id && !result.sameVersion && !declaredByFile(result.loose)) {

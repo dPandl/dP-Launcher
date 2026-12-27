@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, CircleDot, Plus, Search, Trash2, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, CircleDot, Info, Plus, RotateCcw, Search, Trash2, X } from 'lucide-react';
 import { getInputGlyph } from '../../utils/controllerPrompts';
 
-// Auswahlrad von Controlify: eine geordnete Liste von Aktionen, die das Spiel in Seiten zu 8 Plätzen teilt.
+// Auswahlrad von dPController: eine geordnete Liste von Aktionen, die das Spiel in Seiten zu 8 Plätzen teilt.
 // Platz 1 liegt oben, weiter geht es im Uhrzeigersinn.
 const PAGE = 8;
 const R_OUT = 112;
@@ -21,8 +21,9 @@ function center(i) {
   return [C + r * Math.cos(a), C + r * Math.sin(a)];
 }
 
-export default function RadialEditor({ radial, nameOf, opener, platform, padLabel, disabled, onSave }) {
-  const list = radial?.actions || [];
+export default function RadialEditor({ wheel, opener, platform, padLabel, onSave, onReset }) {
+  const list = wheel.entries;
+  const nameOf = (id) => wheel.names[id]?.name || id;
   const [slot, setSlot] = useState(null);
   const [saving, setSaving] = useState(false);
   const [query, setQuery] = useState('');
@@ -34,10 +35,11 @@ export default function RadialEditor({ radial, nameOf, opener, platform, padLabe
     if (slot !== null) searchRef.current?.focus();
   }, [slot]);
   const pages = Math.max(1, Math.ceil(list.length / PAGE) + (list.length % PAGE === 0 && list.length ? 1 : 0));
-  const free = (radial?.candidates || []).filter(id => !list.includes(id));
-  const modOf = (id) => radial?.mods?.[id] || 'Sonstiges';
-  // Nach Mod gruppiert, Controlify zuerst
-  const freeGroups = [...new Set(free.map(modOf))].sort((a, b) => (a === 'Controlify' ? -1 : b === 'Controlify' ? 1 : a.localeCompare(b, 'de')))
+  const free = wheel.candidates.filter(id => !list.includes(id));
+  const modOf = (id) => wheel.names[id]?.mod || 'Sonstiges';
+  const full = Boolean(wheel.maxEntries) && list.length + wheel.hidden >= wheel.maxEntries;
+  // Nach Mod gruppiert, Minecraft zuerst
+  const freeGroups = [...new Set(free.map(modOf))].sort((a, b) => (a === 'Minecraft' ? -1 : b === 'Minecraft' ? 1 : a.localeCompare(b, 'de')))
     .map(mod => [mod, free.filter(id => modOf(id) === mod).sort((a, b) => nameOf(a).localeCompare(nameOf(b), 'de'))]);
   const q = query.trim().toLowerCase();
   const shownGroups = freeGroups
@@ -63,7 +65,7 @@ export default function RadialEditor({ radial, nameOf, opener, platform, padLabe
     save(next, to);
   };
 
-  const openGlyph = opener?.input && opener.input !== 'empty' ? getInputGlyph(platform, opener.input) : null;
+  const openGlyph = getInputGlyph(platform, opener?.inputs);
   const selectedId = slot !== null ? list[slot] : null;
 
   return (
@@ -73,10 +75,15 @@ export default function RadialEditor({ radial, nameOf, opener, platform, padLabe
         <span>
           Öffnen mit{' '}
           {openGlyph && <img src={openGlyph} alt="" className="ctl-glyph small" />}
-          <strong>{opener?.input && opener.input !== 'empty' ? padLabel(opener.input) : 'nicht belegt'}</strong>
+          <strong>{padLabel(opener?.inputs)}</strong>
           . Platz 1 liegt oben, weiter im Uhrzeigersinn. Mehr als 8 Aktionen kommen auf weitere Seiten.
         </span>
+        <button type="button" className="btn-secondary ctl-chip" disabled={saving || !wheel.changed} onClick={onReset}><RotateCcw size={13} /><span>Auf Standard zurücksetzen</span></button>
       </div>
+
+      {wheel.hidden > 0 && (
+        <div className="ctl-note"><Info size={14} /><span>{wheel.hidden === 1 ? 'Ein Eintrag gehört' : `${wheel.hidden} Einträge gehören`} zu einer Mod, die gerade fehlt. {wheel.hidden === 1 ? 'Er bleibt' : 'Sie bleiben'} erhalten.</span></div>
+      )}
 
       <div className="rad-pages">
         {Array.from({ length: pages }, (_, p) => (
@@ -89,12 +96,13 @@ export default function RadialEditor({ radial, nameOf, opener, platform, padLabe
                 const [x, y] = center(i);
                 const isFree = !id;
                 // Freie Plätze nur am Ende anklickbar, Lücken gibt es im Rad nicht
-                const clickable = !isFree || index === list.length;
+                const clickable = !isFree || (index === list.length && !full);
                 return (
-                  <g key={i} className={`rad-slot ${isFree ? 'free' : ''} ${slot === index ? 'selected' : ''} ${clickable ? '' : 'off'}`} onClick={() => clickable && !disabled && setSlot(slot === index ? null : index)}>
+                  <g key={i} className={`rad-slot ${isFree ? 'free' : ''} ${slot === index ? 'selected' : ''} ${clickable ? '' : 'off'}`} onClick={() => clickable && setSlot(slot === index ? null : index)}>
                     <path d={segment(i)} />
-                    <foreignObject x={x - 36} y={y - 20} width={72} height={40} pointerEvents="none">
-                      <div className="rad-text">{isFree ? (index === list.length ? <Plus size={14} /> : '') : nameOf(id)}</div>
+                    <foreignObject x={x - 36} y={y - 20} width={72} height={40}>
+                      {/* Echter Knopf, damit das Feld auch mit Tastatur und Controller erreichbar ist; der Klick läuft über das ganze Feld */}
+                      <button type="button" className="rad-text" disabled={!clickable} aria-pressed={slot === index} aria-label={isFree ? (clickable ? 'Aktion hinzufügen' : 'frei') : `Platz ${index + 1}: ${nameOf(id)}`}>{isFree ? (index === list.length ? <Plus size={14} /> : '') : nameOf(id)}</button>
                     </foreignObject>
                     <title>{isFree ? (index === list.length ? 'Aktion hinzufügen' : 'frei') : `${index + 1}. ${nameOf(id)}`}</title>
                   </g>
@@ -107,7 +115,7 @@ export default function RadialEditor({ radial, nameOf, opener, platform, padLabe
         ))}
       </div>
 
-      {slot !== null && !disabled && (
+      {slot !== null && (
         <div className="rad-edit">
           <div className="rad-edit-head">
             <strong>{selectedId ? `Platz ${slot + 1}: ${nameOf(selectedId)}` : 'Neue Aktion am Ende'}</strong>

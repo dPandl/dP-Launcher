@@ -10,6 +10,7 @@ import { getLogLineColor } from '../utils/logFormatter';
 import { resolveServerAddress, getActiveServer } from '../utils/serverAddress';
 import { useServerStatus } from '../utils/useServerStatus';
 import { getModpackVersions } from '../utils/installedModpack';
+import { buildSyncManifest } from '../utils/syncManifest';
 
 // Feste Modlisten bestimmen die Spielversion, das alte Format folgt weiter dem Server
 function getTargetGameVersion(manifest, serverPing) {
@@ -120,23 +121,11 @@ export default function PlayView({ manifest, activeSeason, settings, account, on
 
       if (!window.electronAPI) return false;
 
-      const packComplete = resolvedMods.length === mods.length;
-      const result = await window.electronAPI.syncServerMods({
+      const result = await window.electronAPI.syncServerMods(buildSyncManifest(target, {
         mods: resolvedMods,
         gameVersion: getTargetGameVersion(target, serverPing),
-        loader: target?.loader || 'fabric',
-        packComplete,
-        modpackVersion: target?.modpackVersion,
-        // Fehlt eine Mod wegen eines Modrinth-Fehlers, darf nichts weggeräumt werden
-        cleanOldMods: target?.cleanOldMods !== false && packComplete,
-        // Ressourcenpakete, Shader und Configs gehören zum Abgleich, sonst kommen sie bei den Spielern nie an
-        resourcepacks: target?.resourcepacks || [],
-        shaderpacks: target?.shaderpacks || [],
-        defaultShader: target?.defaultShader || null,
-        configs: target?.configs || {},
-        configForce: target?.configForce || [],
-        controls: target?.controls || null
-      });
+        packComplete: resolvedMods.length === mods.length
+      }));
 
       if (result.userModNotices?.length > 0) {
         setUserModNotices(result.userModNotices);

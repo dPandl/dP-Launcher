@@ -358,7 +358,11 @@ html.ai-keyboard-open, html.ai-keyboard-open body { overflow: hidden; overscroll
 .ctl-keyboard .ctl-key.empty { display: none; }
 .ctl-board .md { width: 100%; }
 .ctl-pad-board { display: none; }
-.ctl-pad { grid-template-columns: minmax(0, 1fr); }
+.pad-chips { max-width: 100%; justify-content: flex-start; }
+.pad-chip button, .pad-add { min-height: 40px; }
+.pad-chooser { z-index: 9500; }
+.pad-chooser .modal-content { max-height: 82vh; }
+.pad-chooser-keys, .ctl-extras { grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); }
 .ctl-action { flex-wrap: wrap; }
 .ctl-chooser { z-index: 9500; }
 .ctl-chooser .modal-content { max-height: 80vh; overflow-y: auto; padding: 16px; }
@@ -393,3 +397,8 @@ html:has(.ctl-full) .app > .app-back, html:has(.modal-overlay) .app > .app-back,
 .manage-embed .gfx-grid { grid-template-columns: minmax(0, 1fr); }
 .manage-embed .gfx-body { padding-bottom: 0; -webkit-mask-image: none; mask-image: none; }
 .manage-embed .gfx-body + .gfx-footer { margin-top: 0; }
+
+/* Lange Tastennamen rutschen unter den Namen der Aktion, statt ihn zu verdecken */
+.ctl-action.ctl-padrow { flex-wrap: wrap; }
+.ctl-padrow .ctl-name { flex: 1 1 100%; }
+.ctl-padrow .pad-chips { justify-content: flex-start; }

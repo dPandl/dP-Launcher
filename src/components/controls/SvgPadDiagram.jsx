@@ -8,9 +8,12 @@ const W = 1100;
 const H = 470;
 const BOX = { x: 262, y: 70, w: 576, h: 370 }; // Platz für den Controller zwischen den Beschriftungen
 
-const pad = (n) => `controlify:${n}`;
-const LEFT_SIDE = ['axis/left_trigger', 'button/left_shoulder', 'button/back', 'button/left_stick', 'axis/left_stick_up', 'axis/left_stick_down', 'axis/left_stick_left', 'axis/left_stick_right', 'button/dpad_up', 'button/dpad_down', 'button/dpad_left', 'button/dpad_right'];
-const RIGHT_SIDE = ['axis/right_trigger', 'button/right_shoulder', 'button/start', 'button/north', 'button/west', 'button/east', 'button/south', 'button/right_stick', 'axis/right_stick_up', 'axis/right_stick_down', 'axis/right_stick_left', 'axis/right_stick_right'];
+// Rolle in der Zeichnung ("left_stick") -> Name der Taste ("LEFT_STICK"), Stickrichtung -> "LEFT_Y-"
+const pad = (role) => role.toUpperCase();
+const stick = (side, dir) => `${side.toUpperCase()}_${{ up: 'Y-', down: 'Y+', left: 'X-', right: 'X+' }[dir]}`;
+const DIRS = ['up', 'right', 'down', 'left'];
+const LEFT_SIDE = ['left_trigger', 'left_shoulder', 'back', 'left_stick', 'dpad_up', 'dpad_down', 'dpad_left', 'dpad_right'].map(pad).concat(DIRS.map(d => stick('left', d)));
+const RIGHT_SIDE = ['right_trigger', 'right_shoulder', 'start', 'north', 'west', 'east', 'south', 'right_stick'].map(pad).concat(DIRS.map(d => stick('right', d)));
 
 // Buchstaben der Gesichtstasten je Familie (Nintendo hat A rechts und B unten)
 const LETTERS = {
@@ -38,7 +41,6 @@ const NAMES = {
   dpadright: 'dpad_right', dpadrechts: 'dpad_right', steuerkreuzrechts: 'dpad_right',
   body: 'body', base: 'body', gehaeuse: 'body', gehause: 'body'
 };
-const PREFIX = { south: 'button', east: 'button', west: 'button', north: 'button', start: 'button', back: 'button', left_shoulder: 'button', right_shoulder: 'button', left_trigger: 'axis', right_trigger: 'axis', left_stick: 'button', right_stick: 'button' };
 
 function roleOf(id, platform) {
   const key = id.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/[^a-z0-9]/g, '');
@@ -89,12 +91,12 @@ function ringSegment(cx, cy, dir, r1, r2) {
   const p = (r, a) => `${(cx + r * Math.cos(a)).toFixed(1)} ${(cy + r * Math.sin(a)).toFixed(1)}`;
   return `M${p(r2, a0)} A${r2} ${r2} 0 0 1 ${p(r2, a1)} L${p(r1, a1)} A${r1} ${r1} 0 0 0 ${p(r1, a0)} Z`;
 }
-const DIRS = ['up', 'right', 'down', 'left'];
 const OFFSET = { up: [0, -1], right: [1, 0], down: [0, 1], left: [-1, 0] };
 // Beschriftung ergänzter Schultertasten und Trigger je Familie
 const SHOULDER_TEXT = { xbox: ['LB', 'RB', 'LT', 'RT'], ps: ['L1', 'R1', 'L2', 'R2'], switch: ['L', 'R', 'ZL', 'ZR'], steamdeck: ['L1', 'R1', 'L2', 'R2'], steamcontroller: ['L1', 'R1', 'L2', 'R2'] };
 
-export default function SvgPadDiagram({ source, platform, byInput, selected, onSelect, labelFor }) {
+// showSticks: Stickrichtungen lassen sich nur in Ebenen von Mods belegen, sonst bewegen sie die Figur
+export default function SvgPadDiagram({ source, platform, byInput, selected, onSelect, labelFor, showSticks = false }) {
   const { viewBox, inner } = useMemo(() => prepare(source, platform), [source, platform]);
   const [vw, vh] = viewBox.split(/[\s,]+/).slice(2).map(Number);
   // Controller in den freien Platz einpassen
@@ -136,7 +138,7 @@ export default function SvgPadDiagram({ source, platform, byInput, selected, onS
     artRef.current?.querySelectorAll('[data-role]').forEach(el => {
       const role = el.getAttribute('data-role');
       // Steuerkreuz und Sticks bekommen eigene Flächen (siehe extras), die Zeichnung ist nur der Rahmen
-      const input = role === 'dpad' || /_stick$/.test(role) ? null : pad(`${PREFIX[role] || 'button'}/${role}`);
+      const input = role === 'dpad' || /_stick$/.test(role) ? null : pad(role);
       el.setAttribute('class', input ? [
         'pd-hit',
         (byInput[input] || []).length ? 'used' : '',
@@ -159,18 +161,18 @@ export default function SvgPadDiagram({ source, platform, byInput, selected, onS
     const [cx, cy] = center(b);
     // Innerhalb des gezeichneten Kreises: Mitte = Stick drücken, Ring = die vier Richtungen
     const r = Math.max(b.w, b.h) / 2 - 1.5;
-    const press = pad(`button/${side}_stick`);
+    const press = pad(`${side}_stick`);
     extras.push({ input: press, circle: { cx, cy, r: r * 0.42 } });
     anchors[press] = [cx, cy];
-    DIRS.forEach((d, i) => {
-      const input = pad(`axis/${side}_stick_${d}`);
+    if (showSticks) DIRS.forEach((d, i) => {
+      const input = stick(side, d);
       extras.push({ input, d: ringSegment(cx, cy, i, r * 0.48, r) });
       anchors[input] = [cx + OFFSET[d][0] * r * 0.74, cy + OFFSET[d][1] * r * 0.74];
     });
   });
   DIRS.forEach(d => {
     const own = boxes[`dpad_${d}`];
-    const input = pad(`button/dpad_${d}`);
+    const input = pad(`dpad_${d}`);
     if (own) { anchors[input] = center(own); return; }
     const b = boxes.dpad;
     if (!b) return;
@@ -188,8 +190,8 @@ export default function SvgPadDiagram({ source, platform, byInput, selected, onS
   [['left', 1], ['right', -1]].forEach(([side, dir]) => {
     const edgeX = dir === 1 ? body.x + body.w * 0.2 : body.x + body.w * 0.8;
     const pillW = Math.min(150, body.w * 0.24);
-    const shoulder = pad(`button/${side}_shoulder`);
-    const trigger = pad(`axis/${side}_trigger`);
+    const shoulder = pad(`${side}_shoulder`);
+    const trigger = pad(`${side}_trigger`);
     if (!boxes[`${side}_shoulder`]) {
       const rect = { x: edgeX - pillW / 2, y: body.y - 20, w: pillW, h: 16 };
       extras.push({ input: shoulder, rect, round: 8, label: shoulderText[side === 'left' ? 0 : 1] });
@@ -202,8 +204,8 @@ export default function SvgPadDiagram({ source, platform, byInput, selected, onS
     }
   });
   Object.entries(boxes).forEach(([role, b]) => {
-    if (role === 'body' || role === 'dpad' || /^dpad_/.test(role) && anchors[pad(`button/${role}`)]) return;
-    const input = pad(`${PREFIX[role] || 'button'}/${role}`);
+    if (role === 'body' || role === 'dpad' || /^dpad_/.test(role) && anchors[pad(role)]) return;
+    const input = pad(role);
     anchors[input] ||= center(b);
   });
 
@@ -216,7 +218,7 @@ export default function SvgPadDiagram({ source, platform, byInput, selected, onS
   const onArtOver = (e) => setHover(e.target.closest?.('[data-input]')?.getAttribute('data-input') || null);
 
   const callouts = (side, list) => {
-    const sorted = list.map(pad).filter(i => anchors[i]).sort((p, q) => anchors[p][1] - anchors[q][1]);
+    const sorted = list.filter(i => anchors[i]).sort((p, q) => anchors[p][1] - anchors[q][1]);
     const rowH = (H - 16) / Math.max(sorted.length, 1);
     const boxW = 236;
     return sorted.map((input, i) => {

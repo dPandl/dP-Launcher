@@ -331,6 +331,7 @@ export default function ModsManagerView({ manifest, settings, initialInstanceId 
       const problems = [
         ...errors.map(e => ({ title: e.filename, text: `Nicht hinzugefügt: ${e.error}` })),
         ...(deps?.duplicates || []).map(item => ({ title: `${item.name} liegt doppelt im Ordner`, text: `${item.files.join(' und ')}. Bitte lösche oder deaktiviere die Dateien, die du nicht brauchst.` })),
+        ...(deps?.controllerMods === 'both' ? [{ title: 'Zwei Controller-Mods', text: 'dPController und Controlify liegen zusammen im Ordner. Nur eine der beiden gehört hinein, der Launcher unterstützt dPController.' }] : []),
         ...(deps?.missing || []).map(item => ({ title: `${item.name} fehlt`, text: `Gebraucht von ${item.requiredBy.join(', ')}. ${item.reason}` })),
         ...(deps?.conflicts || []).map(text => ({ title: 'Passt nicht zusammen', text })),
         ...(deps && !deps.success ? [{ title: 'Benötigte Mods nicht geprüft', text: deps.error }] : [])

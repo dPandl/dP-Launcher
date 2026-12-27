@@ -59,24 +59,25 @@ const PAD_GLYPHS = {
   switch: { x: 'switch_north', y: 'switch_west', confirm: 'switch_east', back: 'switch_south', prev: 'switch_l', next: 'switch_r', click: 'switch_zr', scrollTrigger: 'switch_zl', menu: 'switch_plus' }
 };
 
-// Symbol zu einer Controlify-Eingabe ("controlify:button/south") für die Controller-Familie. null = kein Symbol vorhanden
+// Symbol zu einer Controller-Taste ("SOUTH", siehe padInput.js) für die Controller-Familie. null = kein Symbol vorhanden
 const INPUT_GLYPHS = {
-  xbox: { south: 'xbox_a_color', east: 'xbox_b_color', west: 'xbox_x_color', north: 'xbox_y_color', left_shoulder: 'xbox_lb', right_shoulder: 'xbox_rb', left_trigger: 'xbox_lt', right_trigger: 'xbox_rt', start: 'xbox_menu', back: 'xbox_view' },
-  steamdeck: { south: 'xbox_a_color', east: 'xbox_b_color', west: 'xbox_x_color', north: 'xbox_y_color', left_shoulder: 'steamdeck_l1', right_shoulder: 'steamdeck_r1', left_trigger: 'steamdeck_l2', right_trigger: 'steamdeck_r2', start: 'steamdeck_menu' },
-  ps: { south: 'ps5_cross_color', east: 'ps5_circle_color', west: 'ps5_square_color', north: 'ps5_triangle_color', left_shoulder: 'ps5_l2', right_shoulder: 'ps5_r2', left_trigger: 'ps5_l1', right_trigger: 'ps5_r1', start: 'ps5_options', back: 'ps5_create' },
-  switch: { south: 'switch_south', east: 'switch_east', west: 'switch_west', north: 'switch_north', left_shoulder: 'switch_l', right_shoulder: 'switch_r', left_trigger: 'switch_zl', right_trigger: 'switch_zr', start: 'switch_plus', back: 'switch_minus' }
+  xbox: { SOUTH: 'xbox_a_color', EAST: 'xbox_b_color', WEST: 'xbox_x_color', NORTH: 'xbox_y_color', LEFT_SHOULDER: 'xbox_lb', RIGHT_SHOULDER: 'xbox_rb', LEFT_TRIGGER: 'xbox_lt', RIGHT_TRIGGER: 'xbox_rt', START: 'xbox_menu', BACK: 'xbox_view' },
+  steamdeck: { SOUTH: 'xbox_a_color', EAST: 'xbox_b_color', WEST: 'xbox_x_color', NORTH: 'xbox_y_color', LEFT_SHOULDER: 'steamdeck_l1', RIGHT_SHOULDER: 'steamdeck_r1', LEFT_TRIGGER: 'steamdeck_l2', RIGHT_TRIGGER: 'steamdeck_r2', START: 'steamdeck_menu' },
+  ps: { SOUTH: 'ps5_cross_color', EAST: 'ps5_circle_color', WEST: 'ps5_square_color', NORTH: 'ps5_triangle_color', LEFT_SHOULDER: 'ps5_l2', RIGHT_SHOULDER: 'ps5_r2', LEFT_TRIGGER: 'ps5_l1', RIGHT_TRIGGER: 'ps5_r1', START: 'ps5_options', BACK: 'ps5_create' },
+  switch: { SOUTH: 'switch_south', EAST: 'switch_east', WEST: 'switch_west', NORTH: 'switch_north', LEFT_SHOULDER: 'switch_l', RIGHT_SHOULDER: 'switch_r', LEFT_TRIGGER: 'switch_zl', RIGHT_TRIGGER: 'switch_zr', START: 'switch_plus', BACK: 'switch_minus' }
 };
 INPUT_GLYPHS.steamcontroller = INPUT_GLYPHS.steamdeck;
+// Paddles, Trackpads und Zusatztasten: Symbole aus der Mod dPController (assets/glyphs/<Familie>/<taste>.png)
+const extraFiles = import.meta.glob('../assets/glyphs/*/*.png', { eager: true, query: '?url', import: 'default' });
 export function getInputGlyph(platform, input) {
-  // Eine Belegung mit Geste oder mehreren Tasten ist ein Text mit Liste: das Symbol der ersten Taste zeigen
-  const first = String(input || '').startsWith('[') ? padInputsOf(input)[0] : input;
-  const name = String(first || '').split('/').pop();
-  const set = INPUT_GLYPHS[platform] || INPUT_GLYPHS.xbox;
-  if (set[name]) return glyph(set[name]);
-  if (/^dpad/.test(name)) return glyph('dpad');
-  if (/^left_stick/.test(name)) return glyph('leftstick');
-  if (/^right_stick/.test(name)) return glyph('rightstick');
-  return null;
+  const name = padInputsOf(input)[0]; // bei mehreren Tasten das Symbol der ersten
+  if (!name) return null;
+  const family = INPUT_GLYPHS[platform] ? platform : 'xbox';
+  if (INPUT_GLYPHS[family][name]) return glyph(INPUT_GLYPHS[family][name]);
+  if (name.startsWith('DPAD_')) return glyph('dpad');
+  if (/^LEFT_(STICK|[XY][+-])$/.test(name)) return glyph('leftstick');
+  if (/^RIGHT_(STICK|[XY][+-])$/.test(name)) return glyph('rightstick');
+  return extraFiles[`../assets/glyphs/${family}/${name.toLowerCase()}.png`] || null;
 }
 
 const isDarkTheme = () => document.documentElement.getAttribute('data-theme') === 'dark';

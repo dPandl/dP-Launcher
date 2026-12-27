@@ -2,6 +2,7 @@
 // Es wird nie eine Datei neu angelegt, sonst bekäme ein Spieler beim ersten Start die Modpack-Config nicht mehr.
 import fs from 'fs';
 import os from 'os';
+import crypto from 'crypto';
 import path from 'path';
 import { moveToLocalTrash } from './localFiles.js';
 import { peekZip } from './zipPeek.js';
@@ -581,26 +582,158 @@ export function activatePreset(dir, id) {
   if (!applyPackSelection(dir, available)) throw new Error('Starte das Spiel hier zuerst einmal.');
 }
 
+// ─── Presets für Spieler: Ein Bild aus config/dppresets/icons geht in der gesendeten Fassung mit ───
+// Das Bild steht im Manifest, das jeder Spieler lädt. Deshalb gelten dieselben Grenzen wie in der Mod (IconManager).
+const SENT_ICON_SIZE = 128;
+const SENT_ICON_BYTES = 65536;
+const MAX_ICON_FILE_BYTES = 20 * 1024 * 1024;
+const MAX_ICON_SOURCE_SIZE = 8192; // Pixel je Seite, schützt vor winzigen Dateien mit riesigem Bild
+const sentIcons = new Map(); // Prüfsumme der Bilddatei -> fertiger Wert, '' = nicht verwendbar
+
+// nativeImage kommt von außen (Electron), damit diese Datei auch ohne Electron läuft
+function encodeSentIcon(data, nativeImage) {
+  if (data.length < 24 || !data.subarray(0, 8).equals(PNG_START) || data.toString('latin1', 12, 16) !== 'IHDR') return '';
+  if (Math.max(data.readUInt32BE(16), data.readUInt32BE(20)) > MAX_ICON_SOURCE_SIZE) return '';
+  const image = nativeImage.createFromBuffer(data);
+  if (image.isEmpty()) return '';
+  const { width, height } = image.getSize();
+  const scale = Math.min(1, SENT_ICON_SIZE / width, SENT_ICON_SIZE / height);
+  if (scale === 1 && data.length <= SENT_ICON_BYTES) return ICON_PREFIX + data.toString('base64');
+  const small = image.resize({ width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)), quality: 'best' });
+  const png = small.toPNG();
+  return png.length ? ICON_PREFIX + png.toString('base64') : '';
+}
+
+function sentIcon(dir, name, nativeImage) {
+  if (!isIconFile(name)) return '';
+  try {
+    const file = path.join(dir, 'config', 'dppresets', 'icons', name);
+    const stat = fs.lstatSync(file); // wie bei customIcon: keine Verknüpfungen
+    if (!stat.isFile() || stat.size > MAX_ICON_FILE_BYTES) return '';
+    const data = fs.readFileSync(file);
+    const key = crypto.createHash('sha1').update(data).digest('hex');
+    if (!sentIcons.has(key)) sentIcons.set(key, encodeSentIcon(data, nativeImage));
+    return sentIcons.get(key);
+  } catch { return ''; }
+}
+
+// Tauscht nur den Wert von "icon" auf oberster Ebene, der übrige Text bleibt zeichengenau. text muss gültiges JSON sein.
+function replaceIcon(text, icon) {
+  const tokens = /"[^"\\]*(?:\\.[^"\\]*)*"|[{}[\]]/g;
+  let depth = 0, start = -1, end = -1;
+  for (let match; (match = tokens.exec(text));) {
+    const token = match[0];
+    if (token === '{' || token === '[') depth++;
+    else if (token === '}' || token === ']') depth--;
+    else if (depth === 1) {
+      const colon = /^\s*:\s*/.exec(text.slice(tokens.lastIndex, tokens.lastIndex + 1000));
+      if (!colon || JSON.parse(token) !== 'icon') continue;
+      const from = tokens.lastIndex + colon[0].length;
+      const value = /"[^"\\]*(?:\\.[^"\\]*)*"/y;
+      value.lastIndex = from;
+      // Steht der Name doppelt da, gilt wie bei JSON.parse der letzte
+      if (value.test(text)) { start = from; end = value.lastIndex; tokens.lastIndex = end; }
+    }
+  }
+  return start < 0 ? text : text.slice(0, start) + JSON.stringify(icon) + text.slice(end);
+}
+
+const isPresetPath = (relPath) => /^(?:config\/)?dppresets\/presets\/[^/]+\.json$/i.test(path.posix.normalize(String(relPath).replace(/\\/g, '/')));
+
+// Der Text einer Config, so wie ihn Spieler bekommen. dir: Spielordner, relPath: Schlüssel im Manifest.
+// Alles außer Presets mit einem Bild aus dem Icon-Ordner bleibt genau, wie es ist.
+export function configForPlayers(dir, relPath, text, nativeImage) {
+  if (!isPresetPath(relPath)) return text;
+  let data;
+  try { data = JSON.parse(text.replace(/^\uFEFF/, '')); } catch { return text; }
+  if (!data || Array.isArray(data) || typeof data.icon !== 'string') return text;
+  const icon = sentIcon(dir, data.icon, nativeImage);
+  return icon ? replaceIcon(text, icon) : text;
+}
+
+// Liegt hier schon das Preset, aus dem die gesendete Fassung entstanden ist? Dann muss es nicht überschrieben werden.
+export function isSentPreset(dir, relPath, file, content, nativeImage) {
+  if (!isPresetPath(relPath)) return false;
+  try { return configForPlayers(dir, relPath, fs.readFileSync(file, 'utf8'), nativeImage) === content; } catch { return false; }
+}
+
 // Was beim Veröffentlichen für „bei allen einmal aktivieren“ mitgeht
-export function presetForPlayers(dir, id) {
+export function presetForPlayers(dir, id, nativeImage) {
   const preset = readPresets(dir)?.find(p => p.id === id);
   if (!preset) throw new Error('Dieses Preset gibt es in der Testinstanz nicht.');
   let incompatible = [];
   try { incompatible = readList(fs.readFileSync(path.join(dir, 'options.txt'), 'utf8'), 'incompatibleResourcePacks').filter(p => preset.packs.includes(p)); } catch { /* keine */ }
+  const relPath = `dppresets/presets/${preset.id}`;
   return {
     preset: { name: preset.name, packs: preset.packs, incompatible, stamp: new Date().toISOString() },
-    relPath: `dppresets/presets/${preset.id}`,
-    content: fs.readFileSync(path.join(dir, 'config', 'dppresets', 'presets', preset.id), 'utf8')
+    relPath,
+    content: configForPlayers(dir, relPath, fs.readFileSync(presetFile(dir, preset.id), 'utf8'), nativeImage)
   };
 }
 
-// Beim Spielstart: jede neue Marke genau einmal anwenden
-export function applyPublishedPreset(dir, preset) {
-  if (!preset?.stamp || !Array.isArray(preset.packs)) return;
+// ─── Einmalige Vorgaben: Wer bekommt was? ────────────────────────────────────
+// Bis 1.0.6 kamen „einmal überschreiben“, „bei allen aktivieren“ und die Grafikwerte bei Spielern nie an. Damit sie
+// jetzt nicht nachträglich ihre Einstellungen verlieren, gilt bei bisherigen Spielern nur, was ab hier gesendet wurde.
+// Es zählt der Sendezeitpunkt (die Marke), egal wann der Spieler seinen Launcher aktualisiert. Neue bekommen alles.
+export const SENT_DEFAULTS_SINCE = '2026-12-26T12:00:00.000Z';
+const PLAYER_FILE = '.dp-player.json';
+const NO_STAMP = 'ohne-marke'; // Marke fehlt oder ist kein Text: Sendezeit unbekannt, zählt als alt
+const SKIPPED = 'alt'; // vor dem Stichtag gesendet und hier nicht angewendet
+
+const stampKey = (stamp) => (typeof stamp === 'string' && stamp.trim() ? stamp : NO_STAMP);
+const stampTime = (stamp) => (typeof stamp === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?Z$/.test(stamp) ? Date.parse(stamp) : NaN);
+
+// Vor dem Stichtag gesendet und deshalb für diesen Spieler erledigt?
+export const isOldSending = (stamp, player) => player === 'existing' && !(stampTime(stamp) >= Date.parse(SENT_DEFAULTS_SINCE));
+
+// Noch nicht angewendet? Eine ältere Marke als die gemerkte kommt aus einem veralteten Manifest (GitHub-Zwischenspeicher).
+export const isStampDue = (stamp, done) => stampKey(stamp) !== done && !(stampTime(stamp) < stampTime(done));
+
+const hasFile = (dir) => {
+  try { return fs.readdirSync(dir, { withFileTypes: true }).some(e => (e.isDirectory() ? hasFile(path.join(dir, e.name)) : true)); } catch { return false; }
+};
+
+// Gab es hier schon Einstellungen eines Spielers? Der Merkzettel der Mods (.dp-mod-sync.json) allein zählt nicht:
+// Er entsteht auch bei einem abgebrochenen ersten Abgleich und bleibt liegen, wenn man die Einstellungen zurücksetzt.
+function detectPlayer(dir) {
+  const has = (name) => fs.existsSync(path.join(dir, name));
+  if (!has('options.txt') && !hasFile(path.join(dir, 'config'))) return 'new';
+  // Abgeglichen, aber das Spiel lief nie: Die Dateien stammen alle vom Modpack
+  const played = ['launcher-defaults.json', '.fabric', 'options.txt.dp-backup'].some(has) || ['logs', 'saves'].some(name => hasFile(path.join(dir, name)));
+  return played || !has('.dp-mod-sync.json') ? 'existing' : 'new';
+}
+
+// 'new' oder 'existing'. Vor allem anderen aufrufen: Das Ergebnis wird sofort gemerkt und gilt dann immer,
+// auch wenn der erste Start danach abbricht. Beim Zurücksetzen der Einstellungen verschwindet der Merker.
+export function playerState(dir) {
+  const file = path.join(dir, PLAYER_FILE);
+  try {
+    const { player } = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (player === 'new' || player === 'existing') return player;
+  } catch { /* noch nicht gemerkt */ }
+  const player = detectPlayer(dir);
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(`${file}.tmp`, JSON.stringify({ player, since: new Date().toISOString() }, null, 2));
+    fs.renameSync(`${file}.tmp`, file);
+  } catch (e) { console.warn('[Vorgaben] Merker nicht gespeichert:', e.message); }
+  return player;
+}
+
+// Beim Spielstart: jede neue Marke genau einmal anwenden. Ohne options.txt bleibt sie offen und kommt beim nächsten Start.
+export function applyPublishedPreset(dir, preset, player = 'new') {
+  if (!preset || !Array.isArray(preset.packs)) return;
+  const stamp = stampKey(preset.stamp);
   const stateFile = path.join(dir, '.dp-preset-once');
-  try { if (fs.readFileSync(stateFile, 'utf8') === preset.stamp) return; } catch { /* noch nie */ }
+  let done;
+  try { done = fs.readFileSync(stateFile, 'utf8'); } catch { /* noch nie */ }
+  if (isOldSending(stamp, player)) {
+    if (!done) fs.writeFileSync(stateFile, stamp);
+    return;
+  }
+  if (!isStampDue(stamp, done)) return;
   const packs = preset.packs.filter(p => typeof p === 'string' && (!p.startsWith('file/') || fs.existsSync(path.join(dir, 'resourcepacks', path.basename(p.slice(5))))));
-  if (applyPackSelection(dir, packs, Array.isArray(preset.incompatible) ? preset.incompatible : [])) fs.writeFileSync(stateFile, preset.stamp);
+  if (applyPackSelection(dir, packs, Array.isArray(preset.incompatible) ? preset.incompatible : [])) fs.writeFileSync(stateFile, stamp);
 }
 
 export function readGraphics(dir) {
@@ -676,7 +809,8 @@ export function modpackChanges(dir, manifest) {
 // ─── Nur die Werte eines Reiters an Spieler senden ───────────────────────────
 // manifest.graphics = { optionsVersion, tabs: { "<reiter>": { values: { "<id>": wert }, mode, stamp } } }
 // mode wie bei den Configs: 'first' nur, wo der Spieler noch keinen eigenen Wert hat. 'once' überschreibt
-// beim nächsten Start genau einmal. 'always' überschreibt bei jedem Start.
+// beim nächsten Start genau einmal (gilt auch ohne Angabe). 'always' überschreibt bei jedem Start.
+// Bei bisherigen Spielern gelten nur Sendungen ab SENT_DEFAULTS_SINCE.
 
 // Hängt vom Rechner oder Bildschirm ab und geht deshalb nie an andere
 const LOCAL_ONLY = new Set(['vanilla.fullscreen', 'vanilla.exclusiveFullscreen', 'vanilla.guiScale', 'voxy.service_threads', 'voxygen.threads', 'sodium.chunk_builder_threads']);
@@ -780,24 +914,31 @@ function seedOptions(dir, due, version) {
 }
 
 // Beim Spielstart. Fehlt eine Config noch (die Mod legt sie erst im Spiel an), kommt der Wert beim nächsten Start.
-export function applyPublishedGraphics(dir, graphics, own = ownGraphics(dir)) {
+export function applyPublishedGraphics(dir, graphics, own = ownGraphics(dir), player = 'new') {
   const tabs = Object.values(graphics?.tabs || {});
   if (!tabs.length) return;
   const stateFile = path.join(dir, '.dp-graphics.json');
   let done = {};
-  try { done = JSON.parse(fs.readFileSync(stateFile, 'utf8')); } catch { /* erster Start */ }
+  try { done = JSON.parse(fs.readFileSync(stateFile, 'utf8')) || {}; } catch { /* erster Start */ }
   const due = {};
   const stamps = {};
   let kept = false;
   for (const tab of tabs) {
+    const stamp = stampKey(tab?.stamp);
+    const old = isOldSending(stamp, player);
     for (const [id, value] of Object.entries(tab?.values || {})) {
+      if (old) {
+        if (!done[id]) { done[id] = SKIPPED; kept = true; }
+        continue;
+      }
       if (tab.mode === 'first') {
         // 'wait': noch ohne eigenen Wert gesehen, die Datei fehlte bisher
-        if (done[id] && done[id] !== 'wait') continue;
-        if (!done[id] && own.has(id)) { done[id] = tab.stamp; kept = true; continue; }
-      } else if (tab.mode !== 'always' && done[id] === tab.stamp) continue;
+        const known = done[id] === SKIPPED ? undefined : done[id];
+        if (known && known !== 'wait') continue;
+        if (!known && own.has(id)) { done[id] = stamp; kept = true; continue; }
+      } else if (tab.mode !== 'always' && !isStampDue(stamp, done[id])) continue;
       due[id] = value;
-      stamps[id] = tab.stamp;
+      stamps[id] = stamp;
     }
   }
   if (!Object.keys(due).length) {
@@ -809,7 +950,7 @@ export function applyPublishedGraphics(dir, graphics, own = ownGraphics(dir)) {
 
   const { changes, same } = usable(dir, due);
   writeGraphics(dir, changes);
-  for (const id of Object.keys(due)) done[id] ||= 'wait';
+  for (const id of Object.keys(due)) if (!done[id] || done[id] === SKIPPED) done[id] = 'wait';
   for (const id of [...handled, ...same, ...Object.keys(changes)]) done[id] = stamps[id];
   fs.writeFileSync(stateFile, JSON.stringify(done, null, 2));
 }

@@ -1,5 +1,8 @@
 // Gemeinsame Modpack-Helfer für Main-Prozess und Renderer (ohne Electron- oder DOM-Abhängigkeiten)
 
+// Persönliche Dateien, die in keinem Modpack stehen dürfen
+export { cleanControls, cleanManifest, isPrivateConfig } from './src/utils/privateConfigs.js';
+
 export const INITIAL_MODPACK_VERSION = '0.0.0';
 
 function parseVersion(version) {

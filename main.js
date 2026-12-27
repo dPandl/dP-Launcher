@@ -2,7 +2,7 @@ import { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, nativeImage, na
 import { SHARED_CONFIG_FOLDERS } from './configCleanup.js';
 import { takeServerSnapshot } from './serverSnapshot.js';
 import { runFileOp, moveToLocalTrash, cleanRel, validName } from './localFiles.js';
-import { readGraphics, writeGraphics, activatePreset, presetForPlayers, applyPublishedPreset, savePreset, deletePreset, modpackChanges, tabValues, optionsVersion, applyPublishedGraphics, ownGraphics, presetSnapshot, applyPresetValues, defaultPreset, chooseGraphicsPreset, applyChosenPreset, dropPending, pendingChosen, chooseDefaultForNewPlayer } from './graphics.js';
+import { readGraphics, writeGraphics, activatePreset, presetForPlayers, configForPlayers, isSentPreset, playerState, isOldSending, isStampDue, applyPublishedPreset, savePreset, deletePreset, modpackChanges, tabValues, optionsVersion, applyPublishedGraphics, ownGraphics, presetSnapshot, applyPresetValues, defaultPreset, chooseGraphicsPreset, applyChosenPreset, dropPending, pendingChosen, chooseDefaultForNewPlayer } from './graphics.js';
 import { readShaderOptions, writeShaderOptions, shaderId } from './shaderOptions.js';
 import path from 'path';
 import fs from 'fs';
@@ -95,7 +95,7 @@ try {
 } catch (e) {
   console.warn('MCLC Patch für Java-Vorgaben konnte nicht geladen werden:', e);
 }
-import {
+import { cleanControls, cleanManifest, isPrivateConfig,
   INITIAL_MODPACK_VERSION,
   bumpVersion,
   compareVersions,
@@ -116,9 +116,10 @@ import { createModrinthIo, resolveModInstall, inspectJar, findInstalledConflicts
 import { applyClientDefaults } from './clientDefaults.js';
 import { Worker } from 'worker_threads';
 import { writeBindings } from './keybinds.js';
-import { writeControllerBindings, writeRadialActions, repairControllerProfiles, skippedText } from './controllerBinds.js';
+import { controllerModsIn, setControllerInputs, setControllerLayout, setControllerWheel } from './dpController.js';
 import { applyControlPresets } from './controlPresets.js';
-import { normalizeText as normalizePadText } from './src/utils/padInput.js';
+import { isDpControllerMod } from './src/utils/padInput.js';
+import { PAD_AREAS, countPresets, withPresets } from './src/utils/controlsPresets.js';
 import { createScreenshotStore, contentTypeFor } from './screenshots.js';
 import { configAssist, listModels as listAiModels, pickDefaultModel, pickFallbackModels, pickQuickModel } from './aiAssistant.js';
 import { listLogSources, logAssist } from './logAssistant.js';
@@ -1802,16 +1803,19 @@ function controlsDir(ownerKey) {
 async function readGuideKeys() {
   try {
     const dir = getInstanceDir();
-    if (!gameBusyForControls()) repairControllerProfiles(dir);
-    const presets = readJsonFile(path.join(serverDataDir(), 'manifest-cache.json'), {})?.controls?.keys || {};
+    const manifest = readJsonFile(path.join(serverDataDir(), 'manifest-cache.json'), {});
+    const presets = manifest?.controls?.keys || {};
+    // Noch nichts installiert, aber die Controller-Mod gehört zum Modpack: dann gelten deren Standardtasten
+    const padFallback = (manifest?.mods || []).some(isDpControllerMod);
     const fallbackText = Object.entries(presets).map(([id, preset]) => `key_${id}:${preset.value}`).join('\n');
     const result = await new Promise((resolve, reject) => {
-      const worker = new Worker(new URL('./keybindsWorker.js', import.meta.url), { workerData: { optionsFile: path.join(dir, 'options.txt'), modsDir: path.join(dir, 'mods'), gameDir, fallbackText } });
+      const worker = new Worker(new URL('./keybindsWorker.js', import.meta.url), { workerData: { optionsFile: path.join(dir, 'options.txt'), modsDir: path.join(dir, 'mods'), gameDir, fallbackText, padFallback, padPresets: manifest?.controls?.dpcontroller } });
       worker.once('message', resolve);
       worker.once('error', reject);
       worker.once('exit', (code) => { if (code !== 0) reject(new Error('Das Lesen wurde abgebrochen.')); });
     });
-    const controller = result.controller ? { platform: result.controller.platform, actions: result.controller.actions.map(({ id, name, mod, input }) => ({ id, name, mod, input })) } : null;
+    const pad = result.controller?.missing ? null : result.controller;
+    const controller = pad ? { platform: pad.platform || 'xbox', actions: pad.actions.map(({ id, name, mod, group, inputs, hold }) => ({ id, name, mod, group, inputs, hold })) } : null;
     return { success: true, bindings: (result.bindings || []).map(({ id, key, name, group }) => ({ id, key, name, group })), controller };
   } catch (err) {
     return { success: false, error: err.message };
@@ -1822,14 +1826,13 @@ ipcMain.handle('guide-keys-get', () => readGuideKeys());
 ipcMain.handle('keybinds-get', async (event, ownerKey) => {
   try {
     const dir = controlsDir(ownerKey);
-    if (!gameBusyForControls()) repairControllerProfiles(dir);
     const result = await new Promise((resolve, reject) => {
       const worker = new Worker(new URL('./keybindsWorker.js', import.meta.url), { workerData: { optionsFile: path.join(dir, 'options.txt'), modsDir: path.join(dir, 'mods'), gameDir } });
       worker.once('message', resolve);
       worker.once('error', reject);
       worker.once('exit', (code) => { if (code !== 0) reject(new Error('Das Lesen wurde abgebrochen.')); });
     });
-    return result.error ? { success: false, error: result.error } : { success: true, bindings: result.bindings, controller: result.controller, icons: result.icons };
+    return result.error && (!result.controller || result.controller.missing) ? { success: false, error: result.error } : { success: true, bindings: result.bindings || [], keysError: result.error || null, controller: result.controller, icons: result.icons };
   } catch (err) {
     return { success: false, error: err.message };
   }
@@ -1838,31 +1841,18 @@ ipcMain.handle('keybinds-get', async (event, ownerKey) => {
 const gameBusyForControls = () => ['preparing', 'downloading', 'launching', 'running'].includes(currentGameStatus.status);
 const BUSY_TEXT = 'Beende zuerst Minecraft, sonst überschreibt das Spiel deine Änderung.';
 
-ipcMain.handle('controller-set', (event, { ownerKey, id, input } = {}) => {
-  try {
-    if (gameBusyForControls()) throw new Error(BUSY_TEXT);
-    const dir = controlsDir(ownerKey);
-    repairControllerProfiles(dir);
-    const result = writeControllerBindings(dir, { [String(id)]: String(input) });
-    if (!result.files) throw new Error('Controlify hat hier noch kein Profil. Starte das Spiel einmal mit angeschlossenem Controller.');
-    if (result.skipped.length) throw new Error(skippedText(result));
-    return { success: true };
-  } catch (err) {
-    return { success: false, error: err.message };
-  }
-});
-
-ipcMain.handle('controller-radial-set', (event, { ownerKey, actions } = {}) => {
-  try {
-    if (gameBusyForControls()) throw new Error(BUSY_TEXT);
-    const dir = controlsDir(ownerKey);
-    repairControllerProfiles(dir);
-    if (!writeRadialActions(dir, actions)) throw new Error('Controlify hat hier noch kein Profil. Starte das Spiel einmal mit angeschlossenem Controller.');
-    return { success: true };
-  } catch (err) {
-    return { success: false, error: err.message };
-  }
-});
+// Controller-Mod dPController: Tasten, fertige Belegung und Auswahlräder (siehe dpController.js).
+// Kommt needsConfirm zurück, ist noch nichts geändert: erst fragen, dann mit confirm noch einmal.
+for (const [channel, change] of [['controller-set', setControllerInputs], ['controller-layout-set', setControllerLayout], ['controller-radial-set', setControllerWheel]]) {
+  ipcMain.handle(channel, (event, payload = {}) => {
+    try {
+      if (gameBusyForControls()) throw new Error(BUSY_TEXT);
+      return { success: true, ...change(controlsDir(payload.ownerKey), payload) };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  });
+}
 
 // Grafikeinstellungen eines Spielordners (Starteinstellungen, Reiter Grafik)
 // Was das Modpack dieses Servers vorgibt (Stand der letzten Abfrage). Nur Server-Ordner haben Vorgaben.
@@ -2140,7 +2130,7 @@ handleAdmin('graphics-preset-publish', async (event, { id, activate } = {}) => {
   const config = getGithubConfig();
   try {
     if (!config.token) throw new Error('Es ist noch kein GitHub-Token hinterlegt.');
-    const { preset, relPath, content } = presetForPlayers(path.join(gameDir, testInstanceSubDir), String(id));
+    const { preset, relPath, content } = presetForPlayers(path.join(gameDir, testInstanceSubDir), String(id), nativeImage);
     const endpoint = `/repos/${config.owner}/${config.repo}/contents/${MANIFEST_FILE}`;
     const current = await githubRequest(`${endpoint}?ref=${encodeURIComponent(config.branch)}`);
     if (current.status === 404) throw new Error('Im Repository gibt es noch kein Manifest. Veröffentliche zuerst das Modpack.');
@@ -2164,21 +2154,15 @@ handleAdmin('graphics-preset-publish', async (event, { id, activate } = {}) => {
 // published: zuletzt bekannter veröffentlichter Stand (null = unbekannt)
 handleAdmin('controls-presets-get', () => {
   const manifest = readJsonFile(manifestCachePath());
-  return { success: true, controls: readJsonFile(modpackDraftPath())?.controls || {}, published: manifest ? (manifest.controls || {}) : null };
+  return { success: true, controls: cleanControls(readJsonFile(modpackDraftPath())?.controls), published: manifest ? cleanControls(manifest.controls) : null };
 });
 
 handleAdmin('controls-presets-set', (event, { area, changes } = {}) => {
   try {
-    if (!['keys', 'controller', 'radial'].includes(area)) throw new Error('Unbekannter Bereich.');
+    if (area !== 'keys' && !PAD_AREAS.includes(area)) throw new Error('Unbekannter Bereich.');
     const draft = readJsonFile(modpackDraftPath());
     if (!draft) throw new Error('Es gibt noch keinen Entwurf.');
-    const controls = { ...(draft.controls || {}) };
-    const list = { ...(controls[area] || {}) };
-    for (const [id, preset] of Object.entries(changes || {})) {
-      if (!preset) delete list[id];
-      else list[id] = { value: area === 'controller' ? normalizePadText(preset.value) : String(preset.value), force: Boolean(preset.force) };
-    }
-    controls[area] = list;
+    const controls = withPresets(cleanControls(draft.controls), area, changes);
     try {
       const version = fs.readFileSync(path.join(gameDir, testInstanceSubDir, 'options.txt'), 'utf8').match(/^version:(\d+)/m)?.[1];
       if (version) controls.optionsVersion = version;
@@ -2197,7 +2181,7 @@ handleAdmin('controls-presets-upload', async () => {
   const config = getGithubConfig();
   try {
     if (!config.token) throw new Error('Es ist noch kein GitHub-Token hinterlegt.');
-    const controls = readJsonFile(modpackDraftPath())?.controls || {};
+    const controls = cleanControls(readJsonFile(modpackDraftPath())?.controls);
     const endpoint = `/repos/${config.owner}/${config.repo}/contents/${MANIFEST_FILE}`;
     const current = await githubRequest(`${endpoint}?ref=${encodeURIComponent(config.branch)}`);
     if (current.status === 404) throw new Error('Im Repository gibt es noch kein Manifest. Veröffentliche zuerst das Modpack.');
@@ -2206,7 +2190,7 @@ handleAdmin('controls-presets-upload', async () => {
     const put = await githubRequest(endpoint, { method: 'PUT', body: { message: 'server: Steuerung', content: Buffer.from(JSON.stringify(manifest, null, 2) + '\n', 'utf8').toString('base64'), branch: config.branch, sha: current.data.sha } });
     if (!put.ok) throw new Error(describeGithubError(put, config));
     try { writeJsonFile(manifestCachePath(), manifest); } catch (_e) { /* Cache ist nur eine Zugabe */ }
-    return { success: true, controls, count: ['keys', 'controller', 'radial'].reduce((n, area) => n + Object.keys(controls[area] || {}).length, 0) };
+    return { success: true, controls, count: countPresets(controls) };
   } catch (err) {
     return { success: false, error: err.message };
   }
@@ -2633,7 +2617,7 @@ ipcMain.handle('ai-config-assist', async (event, { messages, target, ownerKey } 
     const baseDir = snapshot ? snapshot.dir : owner ? owner.dir : getConfigBaseDir(cfgTarget);
     const files = snapshot
       ? snapshot.files.map(file => ({ path: file, name: path.basename(file) }))
-      : listLocalConfigFiles(cfgTarget, baseDir).map(f => ({ path: f.path, name: f.name }));
+      : listLocalConfigFiles(cfgTarget, baseDir).filter(f => !isPrivateConfig(f.path)).map(f => ({ path: f.path, name: f.name }));
     let mods = snapshot?.mods;
     if (!mods) try { mods = fs.readdirSync(path.join(baseDir, 'mods')).filter(n => n.endsWith('.jar')); } catch { mods = []; }
     const settings = getSettings();
@@ -2656,7 +2640,7 @@ ipcMain.handle('ai-config-assist', async (event, { messages, target, ownerKey } 
       files,
       mods,
       // Die Server-Kopie liest nur Pfade aus ihrer eigenen Liste
-      readFile: async (rel) => fs.promises.readFile(snapshot ? path.join(baseDir, ...rel.split('/')) : safeResolveLocalConfigPath(rel, cfgTarget, baseDir), 'utf8'),
+      readFile: async (rel) => isPrivateConfig(rel) ? Promise.reject(new Error('Diese Datei ist persönlich.')) : fs.promises.readFile(snapshot ? path.join(baseDir, ...rel.split('/')) : safeResolveLocalConfigPath(rel, cfgTarget, baseDir), 'utf8'),
       secrets,
       audience: onServer ? 'server' : cfgTarget || isAdmin ? 'admin' : owner?.kind === 'instance' ? 'instance' : 'player'
     });
@@ -3413,7 +3397,7 @@ function collectModpackConfigs(configDir) {
       const rel = relPath ? `${relPath}/${entry.name}` : entry.name;
       const normalizedRel = rel.replace(/\\/g, '/');
 
-      if (ignoredPatterns.some(p => p.test(normalizedRel))) continue;
+      if (isPrivateConfig(normalizedRel) || ignoredPatterns.some(p => p.test(normalizedRel))) continue;
 
       if (entry.isDirectory()) {
         scan(full, rel);
@@ -3455,7 +3439,8 @@ function containsSecret(file, size) {
 // Configs werden nur geschrieben, wenn es die Datei noch nicht gibt (erster Start).
 // Dateien in forced werden bei jedem Start überschrieben. once = { Pfad: Marke }: jede neue Marke
 // überschreibt genau einmal, welche schon angewendet sind, merkt sich die Instanz.
-function applyModpackConfigs(configs, targetConfigDir, targetGameDir = null, forced = new Set(), once = {}) {
+// player 'existing': Alte Marken gelten als erledigt (siehe SENT_DEFAULTS_SINCE in graphics.js).
+function applyModpackConfigs(configs, targetConfigDir, targetGameDir = null, forced = new Set(), once = {}, player = 'new') {
   if (!configs || typeof configs !== 'object') return;
   try {
     const gameBase = targetGameDir || path.resolve(targetConfigDir, '..');
@@ -3466,7 +3451,8 @@ function applyModpackConfigs(configs, targetConfigDir, targetGameDir = null, for
     const applied = readJsonFile(onceFile) || {};
     let appliedChanged = false;
     for (const [relPath, content] of Object.entries(configs)) {
-      if (!relPath || typeof content !== 'string') continue;
+      // Persönliche Dateien kommen nie aus einem Modpack, auch wenn ein altes oder fremdes Manifest sie enthält
+      if (!relPath || typeof content !== 'string' || isPrivateConfig(relPath)) continue;
       const safeRel = path.normalize(relPath).replace(/^(\.\.[\/\\])+/, '');
       const normalized = safeRel.replace(/\\/g, '/');
       let targetFile;
@@ -3475,15 +3461,21 @@ function applyModpackConfigs(configs, targetConfigDir, targetGameDir = null, for
       } else {
         targetFile = path.join(targetConfigDir, safeRel);
       }
-      const parentDir = path.dirname(targetFile);
-      if (!fs.existsSync(parentDir)) {
-        fs.mkdirSync(parentDir, { recursive: true });
+      const sent = once?.[relPath] || once?.[normalized];
+      const stamp = typeof sent === 'string' ? sent.trim() : '';
+      const old = Boolean(stamp) && isOldSending(stamp, player);
+      if (old && !applied[normalized]) { applied[normalized] = stamp; appliedChanged = true; }
+      const onceDue = Boolean(stamp) && !old && isStampDue(stamp, applied[normalized]);
+      // Eine gesperrte Datei hält die übrigen nicht auf. Ihre Marke bleibt offen und kommt beim nächsten Start.
+      try {
+        fs.mkdirSync(path.dirname(targetFile), { recursive: true });
+        if (fs.existsSync(targetFile) && !onceDue && !forced.has(relPath) && !forced.has(normalized)) continue;
+        // Beim Absender liegt das Preset mit dem Dateinamen des Bildes, das bleibt so
+        if (!isSentPreset(gameBase, normalized, targetFile, content, nativeImage)) fs.writeFileSync(targetFile, content, 'utf8');
+        if (onceDue) { applied[normalized] = stamp; appliedChanged = true; }
+      } catch (e) {
+        console.warn(`Config ${normalized} konnte nicht geschrieben werden:`, e.message);
       }
-      const stamp = once?.[relPath] || once?.[normalized];
-      const onceDue = Boolean(stamp) && applied[normalized] !== stamp;
-      if (fs.existsSync(targetFile) && !onceDue && !forced.has(relPath) && !forced.has(normalized)) continue;
-      fs.writeFileSync(targetFile, content, 'utf8');
-      if (onceDue) { applied[normalized] = stamp; appliedChanged = true; }
     }
     if (appliedChanged) writeJsonFile(onceFile, applied);
     ensureWoverWelcomeDisabled(targetConfigDir);
@@ -4128,8 +4120,18 @@ handleAdmin('modpack-restore-server-backup', async () => {
   }
 });
 
+// Letzte Sperre vor dem Hochladen: Persönliche Dateien der Controller-Mod verlassen den PC nie, egal über welchen Weg
+function withoutPrivateData(endpoint, body) {
+  const file = decodeURIComponent(endpoint.split('?')[0].match(/^\/repos\/[^/]+\/[^/]+\/contents\/(.+)$/)?.[1] || '');
+  if (isPrivateConfig(file)) throw new Error('Diese Datei ist persönlich und wird nicht hochgeladen.');
+  if (file !== MANIFEST_FILE || !body?.content) return body;
+  const manifest = cleanManifest(JSON.parse(Buffer.from(body.content, 'base64').toString('utf8')));
+  return { ...body, content: Buffer.from(JSON.stringify(manifest, null, 2) + '\n', 'utf8').toString('base64') };
+}
+
 async function githubRequest(endpoint, { method = 'GET', body = null } = {}) {
   const { token } = getGithubConfig();
+  if (method === 'PUT') body = withoutPrivateData(endpoint, body);
   const call = async (url, timeout) => {
     const res = await fetch(url, {
       method,
@@ -4277,7 +4279,7 @@ handleAdmin('modpack-get-available-configs', async () => {
           const rel = relPath ? `${relPath}/${entry.name}` : entry.name;
           const normalizedRel = rel.replace(/\\/g, '/');
 
-          if (ignoredPatterns.some(p => p.test(normalizedRel))) continue;
+          if (isPrivateConfig(normalizedRel) || ignoredPatterns.some(p => p.test(normalizedRel))) continue;
 
           if (entry.isDirectory()) {
             scan(full, rel);
@@ -4489,7 +4491,7 @@ handleAdmin('modpack-publish', async (event, { bumpType = 'patch', customVersion
 
     if (Array.isArray(selectedConfigFiles) && baseDir) {
       for (const rel of selectedConfigFiles) {
-        if (!rel || typeof rel !== 'string') continue;
+        if (!rel || typeof rel !== 'string' || isPrivateConfig(rel)) continue;
         const safeRel = path.normalize(rel).replace(/^(\.\.[\/\\])+/, '');
         const normalized = safeRel.replace(/\\/g, '/');
         let fullPath;
@@ -4500,7 +4502,7 @@ handleAdmin('modpack-publish', async (event, { bumpType = 'patch', customVersion
         }
         if (fs.existsSync(fullPath) && fs.statSync(fullPath).isFile()) {
           try {
-            collectedConfigs[normalized] = fs.readFileSync(fullPath, 'utf8');
+            collectedConfigs[normalized] = configForPlayers(baseDir, normalized, fs.readFileSync(fullPath, 'utf8'), nativeImage);
           } catch (e) {
             console.warn(`Config ${safeRel} konnte nicht gelesen werden:`, e);
           }
@@ -4542,7 +4544,7 @@ handleAdmin('modpack-publish', async (event, { bumpType = 'patch', customVersion
       configs: collectedConfigs,
       ...(configForce.length > 0 ? { configForce } : {}),
       ...(Object.keys(configOnce).length > 0 ? { configOnce } : {}),
-      ...(draft.controls ? { controls: draft.controls } : {}),
+      ...(draft.controls ? { controls: cleanControls(draft.controls) } : {}),
       ...(remote?.packPreset ? { packPreset: remote.packPreset } : {}),
       ...(remote?.graphics ? { graphics: remote.graphics } : {}),
       ...(remote?.graphicsPresets ? { graphicsPresets: remote.graphicsPresets } : {}),
@@ -5315,6 +5317,7 @@ ipcMain.handle('select-mod-file', async () => {
 
 // Lädt eine oder mehrere Dateien in einer einzigen Upload-Anfrage hoch (eine Panel-Anfrage für die signierte URL)
 async function uploadFilesToBisect(files, targetServerId, targetDir = 'mods', configOverride = null, onWait = null) {
+  if (files.some(file => isPrivateConfig(`${targetDir}/${file.name}`))) return { success: false, error: 'Diese Datei von dPController ist persönlich und wird nicht hochgeladen.' };
   const signedRes = await bisectRequest({
     method: 'GET',
     endpoint: `/api/client/servers/${targetServerId}/files/upload`,
@@ -6246,7 +6249,7 @@ ipcMain.handle('servers-remove', async (event, { id, deleteFiles = false }) => {
 // Alles landet im Papierkorb, der nächste Start holt Mods, Configs und Vorgaben neu.
 const RESET_PARTS = {
   // Die .dp-Dateien sind Merker zu diesen Dateien (was schon angewendet wurde). Ohne sie käme nach dem Zurücksetzen nichts wieder.
-  settings: ['config', 'options.txt', 'optionsof.txt', 'optionsshaders.txt', '.dp-controls.json', '.dp-graphics.json', '.dp-graphics-preset.json', '.dp-config-once.json', '.dp-preset-once', '.dp-controller-repair.json'],
+  settings: ['config', 'options.txt', 'optionsof.txt', 'optionsshaders.txt', '.dp-controls.json', '.dp-graphics.json', '.dp-graphics-preset.json', '.dp-config-once.json', '.dp-preset-once', '.dp-player.json', '.dp-controller-repair.json'],
   mods: ['mods', '.dp-mod-sync.json'],
   packs: ['resourcepacks', 'shaderpacks']
 };
@@ -6585,7 +6588,7 @@ function checkInstanceMods(instance, { signal, onProgress } = {}) {
       signal,
       onProgress
     });
-    return { ...result, duplicates: findDuplicateMods(modsDir, getJarModsCached) };
+    return { ...result, duplicates: findDuplicateMods(modsDir, getJarModsCached), controllerMods: controllerModsIn(modsDir) };
   });
 }
 
@@ -7022,6 +7025,8 @@ ipcMain.handle('sync-server-mods', async (event, manifest) => {
 });
 
 async function syncServerMods(manifest) {
+  // Neuer oder bisheriger Spieler? Muss feststehen, bevor hier irgendetwas geschrieben wird
+  const player = playerState(getInstanceDir());
   let userModNotices = [];
   // Ohne vollständige Modliste lässt sich nicht beurteilen, was zu ihr passt
   if (manifest.packComplete) {
@@ -7034,7 +7039,7 @@ async function syncServerMods(manifest) {
   }
   const keepFiles = new Set(loadUserModsState().mods.map(mod => mod.filename));
   const activeServer = getActiveServer();
-  const result = await syncModsToDir(manifest, path.join(getInstanceDir(), 'mods'), keepFiles, { ownerKey: activeServer ? `server:${activeServer.id}` : '' });
+  const result = await syncModsToDir(manifest, path.join(getInstanceDir(), 'mods'), keepFiles, { ownerKey: activeServer ? `server:${activeServer.id}` : '', player });
   // Erst nach einem vollständigen Abgleich gilt die neue Version als installiert
   if (result.success && activeServer && manifest.packComplete && manifest.modpackVersion && manifest.modpackVersion !== '0.0.0') {
     try { writeInstalledModpackVersion(getInstanceDir(activeServer), manifest.modpackVersion); } catch (err) { console.warn('Modpack-Version:', err.message); }
@@ -7939,7 +7944,8 @@ function modConflictText(conflicts) {
   return `Die Mods passen nicht zusammen:\n- ${conflicts.join('\n- ')}`;
 }
 
-async function syncModsToDir(manifest, modsDir, keepFiles = new Set(), { ownerKey = '' } = {}) {
+// player: 'existing' bekommt nur Vorgaben, die ab SENT_DEFAULTS_SINCE gesendet wurden (siehe graphics.js)
+async function syncModsToDir(manifest, modsDir, keepFiles = new Set(), { ownerKey = '', player = 'new' } = {}) {
   try {
     if (!fs.existsSync(modsDir)) fs.mkdirSync(modsDir, { recursive: true });
 
@@ -8112,7 +8118,7 @@ async function syncModsToDir(manifest, modsDir, keepFiles = new Set(), { ownerKe
     try { ownValues = ownGraphics(gameBaseDir); } catch (e) { console.warn('[Grafik]', e.message); }
 
     // Neue Spieler (kein Preset, noch keine Grafikwerte) bekommen das Standard-Preset des Servers. Nur in Server-Ordnern.
-    if (ownerKey && ownValues) {
+    if (ownerKey && ownValues && player === 'new') {
       try {
         const chosen = chooseDefaultForNewPlayer(gameBaseDir, manifest, ownValues);
         if (chosen) {
@@ -8127,13 +8133,13 @@ async function syncModsToDir(manifest, modsDir, keepFiles = new Set(), { ownerKe
     const targetConfigDir = path.resolve(modsDir, '..', 'config');
     if (manifest.configs && typeof manifest.configs === 'object' && Object.keys(manifest.configs).length > 0) {
       setGameStatus('preparing', 'Mod-Konfigurationen werden abgeglichen...', 94);
-      applyModpackConfigs(manifest.configs, targetConfigDir, gameBaseDir, new Set(Array.isArray(manifest.configForce) ? manifest.configForce : []), manifest.configOnce || {});
+      applyModpackConfigs(manifest.configs, targetConfigDir, gameBaseDir, new Set(Array.isArray(manifest.configForce) ? manifest.configForce : []), manifest.configOnce || {}, player);
     } else {
       ensureWoverWelcomeDisabled(targetConfigDir);
     }
 
-    try { applyPublishedGraphics(gameBaseDir, manifest.graphics, ownValues); } catch (e) { console.warn('[Grafik] Vorgaben fehlgeschlagen:', e.message); }
-    try { applyPublishedPreset(gameBaseDir, manifest.packPreset); } catch (e) { console.warn('[Preset] Aktivieren fehlgeschlagen:', e.message); }
+    try { applyPublishedGraphics(gameBaseDir, manifest.graphics, ownValues, player); } catch (e) { console.warn('[Grafik] Vorgaben fehlgeschlagen:', e.message); }
+    try { applyPublishedPreset(gameBaseDir, manifest.packPreset, player); } catch (e) { console.warn('[Preset] Aktivieren fehlgeschlagen:', e.message); }
 
     // Der Standard-Shader gilt nur beim ersten Start und nur, wenn die Configs keine iris.properties mitbringen.
     // Danach gehört die Shader-Auswahl dem Spieler.
@@ -8865,10 +8871,10 @@ handleAdmin('modpack-update-configs', async (event, { selected = [], forced = []
 
     const collected = {};
     for (const rel of Array.isArray(selected) ? selected : []) {
-      if (!rel || typeof rel !== 'string') continue;
+      if (!rel || typeof rel !== 'string' || isPrivateConfig(rel)) continue;
       const file = testConfigTarget(baseDir, rel);
       if (!fs.existsSync(file) || !fs.statSync(file).isFile()) continue;
-      try { collected[String(rel).replace(/\\/g, '/')] = fs.readFileSync(file, 'utf8'); } catch (_e) { /* Datei überspringen */ }
+      try { collected[String(rel).replace(/\\/g, '/')] = configForPlayers(baseDir, rel, fs.readFileSync(file, 'utf8'), nativeImage); } catch (_e) { /* Datei überspringen */ }
     }
     const configForce = (Array.isArray(forced) ? forced : [])
       .map(rel => String(rel).replace(/\\/g, '/'))
@@ -8921,13 +8927,14 @@ handleAdmin('modpack-config-changes', async (event, { selected = [], forced = []
     const changes = [];
     const handled = new Set();
     for (const rel of Array.isArray(selected) ? selected : []) {
-      if (!rel || typeof rel !== 'string' || !baseDir) continue;
+      if (!rel || typeof rel !== 'string' || !baseDir || isPrivateConfig(rel)) continue;
       const key = String(rel).replace(/\\/g, '/');
       const file = testConfigTarget(baseDir, rel);
       if (!fs.existsSync(file) || !fs.statSync(file).isFile()) continue;
       handled.add(key);
       let content;
-      try { content = fs.readFileSync(file, 'utf8'); } catch (_e) { continue; }
+      // Verglichen wird die Fassung, die Spieler bekommen (Presets mit eingesetztem Bild)
+      try { content = configForPlayers(baseDir, key, fs.readFileSync(file, 'utf8'), nativeImage); } catch (_e) { continue; }
       const nowForced = (Array.isArray(forced) ? forced : []).includes(rel);
       const nowOnce = (Array.isArray(once) ? once : []).includes(rel);
       const entry = { relPath: key, forced: nowForced, once: nowOnce };
@@ -8954,12 +8961,12 @@ handleAdmin('modpack-reset-test-configs', async () => {
     }
     const draft = readJsonFile(modpackDraftPath());
     const instanceDir = path.join(gameDir, testInstanceSubDir);
-    const entries = Object.entries(draft?.configs || {}).filter(([, content]) => typeof content === 'string');
+    const entries = Object.entries(draft?.configs || {}).filter(([rel, content]) => typeof content === 'string' && !isPrivateConfig(rel));
     let count = 0;
     for (const [relPath, content] of entries) {
       const target = testConfigTarget(instanceDir, relPath);
       fs.mkdirSync(path.dirname(target), { recursive: true });
-      fs.writeFileSync(target, content, 'utf8');
+      if (!isSentPreset(instanceDir, relPath, target, content, nativeImage)) fs.writeFileSync(target, content, 'utf8');
       count++;
     }
     if (draft?.defaultShader) applyDefaultShader(instanceDir, draft.defaultShader);
